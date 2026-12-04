@@ -20,6 +20,7 @@ REASONS = ("no-profile", "host-mismatch", "out-of-scope", "not-in-scope", "inter
 DEFAULT_RPS = 2.0          # rules.rate_limit_rps == null (CONTRACTS §3.1 step 6)
 MAX_WAIT_S = 10.0          # wait up to 10 s for a token, then rate-limited
 BROWSE_RPS = 20.0          # approved browse-only hosts (CDNs, login): their own, looser bucket
+HUMAN_BURST = 20           # a page load fires dozens of requests at once; average stays at the program's rps
 READ_METHODS = ("GET", "HEAD", "OPTIONS")
 # Sec-Fetch-Dest values of a page's subresources that pass as category asset (§3.6). Not document,
 # iframe, empty (fetch/XHR) or workers: those carry the page's logic and go through `program browse`.
@@ -742,20 +743,21 @@ def refusal_body(reason, detail=""):
 # ---------------------------------------------------------------- rate limit
 
 class RateLimiter(object):
-    """Strict spacing token bucket (capacity 1): request n may start at earliest
-    previous_slot + 1/rps. FIFO: each caller reserves the next slot. A slot further away than
-    max_wait is not reserved and the caller is refused (rate-limited)."""
+    """Token bucket of `burst` tokens refilled at rps (GCRA). burst 1 is strict spacing: request
+    n may start at earliest previous_slot + 1/rps. FIFO: each caller reserves the next slot. A
+    slot further away than max_wait is not reserved and the caller is refused (rate-limited)."""
 
-    def __init__(self, rps, max_wait=MAX_WAIT_S):
+    def __init__(self, rps, max_wait=MAX_WAIT_S, burst=1):
         self.interval = 1.0 / float(rps)
         self.max_wait = max_wait
+        self.tolerance = (burst - 1) * self.interval   # how far next_slot may run ahead of now
         self.next_slot = 0.0
 
     def reserve(self, now):
         """Seconds to wait before sending, or None when refused."""
-        slot = max(now, self.next_slot)
+        slot = max(now, self.next_slot - self.tolerance)
         wait = slot - now
         if wait > self.max_wait:
             return None
-        self.next_slot = slot + self.interval
+        self.next_slot = max(now, self.next_slot) + self.interval
         return wait

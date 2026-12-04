@@ -317,11 +317,11 @@ bad = [l for l in open("/tmp/requests.log")
 print(len(bad))')
 expect "$leaks" 0 "target saw no request that bypassed the guard (all carry the guard's header)"
 
-echo "== (h) rate limit (2 req/s, wait up to 10 s)"
+echo "== (h) rate limit (2 req/s, wait up to 10 s; tools strict, your browser may burst 20)"
 sleep 2
 start=$(python3 -c 'import time; print(time.time())')
 res=$(docker exec "$C" bounty-run --actor human -- bash -c '
-  for i in $(seq 1 25); do curl -s -o /dev/null -m 30 -w "%{http_code} %header{x-bounty-guard}\n" https://app.acme.test/h$i & done; wait')
+  for i in $(seq 1 25); do curl -s -o /dev/null -m 30 -H "X-Bounty-Actor: tool:ratetest" -w "%{http_code} %header{x-bounty-guard}\n" https://app.acme.test/h$i & done; wait')
 secs=$(python3 -c "import time; print(round(time.time()-$start, 1))")
 ok200=$(echo "$res" | grep -c '^200')
 limited=$(echo "$res" | grep -c 'rate-limited')
@@ -331,6 +331,15 @@ python3 -c "import sys; sys.exit(0 if $secs >= 9.0 else 1)" && check ok "allowed
   && check ok "beyond 10 s of queue: refused rate-limited" || check bad "beyond 10 s of queue: refused rate-limited"
 fl=$(flows test-acme)
 expect "$(echo "$fl" | grep '"rate-limited"' | grep -c '/h[0-9]*"')" "$limited" "rate-limited refusals are in the flow log"
+# the human bucket idled during the tool burst (>= 10 s at 2 req/s refills it); strict spacing
+# would need >= 4.5 s for 10 requests
+start=$(python3 -c 'import time; print(time.time())')
+res=$(docker exec "$C" bounty-run --actor human -- bash -c '
+  for i in $(seq 1 10); do curl -s -o /dev/null -m 30 -w "%{http_code}\n" https://app.acme.test/hb$i & done; wait')
+secs=$(python3 -c "import time; print(round(time.time()-$start, 1))")
+echo "  10 parallel human requests: ${secs}s"
+expect "$(echo "$res" | grep -c '^200')" 10 "human burst of 10: all allowed"
+python3 -c "import sys; sys.exit(0 if $secs < 3.5 else 1)" && check ok "human burst not spaced (< 3.5 s)" || check bad "human burst not spaced (${secs}s)"
 
 echo "== (k) guard killed: nothing leaves until the supervisor restarts it"
 r0=$(as_root cat $VAR/guard.json | jget 'd["guard_restarts"]')

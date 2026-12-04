@@ -72,6 +72,7 @@ class BountyGuard(object):
         self.generation = None
         self.snap_sig = None
         self.target_bucket = None
+        self.human_bucket = None
         self.recon_bucket = None
         self.browse_bucket = None
         self.tunnels = {}
@@ -119,6 +120,7 @@ class BountyGuard(object):
         self.policy, self.error, self.handle, self.generation = policy, error, handle, gen
         if policy is not None:
             self.target_bucket = gp.RateLimiter(policy.rps)
+            self.human_bucket = gp.RateLimiter(policy.rps, burst=gp.HUMAN_BURST)
             self.recon_bucket = gp.RateLimiter(policy.recon["rate_limit_rps"])
             self.browse_bucket = gp.RateLimiter(gp.BROWSE_RPS)
             self.dns.clear()
@@ -266,6 +268,8 @@ class BountyGuard(object):
             return self._refuse(flow, meta, reason)
         bucket = {"recon-source": self.recon_bucket, "browse": self.browse_bucket, "asset": self.browse_bucket,
                   "third-party": self.browse_bucket}.get(d.category, self.target_bucket)
+        if d.category == "target" and actor == "human":
+            bucket = self.human_bucket
         wait = bucket.reserve(time.monotonic())
         if wait is None:
             return self._refuse(flow, meta, "rate-limited")

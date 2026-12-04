@@ -26,6 +26,8 @@ shell, the Claude copilot, recon mapping and the access-control check all go thr
    The header shows `Guard · <program> · <rate> req/s · active`.
 4. **Work.**
    - **`b`** Burp, with the guard as upstream proxy. Browse as test account A.
+     Your browser may burst up to 20 requests at once (a page load), then averages the program's rate;
+     tools and Claude stay strictly at the rate.
    - **`t`** a Terminal.app shell inside `kali-bounty` (`[<handle>] /bounty/work/<handle> $`).
    - **`h`** the Claude copilot in Terminal.app; you approve each command it wants to run.
 5. **Find where to look.** **`l`** opens the look-here list (hosts from passive recon, most

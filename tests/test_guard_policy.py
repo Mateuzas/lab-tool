@@ -495,6 +495,35 @@ class RateLimit(unittest.TestCase):
         self.assertAlmostEqual(rl.reserve(0.0), 0.2)
         self.assertEqual(rl.reserve(10.0), 0.0)
 
+    def test_burst_then_spacing(self):
+        rl = gp.RateLimiter(5, burst=gp.HUMAN_BURST)
+        waits = [round(rl.reserve(100.0), 9) for _ in range(25)]   # float noise of ~1e-14 s
+        self.assertEqual(waits, [0.0] * 20 + [0.2, 0.4, 0.6, 0.8, 1.0])
+
+    def test_burst_refill_after_idle(self):
+        rl = gp.RateLimiter(5, burst=20)
+        for _ in range(20):
+            rl.reserve(0.0)
+        self.assertAlmostEqual(rl.reserve(0.0), 0.2)       # bucket empty
+        self.assertEqual([round(rl.reserve(1.2), 9) for _ in range(5)], [0.0] * 5)   # 1 s idle: 5 tokens back
+        self.assertGreater(rl.reserve(1.2), 0.0)
+        self.assertEqual([round(rl.reserve(100.0), 9) for _ in range(20)], [0.0] * 20)   # long idle: full, never more
+        self.assertGreater(rl.reserve(100.0), 0.0)
+
+    def test_burst_1_is_strict(self):
+        a, b = gp.RateLimiter(2), gp.RateLimiter(2, burst=1)
+        times = [100.0] * 25 + [103.0, 103.1, 120.0, 120.0]
+        self.assertEqual([a.reserve(t) for t in times], [b.reserve(t) for t in times])
+
+    def test_burst_refusal_beyond_max_wait(self):
+        rl = gp.RateLimiter(2, burst=20)
+        waits = [rl.reserve(100.0) for _ in range(45)]
+        allowed = [w for w in waits if w is not None]
+        self.assertEqual(len(allowed), 20 + 20)          # burst + slots 0.5 .. 10 s
+        self.assertEqual(max(allowed), 10.0)
+        self.assertTrue(all(w is None for w in waits[40:]))
+        self.assertEqual(rl.reserve(100.0), None)        # refusals reserved nothing
+
 
 class Refusals(unittest.TestCase):
     def test_every_reason_has_text(self):

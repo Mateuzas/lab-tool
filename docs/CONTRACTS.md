@@ -134,6 +134,10 @@ header. **All three must agree** (case-insensitive, trailing dot removed), other
 6. rate limit bucket empty → wait up to 10 s, then `rate-limited`. Rate = `rules.rate_limit_rps`;
    null → 2 req/s; 0 → only `--actor human` traffic (Burp, your terminal), tools and Claude refused
    with `automation-forbidden`
+   Tools and Claude are strictly spaced (one request per 1/rps). Your own (human) category `target`
+   traffic has a separate bucket that may burst up to 20 requests (a page load), sustained average
+   ≤ the program's rps (BE-32). Human and tools running at once can together reach up to 2× rps
+   (accepted).
 7. otherwise allow, apply the program's identification, forward:
    - `request_header` template → that header (e.g. `X-Intigriti-Username: alice`), replacing any
      existing one;
