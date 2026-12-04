@@ -180,6 +180,26 @@ browse; internal addresses are still refused; no program identification headers 
 rate bucket (20 req/s) so a page's assets don't use the program's rate. Logged like everything else
 (`category: browse`). Hostnames only: no wildcards, no IPs.
 
+### 3.6 Page assets (BE-30)
+An in-scope page loads its scripts, CSS, fonts and images from CDNs that aren't in scope; approving
+each per program (§3.5) doesn't scale. A request whose host is `not-in-scope` passes as category
+**`asset`** when all hold:
+- actor is `human` (never `claude` or a tool);
+- method GET or HEAD;
+- `Sec-Fetch-Dest` is `script`, `style`, `image`, `font`, `audio`, `video`, `track` or `manifest`
+  (not `document`, `iframe`, `empty` (fetch/XHR), workers: those still need `program browse allow`);
+- the page that asked for it is allowed: the host (and path) of `Referer`, or of `Origin` when there
+  is no Referer, passes §3.1 as an in-scope target or is an approved browse host (§3.5). No Referer
+  and no Origin → refused.
+The asset host's own `scope.out` still wins (`out-of-scope`), internal addresses are still refused,
+no program identification headers are added, and assets share the browse bucket (20 req/s). Logged
+with `category: asset`. A request that fails any of these keeps reason `not-in-scope`, so it still
+shows up as a `program browse` candidate. The upstream connection check (host only) accepts a host
+for 60 s after a request to it was allowed as an asset, still pinned to the checked address.
+Security: `Sec-Fetch-Dest` and `Referer` are client-supplied, but only the human actor qualifies,
+and the actor comes from the listener port and uid (§3.3, §5), so tools and Claude can't use this
+path; for your browser it only lets through GETs of static files a visited in-scope page asked for.
+
 ## 4. Ranking (ADR 007)
 
 `host/bounty programs rank [--json] [--top N] [--explain <handle>] [--include-no-bounty] [--include-join]`

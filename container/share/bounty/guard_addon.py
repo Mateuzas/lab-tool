@@ -35,6 +35,7 @@ FLOWS = os.environ.get("BOUNTY_FLOWS", "/var/lib/bounty-guard/flows")
 NO_PROFILE = "_none"   # flows refused while no program was active
 CLAUDE_PORT = int(os.environ.get("BOUNTY_CLAUDE_PORT", "8082"))
 DNS_TTL = 30.0
+ASSET_TTL = 60.0   # how long server_connect accepts a host `request` just allowed as a page asset
 
 
 def now_iso(ms=True):
@@ -75,6 +76,7 @@ class BountyGuard(object):
         self.browse_bucket = None
         self.tunnels = {}
         self.dns = {}
+        self.asset_hosts = {}   # host -> monotonic expiry (§3.6)
         self.egress_ip = None
         self.egress_error = None
         self.log_error = None
@@ -120,6 +122,7 @@ class BountyGuard(object):
             self.recon_bucket = gp.RateLimiter(policy.recon["rate_limit_rps"])
             self.browse_bucket = gp.RateLimiter(gp.BROWSE_RPS)
             self.dns.clear()
+            self.asset_hosts.clear()
             if not self.egress_started and policy.recon.get("egress_ip_url"):
                 self.egress_started = True
                 threading.Thread(target=self._lookup_egress, args=(policy.recon["egress_ip_url"],),
@@ -239,8 +242,10 @@ class BountyGuard(object):
         req = flow.request
         authority = tunnel.host if tunnel is not None else req.host
         tls = bool(flow.client_conn.tls_established)
+        asset_hdrs = {"fetch_dest": req.headers.get("Sec-Fetch-Dest"),
+                      "referer": req.headers.get("Referer") or req.headers.get("Origin")}
         d = gp.decide(policy, authority, flow.client_conn.sni, req.host_header, tls, req.scheme, req.port,
-                      req.path, actor, method=req.method)
+                      req.path, actor, method=req.method, **asset_hdrs)
         meta["category"], meta["host"] = d.category, d.host
         # mitmproxy connects to request.host:port; it must be the agreed host (and the CONNECT port).
         if d.allowed and (gp.norm_host(req.host) != d.host or (tunnel is not None and tunnel.port != req.port)):
@@ -259,7 +264,8 @@ class BountyGuard(object):
         meta["ip"] = ips[0] if ips else None
         if reason:
             return self._refuse(flow, meta, reason)
-        bucket = {"recon-source": self.recon_bucket, "browse": self.browse_bucket}.get(d.category, self.target_bucket)
+        bucket = {"recon-source": self.recon_bucket, "browse": self.browse_bucket,
+                  "asset": self.browse_bucket}.get(d.category, self.target_bucket)
         wait = bucket.reserve(time.monotonic())
         if wait is None:
             return self._refuse(flow, meta, "rate-limited")
@@ -268,10 +274,15 @@ class BountyGuard(object):
         if self.policy is not policy:   # reloaded while waiting: decide again with the new profile
             policy = self.policy
             d = gp.decide(policy, authority, flow.client_conn.sni, req.host_header, tls, req.scheme, req.port,
-                          req.path, actor, ips, method=req.method)
+                          req.path, actor, ips, method=req.method, **asset_hdrs)
             if not d.allowed:
                 return self._refuse(flow, meta, d.reason)
             meta["program"] = policy.handle
+        if d.category == "asset":
+            # host_decision in server_connect has no request headers to judge an asset by.
+            mono = time.monotonic()
+            self.asset_hosts = {h: t for h, t in self.asset_hosts.items() if t > mono}
+            self.asset_hosts[d.host] = mono + ASSET_TTL
         if d.category == "target":
             for name, value in policy.ident.headers(req.headers.get("User-Agent")).items():
                 req.headers[name] = value   # replaces any existing header of that name
@@ -290,6 +301,8 @@ class BountyGuard(object):
         host, port = srv.address
         policy = self.policy
         reason = "no-profile" if policy is None else policy.host_decision(host)[0]
+        if reason == "not-in-scope" and self.asset_hosts.get(gp.norm_host(host), 0) > time.monotonic():
+            reason = None
         if not reason:
             ips = await self._resolve(gp.norm_host(host), port)
             if not ips:

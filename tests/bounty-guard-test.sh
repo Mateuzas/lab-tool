@@ -581,6 +581,20 @@ host/bounty program browse remove unrelated.test --handle test-acme >/dev/null 2
 for _ in $(seq 1 30); do got=$(req human https://unrelated.test/brw-7); [ "$got" = "403 not-in-scope" ] && break; sleep 0.5; done
 expect "$got" "403 not-in-scope" "removed: refused again"
 
+echo "== (s2) page assets for your browser (CONTRACTS §3.6)"
+A=(-H "Sec-Fetch-Dest: script" -H "Referer: https://app.acme.test/page")
+got=$(req human "${A[@]}" https://unrelated.test/ast-1.js)
+expect "$got" "200 " "script asked for by an in-scope page loads (upstream connect allowed too)"
+line=$(flows test-acme | grep '/ast-1.js' | tail -1)
+expect "$(echo "$line" | jget '(d["decision"], d["category"])')" "('allowed', 'asset')" "logged as category asset"
+got=$(body human "${A[@]}" https://unrelated.test/ast-2.js | jget 'd["headers"].get("X-Intigriti-Username")')
+expect "$got" "None" "no program identification headers on an asset"
+expect "$(req human -H "Sec-Fetch-Dest: document" -H "Referer: https://app.acme.test/page" https://unrelated.test/ast-3)" "403 not-in-scope" "navigation to the asset host still refused"
+expect "$(req human -H "Sec-Fetch-Dest: script" -H "Referer: https://evil.test/" https://unrelated.test/ast-4.js)" "403 not-in-scope" "asset for a page outside the scope refused"
+expect "$(req claude "${A[@]}" https://unrelated.test/ast-5.js)" "403 not-in-scope" "Claude can't use the asset path"
+expect "$(req human -X POST -d x=1 "${A[@]}" https://unrelated.test/ast-6.js)" "403 not-in-scope" "POST never an asset"
+expect "$(req human "${A[@]}" https://community.acme.test/ast-7.js)" "403 out-of-scope" "out-of-scope asset host still refused"
+
 echo "== (l) rate_limit_rps 0: only human traffic"
 use test-acme-norate
 expect "$(req human https://app.acme.test/l1)" "200 " "human (terminal, Burp) allowed"

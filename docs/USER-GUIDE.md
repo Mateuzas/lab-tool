@@ -150,7 +150,7 @@ connect.
 | `recon exposures [--limit N]` | the 13 curated exposure checks on the active program's live hosts (map first), through the guard as `tool:nuclei`; no response bodies kept. Same exit codes as `recon map` |
 | `recon list H [--json]` | the look-here list |
 | `program browse [--handle H]` | hosts your own browsing hit that aren't in scope (the site's CDN, its login), and the ones you approved |
-| `program browse allow HOST… [--any-method]` / `remove HOST…` | approve a host for **your own** browsing only (GET/HEAD/OPTIONS; `--any-method` for login hosts that need POST). Tools, maps, replays and Claude stay refused; out-of-scope hosts can't be approved. Applies within seconds |
+| `program browse allow HOST… [--any-method]` / `remove HOST…` | approve a host for **your own** browsing only (GET/HEAD/OPTIONS; `--any-method` for login hosts that need POST). Tools, maps, replays and Claude stay refused; out-of-scope hosts can't be approved. Applies within seconds. A page's scripts, CSS, fonts and images load on their own (CONTRACTS §3.6); approve hosts for things like login/captcha iframes and XHR APIs |
 | `program show [H] [--json]` | one program at a glance: scope, rules, legal basis (and whether the owner's written note is recorded), recon, findings, time; default the active program |
 | `finding new <slug> [--title T] [--handle H]` | a draft at `findings/<handle>-<slug>/finding.md` with front matter and the report sections |
 | `finding list [--handle H] [--json]` | your findings, newest first (older drafts without front matter are read too) |

@@ -21,6 +21,9 @@ DEFAULT_RPS = 2.0          # rules.rate_limit_rps == null (CONTRACTS §3.1 step 
 MAX_WAIT_S = 10.0          # wait up to 10 s for a token, then rate-limited
 BROWSE_RPS = 20.0          # approved browse-only hosts (CDNs, login): their own, looser bucket
 READ_METHODS = ("GET", "HEAD", "OPTIONS")
+# Sec-Fetch-Dest values of a page's subresources that pass as category asset (§3.6). Not document,
+# iframe, empty (fetch/XHR) or workers: those carry the page's logic and go through `program browse`.
+ASSET_DESTS = ("script", "style", "image", "font", "audio", "video", "track", "manifest")
 _HOSTNAME = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
 DEFAULT_RECON_RPS = 2.0
 MISSING_UA = "kali-lab"
@@ -553,6 +556,29 @@ class Policy(object):
             return "browse-read-only"
         return None
 
+    def asset_decision(self, method, actor, fetch_dest, referer):
+        """CONTRACTS §3.6: None when a not-in-scope request is a static asset the human's browser
+        loads for a page that is itself in scope or an approved browse host. The caller has
+        already checked scope_out for the asset itself. Any failure keeps `not-in-scope`."""
+        if actor != "human" or (method or "").upper() not in ("GET", "HEAD"):
+            return "not-in-scope"
+        if (fetch_dest or "").strip().lower() not in ASSET_DESTS:
+            return "not-in-scope"
+        try:
+            ref = urlsplit((referer or "").strip())
+            port = ref.port
+        except ValueError:
+            return "not-in-scope"
+        scheme, host = ref.scheme.lower(), norm_host(ref.hostname)
+        if scheme not in ("http", "https") or not host:
+            return "not-in-scope"
+        reason, category = self.scope_decision(host, scheme, port, ref.path or "/")
+        if reason is None and category == "target":
+            return None
+        if reason == "not-in-scope" and self.browse_decision(host, "GET", actor) is None:
+            return None
+        return "not-in-scope"
+
     def describe(self):
         return {"program": self.handle, "rate_limit_rps": self.rules_rps, "effective_rps": self.rps,
                 "browse_hosts": len(self.browse),
@@ -621,10 +647,12 @@ class Decision(object):
         return "Decision(%s, %s, %s)" % ("allowed" if self.allowed else "refused", self.reason, self.category)
 
 
-def decide(policy, authority, sni, host_header, tls, scheme, port, path, actor, ips=None, method=None):
+def decide(policy, authority, sni, host_header, tls, scheme, port, path, actor, ips=None, method=None,
+           fetch_dest=None, referer=None):
     """Steps 0-6a of CONTRACTS §3.1 (everything except waiting for a rate-limit token).
     ips: resolved addresses of the host (None = not resolved, skip step 5). A host that is not in
-    scope may still pass as an approved browse-only host (§3.5: human, read methods by default)."""
+    scope may still pass as an approved browse-only host (§3.5: human, read methods by default) or
+    as a page asset (§3.6: fetch_dest = Sec-Fetch-Dest, referer = Referer or else Origin)."""
     host = host_mismatch(authority, sni, host_header, tls)
     if host is None:
         return Decision(False, "host-mismatch", "target", norm_host(authority))
@@ -634,6 +662,9 @@ def decide(policy, authority, sni, host_header, tls, scheme, port, path, actor, 
     if reason == "not-in-scope" and host in policy.browse:
         reason = policy.browse_decision(host, method, actor)
         category = "browse"
+    elif reason == "not-in-scope":
+        reason = policy.asset_decision(method, actor, fetch_dest, referer)
+        category = "target" if reason else "asset"
     if reason:
         return Decision(False, reason, category, host)
     if ips is not None:
