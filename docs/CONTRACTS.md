@@ -127,7 +127,8 @@ header. **All three must agree** (case-insensitive, trailing dot removed), other
 1. no active profile → `no-profile`
 2. host matches any `scope.out` entry → `out-of-scope`
 3. host is in `recon-sources.json` → allow, category `recon-source` (no header, own rate limit)
-4. no `scope.in` entry matches → `not-in-scope`
+4. no `scope.in` entry matches → `not-in-scope`, unless the host is an approved browse host (§3.5),
+   a page asset (§3.6) or, for the human actor only, an unrelated third party (§3.7)
 5. a resolved IP is private, loopback, link-local, CGNAT or metadata (169.254.169.254) and the
    profile doesn't list it as `ip`/`cidr` → `internal-address`
 6. rate limit bucket empty → wait up to 10 s, then `rate-limited`. Rate = `rules.rate_limit_rps`;
@@ -201,6 +202,35 @@ Security: `Sec-Fetch-Dest` and `Referer` are client-supplied, but only the human
 and the actor comes from the listener port and uid (§3.3, §5), so tools and Claude can't use this
 path; for your browser it only lets through GETs of static files a visited in-scope page asked for.
 
+### 3.7 Two lanes: your browser's third-party traffic (BE-31)
+User decision 2026-12-04: a real browser hits dozens of hosts that have nothing to do with the
+program (Google sign-in, captcha providers such as arkoselabs.com, CDNs, analytics); refusing them
+broke logins and pages on almost every program. Tools, `bounty-run`, the access check and Claude keep
+the strict lane above. For the **human** actor only, a request still refused `not-in-scope` after
+§3.1, §3.5 and §3.6 (or `browse-read-only`: approving a host never makes it stricter) is judged by
+organisation:
+- **same organisation** → stays `not-in-scope`. A host is the program's when its registrable domain
+  equals that of any host the scope names: `scope.in` and `scope.out` entries, wildcard bases, `url`
+  hosts, and hostnames in `scope.in` "other" entries; a `scope.in` glob such as `*acme*` counts as
+  well. A slip onto the program's own unlisted hosts is still an out-of-scope violation, so it stays
+  refused (`program browse allow` is for these);
+- **IP literal** → stays `not-in-scope` (no telling whose it is);
+- otherwise **third party** → allowed, any method, category **`third-party`**.
+Registrable domain: the last two labels, three when the last two are a listed multi-part public
+suffix (`co.uk`, `com.au`, `co.jp`, `com.br`, …; a short built-in list, not the full Public Suffix
+List). An unlisted suffix makes the suffix itself the "domain" (`app.acme.com.ar` → `com.ar`), which
+only groups more hosts with the program (refused), never fewer.
+`scope.out` still wins (`out-of-scope`), internal addresses are still refused, no program
+identification headers are added, the browse bucket (20 req/s) applies. Logged with
+`category: third-party` in the flow log and `.mitm`; `host/bounty flows` leaves them out (and so do
+`program browse` candidates and `ac candidates`, which only ever took refused or `target` flows);
+`flows export` keeps them. The upstream connection check accepts a host for 60 s after a request to
+it was allowed as third-party (same mechanism as §3.6), still pinned to the checked address.
+Security: a request you hand-send from Burp Repeater/Intruder to an unrelated third party is **not
+stopped**, only logged; keep attacks on the program's hosts. Same-organisation and `scope.out`
+hosts stay refused, and the actor comes from the listener port and uid (§3.3, §5), so tools and
+Claude can't use this lane.
+
 ## 4. Ranking (ADR 007)
 
 `host/bounty programs rank [--json] [--top N] [--explain <handle>] [--include-no-bounty] [--include-join]`
@@ -245,7 +275,7 @@ One line per request the guard saw, allowed or refused:
 
 ```json
 {"ts":"2026-11-13T12:00:00.123Z","program":"intigriti-acme-acme","actor":"human|claude|tool:<name>",
- "category":"target|recon-source","decision":"allowed|refused","reason":null,
+ "category":"target|recon-source|browse|asset|third-party","decision":"allowed|refused","reason":null,
  "method":"GET","url":"https://app.acme.com/api/me","host":"app.acme.com","ip":"203.0.113.7",
  "status":200,"req_bytes":512,"resp_bytes":2048,"ms":143,"egress_ip":"198.51.100.20","flow_id":"<mitm id>"}
 ```

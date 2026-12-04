@@ -35,7 +35,7 @@ FLOWS = os.environ.get("BOUNTY_FLOWS", "/var/lib/bounty-guard/flows")
 NO_PROFILE = "_none"   # flows refused while no program was active
 CLAUDE_PORT = int(os.environ.get("BOUNTY_CLAUDE_PORT", "8082"))
 DNS_TTL = 30.0
-ASSET_TTL = 60.0   # how long server_connect accepts a host `request` just allowed as a page asset
+ASSET_TTL = 60.0   # how long server_connect accepts a host `request` just allowed as asset/third-party
 
 
 def now_iso(ms=True):
@@ -76,7 +76,7 @@ class BountyGuard(object):
         self.browse_bucket = None
         self.tunnels = {}
         self.dns = {}
-        self.asset_hosts = {}   # host -> monotonic expiry (§3.6)
+        self.asset_hosts = {}   # host -> monotonic expiry (§3.6 assets, §3.7 third parties)
         self.egress_ip = None
         self.egress_error = None
         self.log_error = None
@@ -264,8 +264,8 @@ class BountyGuard(object):
         meta["ip"] = ips[0] if ips else None
         if reason:
             return self._refuse(flow, meta, reason)
-        bucket = {"recon-source": self.recon_bucket, "browse": self.browse_bucket,
-                  "asset": self.browse_bucket}.get(d.category, self.target_bucket)
+        bucket = {"recon-source": self.recon_bucket, "browse": self.browse_bucket, "asset": self.browse_bucket,
+                  "third-party": self.browse_bucket}.get(d.category, self.target_bucket)
         wait = bucket.reserve(time.monotonic())
         if wait is None:
             return self._refuse(flow, meta, "rate-limited")
@@ -278,8 +278,8 @@ class BountyGuard(object):
             if not d.allowed:
                 return self._refuse(flow, meta, d.reason)
             meta["program"] = policy.handle
-        if d.category == "asset":
-            # host_decision in server_connect has no request headers to judge an asset by.
+        if d.category in ("asset", "third-party"):
+            # host_decision in server_connect has neither the request headers nor the actor.
             mono = time.monotonic()
             self.asset_hosts = {h: t for h, t in self.asset_hosts.items() if t > mono}
             self.asset_hosts[d.host] = mono + ASSET_TTL

@@ -73,7 +73,7 @@ docker run --rm --network none -v "$WS/testca":/w "$IMAGE" sh -c '
   openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=guard-test CA" -keyout ca.key -out ca.pem \
     -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
   openssl req -newkey rsa:2048 -nodes -subj "/CN=app.acme.test" -keyout leaf.key -out leaf.csr 2>/dev/null
-  printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\nsubjectAltName=DNS:app.acme.test,DNS:deep.app.acme.test,DNS:acme.test,DNS:community.acme.test,DNS:legacy.acme.test,DNS:other.test,DNS:unrelated.test,DNS:whoami.recon.test,DNS:intranet.acme.test,DNS:meta.acme.test,IP:10.99.0.10,IP:203.0.113.10\n" > ext
+  printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\nsubjectAltName=DNS:app.acme.test,DNS:deep.app.acme.test,DNS:acme.test,DNS:community.acme.test,DNS:legacy.acme.test,DNS:other.test,DNS:shop.other.test,DNS:unrelated.test,DNS:whoami.recon.test,DNS:intranet.acme.test,DNS:meta.acme.test,IP:10.99.0.10,IP:203.0.113.10\n" > ext
   openssl x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile ext -out leaf.pem 2>/dev/null
   chmod 644 *' || { echo "test CA failed"; exit 1; }
 
@@ -122,10 +122,10 @@ mkdir -p "$WS/programs/test-broken" && echo '{"schema": 1, "handle": "test-broke
 
 # The root filesystem is read-only, so the fake names go into /etc/hosts when the container is made.
 BOUNTY_GUARD_ADD_HOSTS=""
-for n in app.acme.test deep.app.acme.test acme.test community.acme.test legacy.acme.test other.test unrelated.test whoami.recon.test; do
+for n in app.acme.test deep.app.acme.test acme.test community.acme.test legacy.acme.test other.test shop.other.test unrelated.test whoami.recon.test; do
   BOUNTY_GUARD_ADD_HOSTS="$BOUNTY_GUARD_ADD_HOSTS $n:203.0.113.10"
 done
-export BOUNTY_GUARD_ADD_HOSTS="$BOUNTY_GUARD_ADD_HOSTS intranet.acme.test:10.99.0.10 meta.acme.test:169.254.169.254"
+export BOUNTY_GUARD_ADD_HOSTS="$BOUNTY_GUARD_ADD_HOSTS intranet.acme.test:10.99.0.10 meta.acme.test:169.254.169.254 intranet.unrelated.test:10.99.0.10"
 host/bounty guard start || { echo "guard start failed"; docker logs "$C" | tail; exit 1; }
 docker network connect --ip 203.0.113.2 "$NET" "$C"
 docker network connect --ip 10.99.0.2 "$NETI" "$C"
@@ -173,7 +173,8 @@ expect "$(req human 'https://app.acme.test/x/..%2fadmin/c3')" "403 out-of-scope"
 expect "$(req human https://legacy.acme.test/c4)" "403 out-of-scope" "out-of-scope 'other' entry that is a hostname"
 
 echo "== (d) not in scope"
-expect "$(req human https://unrelated.test/d1)" "403 not-in-scope" "unrelated host"
+expect "$(req human https://shop.other.test/d1)" "403 not-in-scope" "host of the same organisation, not in scope"
+expect "$(req claude https://unrelated.test/d5)" "403 not-in-scope" "unrelated host (not your browser)"
 expect "$(req human https://other.test/elsewhere/d2)" "403 not-in-scope" "url entry: path outside the prefix"
 expect "$(req human https://other.test/allowedx/d3)" "403 not-in-scope" "url entry: prefix only on segment boundary"
 expect "$(req human http://203.0.113.10/d4)" "403 not-in-scope" "IP literal not listed"
@@ -557,43 +558,58 @@ expect "$got" "[(['kl-env-file', 'kl-git-config'], True)]" "recon list shows the
 
 echo "== (s) browse-only hosts you approve (CONTRACTS §3.5)"
 use test-acme
-expect "$(req human https://unrelated.test/brw-0)" "403 not-in-scope" "before approval: a host outside the scope is refused"
+expect "$(req human https://shop.other.test/brw-0)" "403 not-in-scope" "before approval: a host outside the scope is refused"
 host/bounty program browse allow community.acme.test --handle test-acme >/dev/null 2>&1; rc=$?
 expect "$rc" 64 "an out-of-scope host can't be approved"
-host/bounty program browse allow unrelated.test --handle test-acme >/dev/null 2>&1; rc=$?
+host/bounty program browse allow shop.other.test --handle test-acme >/dev/null 2>&1; rc=$?
 expect "$rc" 0 "program browse allow"
-for _ in $(seq 1 30); do got=$(req human https://unrelated.test/brw-1); [ "$got" = "200 " ] && break; sleep 0.5; done
+for _ in $(seq 1 30); do got=$(req human https://shop.other.test/brw-1); [ "$got" = "200 " ] && break; sleep 0.5; done
 expect "$got" "200 " "approved host reachable for your own GET (autoreload picked browse.json up)"
-expect "$(req human -X POST -d x=1 https://unrelated.test/brw-2)" "403 browse-read-only" "POST refused: read methods only"
-expect "$(req claude https://unrelated.test/brw-3)" "403 browse-human-only" "Claude refused on a browse-only host"
-docker exec "$C" bounty-run --actor human -- katana -silent -duc -d 1 -u https://unrelated.test/brw-4 >/dev/null 2>&1
+expect "$(req human -X POST -d x=1 https://shop.other.test/brw-2)" "403 browse-read-only" "POST refused: read methods only"
+expect "$(req claude https://shop.other.test/brw-3)" "403 browse-human-only" "Claude refused on a browse-only host"
+docker exec "$C" bounty-run --actor human -- katana -silent -duc -d 1 -u https://shop.other.test/brw-4 >/dev/null 2>&1
 sleep 1
 line=$(flows test-acme | grep '/brw-4' | head -1)
 expect "$(echo "$line" | jget '(d["actor"], d["decision"], d["reason"])')" "('tool:katana', 'refused', 'browse-human-only')" "tools refused on a browse-only host"
 line=$(flows test-acme | grep '/brw-1' | tail -1)   # the polling loop's earlier tries were refused
 expect "$(echo "$line" | jget '(d["decision"], d["category"])')" "('allowed', 'browse')" "browse traffic logged as category browse"
-got=$(body human https://unrelated.test/brw-5 | jget 'd["headers"].get("X-Intigriti-Username")')
+got=$(body human https://shop.other.test/brw-5 | jget 'd["headers"].get("X-Intigriti-Username")')
 expect "$got" "None" "no program identification headers sent to a browse-only host"
-host/bounty program browse allow unrelated.test --any-method --handle test-acme >/dev/null 2>&1
-for _ in $(seq 1 30); do got=$(req human -X POST -d x=1 https://unrelated.test/brw-6); [ "$got" = "200 " ] && break; sleep 0.5; done
+host/bounty program browse allow shop.other.test --any-method --handle test-acme >/dev/null 2>&1
+for _ in $(seq 1 30); do got=$(req human -X POST -d x=1 https://shop.other.test/brw-6); [ "$got" = "200 " ] && break; sleep 0.5; done
 expect "$got" "200 " "--any-method allows POST"
-host/bounty program browse remove unrelated.test --handle test-acme >/dev/null 2>&1
-for _ in $(seq 1 30); do got=$(req human https://unrelated.test/brw-7); [ "$got" = "403 not-in-scope" ] && break; sleep 0.5; done
+host/bounty program browse remove shop.other.test --handle test-acme >/dev/null 2>&1
+for _ in $(seq 1 30); do got=$(req human https://shop.other.test/brw-7); [ "$got" = "403 not-in-scope" ] && break; sleep 0.5; done
 expect "$got" "403 not-in-scope" "removed: refused again"
 
 echo "== (s2) page assets for your browser (CONTRACTS §3.6)"
 A=(-H "Sec-Fetch-Dest: script" -H "Referer: https://app.acme.test/page")
-got=$(req human "${A[@]}" https://unrelated.test/ast-1.js)
+got=$(req human "${A[@]}" https://shop.other.test/ast-1.js)
 expect "$got" "200 " "script asked for by an in-scope page loads (upstream connect allowed too)"
 line=$(flows test-acme | grep '/ast-1.js' | tail -1)
 expect "$(echo "$line" | jget '(d["decision"], d["category"])')" "('allowed', 'asset')" "logged as category asset"
-got=$(body human "${A[@]}" https://unrelated.test/ast-2.js | jget 'd["headers"].get("X-Intigriti-Username")')
+got=$(body human "${A[@]}" https://shop.other.test/ast-2.js | jget 'd["headers"].get("X-Intigriti-Username")')
 expect "$got" "None" "no program identification headers on an asset"
-expect "$(req human -H "Sec-Fetch-Dest: document" -H "Referer: https://app.acme.test/page" https://unrelated.test/ast-3)" "403 not-in-scope" "navigation to the asset host still refused"
-expect "$(req human -H "Sec-Fetch-Dest: script" -H "Referer: https://evil.test/" https://unrelated.test/ast-4.js)" "403 not-in-scope" "asset for a page outside the scope refused"
-expect "$(req claude "${A[@]}" https://unrelated.test/ast-5.js)" "403 not-in-scope" "Claude can't use the asset path"
-expect "$(req human -X POST -d x=1 "${A[@]}" https://unrelated.test/ast-6.js)" "403 not-in-scope" "POST never an asset"
+expect "$(req human -H "Sec-Fetch-Dest: document" -H "Referer: https://app.acme.test/page" https://shop.other.test/ast-3)" "403 not-in-scope" "navigation to the asset host still refused"
+expect "$(req human -H "Sec-Fetch-Dest: script" -H "Referer: https://evil.test/" https://shop.other.test/ast-4.js)" "403 not-in-scope" "asset for a page outside the scope refused"
+expect "$(req claude "${A[@]}" https://shop.other.test/ast-5.js)" "403 not-in-scope" "Claude can't use the asset path"
+expect "$(req human -X POST -d x=1 "${A[@]}" https://shop.other.test/ast-6.js)" "403 not-in-scope" "POST never an asset"
 expect "$(req human "${A[@]}" https://community.acme.test/ast-7.js)" "403 out-of-scope" "out-of-scope asset host still refused"
+
+echo "== (s3) your browser's traffic to unrelated third parties (CONTRACTS §3.7)"
+got=$(req human -X POST -d x=1 https://unrelated.test/tp-1)
+expect "$got" "200 " "your POST to an unrelated host passes (upstream connect allowed too)"
+line=$(flows test-acme | grep '/tp-1"' | tail -1)
+expect "$(echo "$line" | jget '(d["actor"], d["decision"], d["category"])')" "('human', 'allowed', 'third-party')" "logged as category third-party"
+got=$(body human https://unrelated.test/tp-2 | jget 'd["headers"].get("X-Intigriti-Username")')
+expect "$got" "None" "no program identification headers to a third party"
+expect "$(req human https://shop.other.test/tp-3)" "403 not-in-scope" "same-organisation host outside the scope still refused"
+expect "$(req human https://community.acme.test/tp-4)" "403 out-of-scope" "out-of-scope host still refused"
+expect "$(req claude https://unrelated.test/tp-5)" "403 not-in-scope" "Claude refused on a third-party host"
+expect "$(req human -H 'X-Bounty-Actor: tool:mytool' https://unrelated.test/tp-6)" "403 not-in-scope" "tools refused on a third-party host"
+expect "$(req human https://intranet.unrelated.test/tp-7)" "403 internal-address" "third party resolving to an internal address refused"
+got=$(host/bounty flows --handle test-acme --tail 5000 --json | jget '([r["category"] for r in d if "/tp-3" in r["url"]], sum(1 for r in d if r["category"] == "third-party"))')
+expect "$got" "(['target'], 0)" "third-party flows kept out of host/bounty flows (raw log keeps them)"
 
 echo "== (l) rate_limit_rps 0: only human traffic"
 use test-acme-norate

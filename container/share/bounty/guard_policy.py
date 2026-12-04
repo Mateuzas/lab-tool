@@ -124,6 +124,29 @@ def is_ip_literal(host):
     return parse_ip(host) is not None
 
 
+# shortcut: a few common multi-part public suffixes, not the full Public Suffix List (no dependency).
+# A suffix missing here makes registrable_domain return the suffix itself ("com.ar"), which groups
+# more hosts with the program (refused), never fewer. Add one when a program's scope uses it.
+MULTI_SUFFIXES = frozenset((
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "ltd.uk", "plc.uk", "net.uk",
+    "com.au", "net.au", "org.au", "edu.au", "gov.au", "co.jp", "ne.jp", "or.jp", "ac.jp",
+    "co.nz", "org.nz", "net.nz", "com.br", "net.br", "org.br", "co.in", "net.in", "org.in",
+    "co.za", "org.za", "com.tr", "com.mx", "com.cn", "net.cn", "org.cn", "com.hk", "com.sg",
+    "com.tw", "co.kr", "or.kr", "co.il", "com.ar", "com.co", "com.pl", "co.id", "com.my",
+    "com.ph", "com.vn", "com.ua", "co.th", "com.sa", "com.eg", "com.ng", "co.ke"))
+
+
+def registrable_domain(host):
+    """'login.Acme.co.uk.' -> 'acme.co.uk': the last two labels, three under a MULTI_SUFFIXES
+    suffix. IP literals and single labels come back as they are (normalised)."""
+    h = norm_host(host)
+    if not h or is_ip_literal(h):
+        return h
+    labels = h.split(".")
+    n = 3 if ".".join(labels[-2:]) in MULTI_SUFFIXES else 2
+    return ".".join(labels[-n:])
+
+
 # ---------------------------------------------------------------- paths
 
 def _path_variants(raw_path):
@@ -482,6 +505,15 @@ class Policy(object):
         self.listed_networks = [e.network for e in self.scope_in if e.kind == "cidr"]
         self.out_networks = [e.network for e in self.scope_out if e.kind == "cidr"]
         self.browse = compile_browse(profile.get("browse"))
+        # §3.7 "same organisation": every host the scope names, in or out. scope.in is read the way
+        # scope.out is, so hostnames under "other" and globs like "*acme*" count too (if unsure, same org).
+        self.org_globs, self.org_domains = [], set()
+        for e in [x for x in (compile_entry(e, True) for e in ins) if x is not None] + self.scope_out:
+            base = e.host[2:] if e.host.startswith("*.") else e.host
+            if e.kind == "glob":
+                self.org_globs.append(e)
+            elif base and "*" not in base and not is_ip_literal(base):
+                self.org_domains.add(registrable_domain(base))
 
     # -- host level (CONNECT, server connect) -------------------------------------------
     def host_decision(self, host):
@@ -579,6 +611,15 @@ class Policy(object):
             return None
         return "not-in-scope"
 
+    def third_party(self, host):
+        """CONTRACTS §3.7: True when a host that isn't in scope belongs to no organisation in the
+        program's scope (its registrable domain matches no scope host's), so the human's browser
+        may use it. IP literals never qualify: there is no telling whose they are."""
+        h = norm_host(host)
+        if not h or is_ip_literal(h) or registrable_domain(h) in self.org_domains:
+            return False
+        return not any(entry_matches_host(e, h, True) for e in self.org_globs)
+
     def describe(self):
         return {"program": self.handle, "rate_limit_rps": self.rules_rps, "effective_rps": self.rps,
                 "browse_hosts": len(self.browse),
@@ -652,7 +693,8 @@ def decide(policy, authority, sni, host_header, tls, scheme, port, path, actor, 
     """Steps 0-6a of CONTRACTS §3.1 (everything except waiting for a rate-limit token).
     ips: resolved addresses of the host (None = not resolved, skip step 5). A host that is not in
     scope may still pass as an approved browse-only host (§3.5: human, read methods by default) or
-    as a page asset (§3.6: fetch_dest = Sec-Fetch-Dest, referer = Referer or else Origin)."""
+    as a page asset (§3.6: fetch_dest = Sec-Fetch-Dest, referer = Referer or else Origin), and a
+    human's request to an unrelated third party passes as category third-party (§3.7)."""
     host = host_mismatch(authority, sni, host_header, tls)
     if host is None:
         return Decision(False, "host-mismatch", "target", norm_host(authority))
@@ -666,6 +708,9 @@ def decide(policy, authority, sni, host_header, tls, scheme, port, path, actor, 
         # A host in scope only under some paths keeps its other paths refused, assets or not.
         reason = policy.asset_decision(method, actor, fetch_dest, referer)
         category = "target" if reason else "asset"
+    # browse-read-only too: approving a third-party host must not make it stricter than not approving it.
+    if reason in ("not-in-scope", "browse-read-only") and actor == "human" and policy.third_party(host):
+        reason, category = None, "third-party"
     if reason:
         return Decision(False, reason, category, host)
     if ips is not None:
