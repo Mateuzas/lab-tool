@@ -63,7 +63,7 @@ class Browse(unittest.TestCase):
 
     def setUp(self):
         p = profile()
-        p["browse"] = {"hosts": {"cdn.acmestatic.com": {"methods": "read"}, "login.idp.test": {"methods": "any"},
+        p["browse"] = {"hosts": {"static.example.net": {"methods": "read"}, "login.idp.test": {"methods": "any"},
                                  "community.acme.com": {"methods": "any"},     # out of scope: never usable
                                  "10.0.0.1": {}, "*.wild.test": {}, "bad host": {}}}
         self.p = pol(p)
@@ -72,37 +72,37 @@ class Browse(unittest.TestCase):
         return gp.decide(self.p, host, host, host, True, "https", 443, "/x", actor, ips, method=method)
 
     def test_human_read_allowed_as_browse(self):
-        r = self.d("cdn.acmestatic.com")
+        r = self.d("static.example.net")
         self.assertEqual((r.allowed, r.category), (True, "browse"))
-        self.assertTrue(self.d("cdn.acmestatic.com", method="HEAD").allowed)
+        self.assertTrue(self.d("static.example.net", method="HEAD").allowed)
 
     def test_tools_and_claude_refused(self):
-        self.assertEqual(self.d("cdn.acmestatic.com", actor="tool:katana").reason, "browse-human-only")
-        self.assertEqual(self.d("cdn.acmestatic.com", actor="claude").reason, "browse-human-only")
+        self.assertEqual(self.d("static.example.net", actor="tool:katana").reason, "browse-human-only")
+        self.assertEqual(self.d("static.example.net", actor="claude").reason, "browse-human-only")
 
     def test_write_methods_need_any(self):
-        self.assertEqual(self.d("cdn.acmestatic.com", method="POST").reason, "browse-read-only")
-        self.assertEqual(self.d("cdn.acmestatic.com", method=None).reason, "browse-read-only")
+        self.assertEqual(self.d("static.example.net", method="POST").reason, "browse-read-only")
+        self.assertEqual(self.d("static.example.net", method=None).reason, "browse-read-only")
         self.assertTrue(self.d("login.idp.test", method="POST").allowed)
 
     def test_out_of_scope_never_browse(self):
         self.assertEqual(self.d("community.acme.com").reason, "out-of-scope")
 
     def test_internal_address_still_refused(self):
-        self.assertEqual(self.d("cdn.acmestatic.com", ips=["10.1.2.3"]).reason, "internal-address")
+        self.assertEqual(self.d("static.example.net", ips=["10.1.2.3"]).reason, "internal-address")
 
     def test_malformed_entries_dropped(self):
-        self.assertEqual(sorted(self.p.browse), ["cdn.acmestatic.com", "community.acme.com", "login.idp.test"])
-        self.assertEqual(self.d("other.test").reason, "not-in-scope")
+        self.assertEqual(sorted(self.p.browse), ["community.acme.com", "login.idp.test", "static.example.net"])
+        self.assertEqual(self.d("www.example.net").reason, "not-in-scope")
 
     def test_host_level_allows_upstream_connect(self):
-        self.assertEqual(self.p.host_decision("cdn.acmestatic.com"), (None, "browse"))
+        self.assertEqual(self.p.host_decision("static.example.net"), (None, "browse"))
         self.assertEqual(self.p.host_decision("community.acme.com")[0], "out-of-scope")
 
     def test_no_browse_key_is_the_old_behaviour(self):
         p = pol()
         self.assertEqual(p.browse, {})
-        self.assertEqual(gp.decide(p, "cdn.acmestatic.com", "cdn.acmestatic.com", "cdn.acmestatic.com", True,
+        self.assertEqual(gp.decide(p, "static.example.net", "static.example.net", "static.example.net", True,
                                    "https", 443, "/", "human", method="GET").reason, "not-in-scope")
 
     def test_in_scope_targets_unchanged(self):
@@ -118,14 +118,14 @@ class Assets(unittest.TestCase):
         p["browse"] = {"hosts": {"app.partner.test": {"methods": "read"}}}
         self.p = pol(p)
 
-    def d(self, host="cdn.static.test", dest="script", referer="https://www.acme.com/login", actor="human",
+    def d(self, host="cdn.example.net", dest="script", referer="https://www.acme.com/login", actor="human",
           method="GET", ips=None, path="/app.js"):
         return gp.decide(self.p, host, host, host, True, "https", 443, path, actor, ips, method=method,
                          fetch_dest=dest, referer=referer)
 
     def test_human_script_from_in_scope_page(self):
         r = self.d()
-        self.assertEqual((r.allowed, r.category, r.host), (True, "asset", "cdn.static.test"))
+        self.assertEqual((r.allowed, r.category, r.host), (True, "asset", "cdn.example.net"))
         for dest in ("style", "image", "font", "Font", "manifest"):
             self.assertTrue(self.d(dest=dest).allowed, dest)
         self.assertTrue(self.d(method="HEAD").allowed)
@@ -164,7 +164,77 @@ class Assets(unittest.TestCase):
         self.assertEqual((r.allowed, r.reason, r.category), (False, "not-in-scope", "target"))
 
     def test_host_level_unchanged(self):
-        self.assertEqual(self.p.host_decision("cdn.static.test")[0], "not-in-scope")
+        self.assertEqual(self.p.host_decision("cdn.example.net")[0], "not-in-scope")
+
+
+class ThirdParty(unittest.TestCase):
+    """CONTRACTS §3.7: the human's traffic to hosts unrelated to the program passes."""
+
+    def setUp(self):
+        p = profile()
+        p["scope"]["in"].append({"type": "wildcard", "value": "*.acme.co.uk"})
+        p["scope"]["out"].append({"type": "domain", "value": "accounts.google.com"})
+        p["browse"] = {"hosts": {"captcha.partner.test": {"methods": "read"}}}
+        self.p = pol(p)
+
+    def d(self, host, actor="human", method="GET", ips=None, path="/"):
+        return gp.decide(self.p, host, host, host, True, "https", 443, path, actor, ips, method=method)
+
+    def test_registrable_domain(self):
+        rd = gp.registrable_domain
+        self.assertEqual(rd("login.Acme.com."), "acme.com")
+        self.assertEqual(rd("acme.com"), "acme.com")
+        self.assertEqual(rd("a.b.acme.co.uk"), "acme.co.uk")
+        self.assertEqual(rd("ACME.CO.UK."), "acme.co.uk")
+        self.assertEqual(rd("x.shop.com.au"), "shop.com.au")
+        self.assertEqual(rd("app.acme.com.zz"), "com.zz")    # unknown suffix: wider group, never narrower
+        self.assertEqual(rd("10.1.2.3"), "10.1.2.3")
+        self.assertEqual(rd("[2001:db8::1]"), "2001:db8::1")
+        self.assertEqual(rd("localhost"), "localhost")
+
+    def test_human_any_method(self):
+        for m in ("GET", "POST", "PUT", "DELETE", None):
+            r = self.d("client-api.arkoselabs.com", method=m)
+            self.assertEqual((r.allowed, r.reason, r.category), (True, None, "third-party"), m)
+        self.assertTrue(self.d("www.gstatic.com").allowed)
+
+    def test_same_org_refused(self):
+        # wildcard base, url host, domain entry, "other" hostname in scope.in
+        for h in ("acme.co.uk", "static.example.org", "api.example.net", "x.example.io"):
+            r = self.d(h, path="/x")
+            self.assertEqual((r.allowed, r.reason, r.category), (False, "not-in-scope", "target"), h)
+        self.assertEqual(self.d("docs.example.org", path="/static").reason, "not-in-scope")  # path-scoped host
+        self.assertEqual(self.d("mail.google.com").reason, "not-in-scope")   # scope.out names google.com
+
+    def test_scope_out_refused(self):
+        self.assertEqual(self.d("accounts.google.com").reason, "out-of-scope")
+        self.assertEqual(self.d("community.acme.com").reason, "out-of-scope")
+
+    def test_glob_in_scope_counts_as_same_org(self):
+        p = pol(profile(ins=[{"type": "wildcard", "value": "*acme*"}, {"type": "domain", "value": "acme.com"}]))
+        self.assertEqual(decide(p, "xacmex.com").reason, "not-in-scope")
+        self.assertTrue(decide(p, "www.google.com").allowed)
+
+    def test_ip_literal_refused(self):
+        self.assertEqual(self.d("203.0.113.9").reason, "not-in-scope")
+
+    def test_not_for_tools_or_claude(self):
+        for actor in ("claude", "tool:katana", "tool:unknown"):
+            r = self.d("client-api.arkoselabs.com", actor=actor)
+            self.assertEqual((r.allowed, r.reason), (False, "not-in-scope"), actor)
+
+    def test_internal_address_refused(self):
+        self.assertEqual(self.d("www.gstatic.com", ips=["10.1.2.3"]).reason, "internal-address")
+        self.assertEqual(self.d("www.gstatic.com", ips=["169.254.169.254"]).reason, "internal-address")
+
+    def test_read_only_browse_host_not_stricter(self):
+        self.assertEqual(self.d("captcha.partner.test").category, "browse")
+        r = self.d("captcha.partner.test", method="POST")
+        self.assertEqual((r.allowed, r.category), (True, "third-party"))
+        self.assertEqual(self.d("captcha.partner.test", actor="claude").reason, "browse-human-only")
+
+    def test_host_level_unchanged(self):
+        self.assertEqual(self.p.host_decision("www.gstatic.com")[0], "not-in-scope")
 
 
 class ScopeMatching(unittest.TestCase):
@@ -179,8 +249,8 @@ class ScopeMatching(unittest.TestCase):
         self.assertIsNone(self.reason("a.b.c.acme.com"))
         p = pol(profile(ins=[{"type": "wildcard", "value": "*.acme.com"}]))
         self.assertEqual(decide(p, "acme.com").reason, "not-in-scope")
-        self.assertEqual(decide(p, "evilacme.com").reason, "not-in-scope")
-        self.assertEqual(decide(p, "acme.com.evil.net").reason, "not-in-scope")
+        self.assertEqual(decide(p, "evilacme.com", actor="tool:x").reason, "not-in-scope")
+        self.assertEqual(decide(p, "acme.com.evil.net", actor="tool:x").reason, "not-in-scope")
 
     def test_domain_exact_and_normalised(self):
         self.assertIsNone(self.reason("acme.com"))
@@ -237,7 +307,7 @@ class ScopeMatching(unittest.TestCase):
         d = decide(self.p, "crt.sh", "/?q=%25.acme.com", actor="claude")
         self.assertTrue(d.allowed)
         self.assertEqual(d.category, "recon-source")
-        self.assertEqual(self.reason("sub.crt.sh"), "not-in-scope")
+        self.assertEqual(self.reason("sub.crt.sh", actor="tool:x"), "not-in-scope")
 
     def test_out_beats_recon(self):
         p = pol(profile(outs=[{"type": "domain", "value": "crt.sh"}]))

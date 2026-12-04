@@ -141,5 +141,21 @@ class Recreate(unittest.TestCase):
         self.assertIn(["start", "kali-bounty"], calls)
 
 
+class Flows(unittest.TestCase):
+    """CONTRACTS §3.7: third-party flows stay in the raw log but out of `flows`."""
+
+    def test_third_party_hidden(self):
+        recs = [{"url": "https://app.acme.test/a", "category": "target"},
+                {"url": "https://cdn.x.test/b", "category": "asset"},
+                {"url": "https://client-api.arkoselabs.com/c", "category": "third-party"}]
+        text = "".join(json.dumps(r) + "\n" for r in recs)
+        out = io.StringIO()
+        with mock.patch.object(guard, "running", return_value=True), \
+                mock.patch.object(guard, "_docker", return_value=(0, text, "")) as d:
+            guard.flows("intigriti-acme", as_json=True, out=out)
+        self.assertEqual([r["category"] for r in json.loads(out.getvalue())], ["target", "asset"])
+        self.assertIn('grep -vF \'"category": "third-party"\'', d.call_args[0][0][4])
+
+
 if __name__ == "__main__":
     unittest.main()

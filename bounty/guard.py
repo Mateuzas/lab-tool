@@ -181,14 +181,19 @@ def flows(handle=None, tail=50, as_json=False, out=sys.stdout):
     h = _flow_handle(cfg, handle)
     if tail is not None and tail < 1:
         raise BountyError("usage", "--tail must be >= 1", 64)
-    script = 'cat "$1"/*.jsonl 2>/dev/null' + (' | tail -n %d' % tail if tail else "")
+    # Your browser's third-party traffic (§3.7) stays in the raw log and `flows export`, not here;
+    # dropped before tail so --tail counts hunting flows. The Python check below is the real filter.
+    script = ('cat "$1"/*.jsonl 2>/dev/null | grep -vF \'"category": "third-party"\''
+              + (' | tail -n %d' % tail if tail else ""))
     code, text, err = _docker(["exec", cfg["container"], "sh", "-c", script, "sh", "%s/flows/%s" % (VAR, h)])
     recs = []
     for line in text.splitlines():
         try:
-            recs.append(json.loads(line))
+            r = json.loads(line)
         except ValueError:
             continue
+        if isinstance(r, dict) and r.get("category") != "third-party":
+            recs.append(r)
     if as_json:
         out.write(json.dumps(recs, indent=1, ensure_ascii=False) + "\n")
         return 0
