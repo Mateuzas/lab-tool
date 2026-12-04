@@ -662,7 +662,8 @@ def decide(policy, authority, sni, host_header, tls, scheme, port, path, actor, 
     if reason == "not-in-scope" and host in policy.browse:
         reason = policy.browse_decision(host, method, actor)
         category = "browse"
-    elif reason == "not-in-scope":
+    elif reason == "not-in-scope" and not any(entry_matches_host(e, host, False) for e in policy.scope_in):
+        # A host in scope only under some paths keeps its other paths refused, assets or not.
         reason = policy.asset_decision(method, actor, fetch_dest, referer)
         category = "target" if reason else "asset"
     if reason:

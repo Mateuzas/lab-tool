@@ -159,6 +159,10 @@ class Assets(unittest.TestCase):
     def test_internal_address_still_refused(self):
         self.assertEqual(self.d(ips=["10.1.2.3"]).reason, "internal-address")
 
+    def test_path_scoped_host_not_an_asset(self):
+        r = self.d(host="docs.example.org", path="/static/app.js")   # in scope only under /api/
+        self.assertEqual((r.allowed, r.reason, r.category), (False, "not-in-scope", "target"))
+
     def test_host_level_unchanged(self):
         self.assertEqual(self.p.host_decision("cdn.static.test")[0], "not-in-scope")
 

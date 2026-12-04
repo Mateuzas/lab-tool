@@ -191,7 +191,8 @@ each per program (§3.5) doesn't scale. A request whose host is `not-in-scope` p
 - the page that asked for it is allowed: the host (and path) of `Referer`, or of `Origin` when there
   is no Referer, passes §3.1 as an in-scope target or is an approved browse host (§3.5). No Referer
   and no Origin → refused.
-The asset host's own `scope.out` still wins (`out-of-scope`), internal addresses are still refused,
+The asset host's own `scope.out` still wins (`out-of-scope`); a host in scope only under some paths
+(`url` entries) never passes as an asset on its other paths; internal addresses are still refused,
 no program identification headers are added, and assets share the browse bucket (20 req/s). Logged
 with `category: asset`. A request that fails any of these keeps reason `not-in-scope`, so it still
 shows up as a `program browse` candidate. The upstream connection check (host only) accepts a host
