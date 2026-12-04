@@ -110,6 +110,63 @@ class Browse(unittest.TestCase):
         self.assertEqual((r.allowed, r.category), (True, "target"))
 
 
+class Assets(unittest.TestCase):
+    """CONTRACTS §3.6: a page's static assets from hosts that aren't in scope."""
+
+    def setUp(self):
+        p = profile()
+        p["browse"] = {"hosts": {"app.partner.test": {"methods": "read"}}}
+        self.p = pol(p)
+
+    def d(self, host="cdn.static.test", dest="script", referer="https://www.acme.com/login", actor="human",
+          method="GET", ips=None, path="/app.js"):
+        return gp.decide(self.p, host, host, host, True, "https", 443, path, actor, ips, method=method,
+                         fetch_dest=dest, referer=referer)
+
+    def test_human_script_from_in_scope_page(self):
+        r = self.d()
+        self.assertEqual((r.allowed, r.category, r.host), (True, "asset", "cdn.static.test"))
+        for dest in ("style", "image", "font", "Font", "manifest"):
+            self.assertTrue(self.d(dest=dest).allowed, dest)
+        self.assertTrue(self.d(method="HEAD").allowed)
+        self.assertTrue(self.d(referer="https://www.acme.com").allowed)    # Origin form
+
+    def test_referer_from_approved_browse_host(self):
+        self.assertTrue(self.d(referer="https://app.partner.test/x").allowed)
+
+    def test_navigation_and_xhr_refused(self):
+        for dest in ("document", "iframe", "empty", "worker", "", None):
+            r = self.d(dest=dest)
+            self.assertEqual((r.allowed, r.reason, r.category), (False, "not-in-scope", "target"), dest)
+
+    def test_tools_and_claude_refused(self):
+        self.assertEqual(self.d(actor="tool:katana").reason, "not-in-scope")
+        self.assertEqual(self.d(actor="claude").reason, "not-in-scope")
+
+    def test_write_methods_refused(self):
+        for m in ("POST", "OPTIONS", None):
+            self.assertEqual(self.d(method=m).reason, "not-in-scope", m)
+
+    def test_referer_must_be_in_scope(self):
+        for ref in ("https://evil.test/", "https://community.acme.com/", "https://app.acme.com/admin/x",
+                    "https://crt.sh/", "javascript:alert(1)", "https://www.acme.com:99999/", None, ""):
+            self.assertEqual(self.d(referer=ref).reason, "not-in-scope", ref)
+
+    def test_asset_host_out_of_scope_wins(self):
+        self.assertEqual(self.d(host="community.acme.com").reason, "out-of-scope")
+        self.assertEqual(self.d(host="x.legacy.acme.com").reason, "out-of-scope")
+
+    def test_internal_address_still_refused(self):
+        self.assertEqual(self.d(ips=["10.1.2.3"]).reason, "internal-address")
+
+    def test_path_scoped_host_not_an_asset(self):
+        r = self.d(host="docs.example.org", path="/static/app.js")   # in scope only under /api/
+        self.assertEqual((r.allowed, r.reason, r.category), (False, "not-in-scope", "target"))
+
+    def test_host_level_unchanged(self):
+        self.assertEqual(self.p.host_decision("cdn.static.test")[0], "not-in-scope")
+
+
 class ScopeMatching(unittest.TestCase):
     def setUp(self):
         self.p = pol()

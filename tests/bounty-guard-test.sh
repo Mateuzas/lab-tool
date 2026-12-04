@@ -427,7 +427,7 @@ sleep 1
 expect "$(flows test-acme | grep '/o-claudeport"' | jget 'd["actor"]')" claude "traffic on 8082 logged as claude"
 out=$(host/bounty flows --handle test-acme --tail 500 --json | jget 'sum(1 for r in d if r["url"].endswith("/b2"))')
 expect "$out" 1 "host/bounty flows --json reads the flow log via docker exec"
-host/bounty flows --handle test-acme --tail 3 | grep -q "https://" && check ok "host/bounty flows (text)" || check bad "host/bounty flows (text)"
+grep -q "https://" < <(host/bounty flows --handle test-acme --tail 3) && check ok "host/bounty flows (text)" || check bad "host/bounty flows (text)"
 exp="$WS/export"
 host/bounty flows export test-acme "$exp" >/dev/null 2>&1
 ls "$exp"/test-acme-flows-*/"$day".jsonl "$exp"/test-acme-flows-*/"$day".mitm >/dev/null 2>&1 \
@@ -489,7 +489,7 @@ expect "$rc" 64 "ac session refuses input without a header line"
 printf 'Cookie: sid=%s\n' "$SB" | host/bounty ac session b >/dev/null 2>&1
 got=$(host/bounty ac status --json | jget '(d["a"]["names"], d["a"]["markers"], d["b"]["names"])')
 expect "$got" "(['Cookie'], 1, ['Cookie'])" "ac status shows header names only"
-host/bounty ac status --json | grep -q "$SA" && check bad "ac status never prints a session value" || check ok "ac status never prints a session value"
+grep -q "$SA" < <(host/bounty ac status --json) && check bad "ac status never prints a session value" || check ok "ac status never prints a session value"
 cand=$(host/bounty ac candidates --json)
 got=$(echo "$cand" | jget 'sorted((r["url"].rsplit("/",1)[1], r["safe"]) for r in d)')
 expect "$got" "[('idor', True), ('own', True), ('protected', True), ('public', True), ('write', False)]" "candidates: A's requests, static files skipped, POST marked unsafe"
@@ -513,7 +513,7 @@ sleep 1
 n=$(flows test-acme | python3 -c 'import json,sys; print(sum(1 for l in sys.stdin if l.strip() and json.loads(l).get("actor")=="tool:ac-check"))')
 expect "$n" 8 "replays in the flow log as tool:ac-check (B + none per request)"
 grep -rq "$SA" "$WS/work" && check bad "no session value written to the workspace" || check ok "no session value written to the workspace"
-as_root sh -c 'stat -c %a /dev/shm/bounty-ac/test-acme/a.json' | grep -q '^600$' && check ok "sessions in tmpfs, root 0600" || check bad "sessions in tmpfs, root 0600"
+grep -q '^600$' < <(as_root sh -c 'stat -c %a /dev/shm/bounty-ac/test-acme/a.json') && check ok "sessions in tmpfs, root 0600" || check bad "sessions in tmpfs, root 0600"
 # BE-29: PostgREST writes are judged by the rows they changed, tiny answers are inconclusive.
 docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -b "sid=$SA" -X PATCH -H 'Content-Type: application/json' \
   -H 'Prefer: missing=default, return=minimal' -d '{"title":"x"}' 'https://app.acme.test/rest/v1/notes?id=eq.1'
@@ -537,7 +537,7 @@ got=$(echo "$sent" | python3 -c 'import json,sys; print(sorted({(r["path"].split
 expect "$got" "[('accept_invites', None), ('notes', 'missing=default, return=representation, count=exact'), ('open_notes', 'return=representation, count=exact')]" "replays ask for the rows back (Prefer merged), the RPC is sent unchanged"
 n=$(echo "$sent" | grep -c "sid=$SA")
 expect "$n" 0 "PostgREST replays never carried account A's session"
-host/bounty ac results | grep -q "B 200 wrote rows=1" && check ok "ac results shows rows=N" || check bad "ac results shows rows=N"
+grep -q "B 200 wrote rows=1" < <(host/bounty ac results) && check ok "ac results shows rows=N" || check bad "ac results shows rows=N"
 
 echo "== (r) curated exposure checks on mapped live hosts (CONTRACTS §10.6)"
 use test-acme
@@ -580,6 +580,20 @@ expect "$got" "200 " "--any-method allows POST"
 host/bounty program browse remove unrelated.test --handle test-acme >/dev/null 2>&1
 for _ in $(seq 1 30); do got=$(req human https://unrelated.test/brw-7); [ "$got" = "403 not-in-scope" ] && break; sleep 0.5; done
 expect "$got" "403 not-in-scope" "removed: refused again"
+
+echo "== (s2) page assets for your browser (CONTRACTS §3.6)"
+A=(-H "Sec-Fetch-Dest: script" -H "Referer: https://app.acme.test/page")
+got=$(req human "${A[@]}" https://unrelated.test/ast-1.js)
+expect "$got" "200 " "script asked for by an in-scope page loads (upstream connect allowed too)"
+line=$(flows test-acme | grep '/ast-1.js' | tail -1)
+expect "$(echo "$line" | jget '(d["decision"], d["category"])')" "('allowed', 'asset')" "logged as category asset"
+got=$(body human "${A[@]}" https://unrelated.test/ast-2.js | jget 'd["headers"].get("X-Intigriti-Username")')
+expect "$got" "None" "no program identification headers on an asset"
+expect "$(req human -H "Sec-Fetch-Dest: document" -H "Referer: https://app.acme.test/page" https://unrelated.test/ast-3)" "403 not-in-scope" "navigation to the asset host still refused"
+expect "$(req human -H "Sec-Fetch-Dest: script" -H "Referer: https://evil.test/" https://unrelated.test/ast-4.js)" "403 not-in-scope" "asset for a page outside the scope refused"
+expect "$(req claude "${A[@]}" https://unrelated.test/ast-5.js)" "403 not-in-scope" "Claude can't use the asset path"
+expect "$(req human -X POST -d x=1 "${A[@]}" https://unrelated.test/ast-6.js)" "403 not-in-scope" "POST never an asset"
+expect "$(req human "${A[@]}" https://community.acme.test/ast-7.js)" "403 out-of-scope" "out-of-scope asset host still refused"
 
 echo "== (l) rate_limit_rps 0: only human traffic"
 use test-acme-norate
