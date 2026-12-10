@@ -17,6 +17,7 @@ ROOT=$PWD
 IMAGE=${BOUNTY_TEST_IMAGE:-kali-lab:guard-test}
 C=kali-bounty-test
 T=kali-bounty-test-target
+RB=kali-bounty-test-rebind
 NET=kali-bounty-testnet
 NETI=kali-bounty-testnet-int
 PORT=18081
@@ -39,13 +40,13 @@ check() { if [ "$1" = ok ]; then echo "  PASS: $2"; else echo "  FAIL: $2"; fail
 expect() { if [ "$1" = "$2" ]; then check ok "$3"; else check bad "$3 (got '$1', want '$2')"; fi; }
 
 cleanup() {
-  docker rm -f "$C" "$T" >/dev/null 2>&1
+  docker rm -f "$C" "$T" "$RB" >/dev/null 2>&1
   docker network rm "$NET" "$NETI" >/dev/null 2>&1
   docker volume rm "$VOL" "$VOL-home" >/dev/null 2>&1
   rm -rf "$WS"
 }
 [ -n "${BOUNTY_TEST_KEEP:-}" ] || trap cleanup EXIT
-cleanup_quiet() { docker rm -f "$C" "$T" >/dev/null 2>&1; docker network rm "$NET" "$NETI" >/dev/null 2>&1; docker volume rm "$VOL" "$VOL-home" >/dev/null 2>&1; }
+cleanup_quiet() { docker rm -f "$C" "$T" "$RB" >/dev/null 2>&1; docker network rm "$NET" "$NETI" >/dev/null 2>&1; docker volume rm "$VOL" "$VOL-home" >/dev/null 2>&1; }
 cleanup_quiet
 
 as_root() { docker exec "$C" "$@"; }
@@ -251,17 +252,90 @@ echo_json=$(body human http://app.acme.test/i2 -H 'User-Agent:' -H 'X-Bounty-Act
 expect "$(echo "$echo_json" | jget '{k.lower(): v for k, v in d["headers"].items()}.get("user-agent")')" "Intigriti - tester - kali-lab" "missing User-Agent becomes kali-lab"
 expect "$(echo "$echo_json" | jget '[k for k in d["headers"] if k.lower()=="x-bounty-actor"]')" "[]" "X-Bounty-Actor stripped on plain http too"
 
-echo "== keep-alive: many requests on one client connection (upstream connections don't pile up)"
-# Before the fix every request left an idle upstream connection open; the fake target (like servers
-# that cap connections) stopped answering after 5 and every 6th request hung.
-got=$(docker exec "$C" bounty-run --actor human -- sh -c 'u=""; for i in $(seq 1 12); do u="$u -o /dev/null https://app.acme.test/ka-$i"; done; curl -s --http1.1 -m 15 -w "%{http_code} " $u')
-expect "$(echo $got)" "200 200 200 200 200 200 200 200 200 200 200 200" "12 keep-alive HTTP/1.1 requests through the guard all answered"
+echo "== keep-alive: one client connection reuses one upstream connection (BE-33)"
+# Before BE-33 every request opened (and TLS-handshook) its own upstream connection, closed after
+# the answer. Now the client's keep-alive connection keeps one upstream connection per host.
+sleep 10   # human burst bucket full again: the time below is the guard's, not the rate limit's
+got=$(docker exec "$C" bounty-run --actor human -- sh -c 'u=""; for i in $(seq 1 20); do u="$u https://app.acme.test/ka-$i"; done; s=$(date +%s%N); curl -s --http1.1 -m 30 $u; echo "ms $(( ($(date +%s%N) - s) / 1000000 ))"')
+expect "$(echo "$got" | python3 -c 'import json,sys; r=[json.loads(l) for l in sys.stdin if l.startswith("{")]; print(len(r), len({x["conn"] for x in r}))')" \
+       "20 1" "20 keep-alive HTTP/1.1 requests all answered, over one upstream connection"
+echo "  20 sequential GETs on one client connection: $(echo "$got" | sed -n 's/^ms //p') ms"
+
+echo "== a reused connection only serves the host it was opened for (BE-33)"
+# One plain-HTTP client connection asking three hosts that all resolve to 203.0.113.10.
+got=$(docker exec "$C" bounty-run --actor human -- python3 -c '
+import http.client, json
+c = http.client.HTTPConnection("127.0.0.1", 8080, timeout=15)
+by = {}
+for h in ("app.acme.test", "acme.test", "app.acme.test", "deep.app.acme.test", "acme.test"):
+    c.request("GET", "http://%s/share" % h, headers={"Host": h})
+    by.setdefault(h, set()).add(json.loads(c.getresponse().read())["conn"])
+print(all(len(v) == 1 for v in by.values()), len(set.union(*by.values())))')
+expect "$got" "True 3" "three hosts on one IP: each reuses its own upstream connection, none shares another's"
+
+echo "== idle upstream connections don't accumulate (BE-33)"
+docker exec "$C" bounty-run --actor human -- sh -c 'for i in $(seq 1 15); do curl -s -o /dev/null -m 15 https://app.acme.test/idle-$i; done'
+n=""
+for _ in $(seq 1 20); do n=$(body human https://app.acme.test/conns | tr -d '[:space:]'); [ "$n" = 1 ] && break; sleep 0.5; done
+expect "$n" 1 "after 15 separate clients and the runs above, only the connection asking is open at the target"
 
 echo "== browsers: parallel requests offering HTTP/2 (Burp's browser) all answered"
-# With HTTP/2 on, one multiplexed stream hung forever inside the guard (server_connect re-pins the
-# address) and a page waited on it. The guard speaks HTTP/1.1 only, so clients fall back to it.
+# With HTTP/2 on, one multiplexed stream hung forever inside the guard (server_connect re-pinned the
+# address then) and a page waited on it. The guard speaks HTTP/1.1 only, so clients fall back to it.
 got=$(docker exec "$C" bounty-run --actor human -- sh -c 'u=""; for i in $(seq 1 6); do u="$u -o /dev/null https://app.acme.test/h2-$i"; done; curl -s --http2 --parallel --parallel-max 6 -m 20 -w "%{http_version}/%{http_code} " $u')
 expect "$(echo $got)" "1.1/200 1.1/200 1.1/200 1.1/200 1.1/200 1.1/200" "6 parallel requests offering HTTP/2 answered over HTTP/1.1"
+
+echo "== DNS rebinding: connect only to the checked address (BE-33)"
+# rebind.acme.test is a Docker DNS alias of a second target (203.0.113.11 and 10.99.0.11); moving
+# the alias between its networks changes what the name resolves to, as a rebinding DNS server would.
+docker run -d --name "$RB" --network "$NET" --ip 203.0.113.11 --network-alias rebind.acme.test \
+  -v "$WS/testca":/w:ro -v "$ROOT/tests/bounty-guard-target.py":/srv/target.py:ro \
+  "$IMAGE" python3 /srv/target.py /w/leaf.pem /w/leaf.key /tmp/requests.log >/dev/null
+docker network connect --ip 10.99.0.11 "$NETI" "$RB"
+rebind_to() {  # NET|NETI: point rebind.acme.test at the second target's address on that network
+  local from=$NET ip=10.99.0.11 ip_from=203.0.113.11
+  [ "$1" = "$NET" ] && { from=$NETI; ip=203.0.113.11; ip_from=10.99.0.11; }
+  docker network disconnect "$1" "$RB" && docker network connect --ip "$ip" --alias rebind.acme.test "$1" "$RB" &&
+    docker network disconnect "$from" "$RB" && docker network connect --ip "$ip_from" "$from" "$RB"
+  for _ in $(seq 1 20); do [ "$(docker exec -u guard "$C" getent hosts rebind.acme.test | cut -d' ' -f1)" = "$ip" ] && return 0; sleep 0.5; done
+  echo "  (rebind.acme.test did not move to $ip)"
+}
+local_ip() { body human "$1" | jget 'd.get("local")' 2>/dev/null; }
+use test-acme   # reload: empty DNS cache
+expect "$(local_ip http://rebind.acme.test/r1)" "203.0.113.11" "rebind.acme.test on a public address: allowed"
+rebind_to "$NETI"
+expect "$(local_ip http://rebind.acme.test/r2)" "203.0.113.11" "name rebound to 10.99.0.11: a new connection still goes to the address the guard checked"
+use test-acme   # reload: the guard resolves again
+expect "$(req human http://rebind.acme.test/r3)" "403 internal-address" "once the guard resolves again: refused internal-address"
+# A connection kept alive across a reload is only reused if its address passes the new profile.
+use test-acme-int
+as_root rm -f /tmp/be33-go
+docker exec "$C" bounty-run --actor human -- python3 -c '
+import http.client, json, os, time
+c = http.client.HTTPConnection("127.0.0.1", 8080, timeout=15)
+def get(p):
+    c.request("GET", "http://rebind.acme.test" + p, headers={"Host": "rebind.acme.test"})
+    r = c.getresponse()
+    b = r.read()
+    print(r.status, json.loads(b)["local"] if r.status == 200 else r.headers.get("X-Bounty-Guard", "").split("=")[-1], flush=True)
+get("/r4")
+for _ in range(60):
+    if os.path.exists("/tmp/be33-go"):
+        break
+    time.sleep(0.5)
+get("/r5")' > "$WS/rebind.out" 2>&1 &
+pyp=$!
+for _ in $(seq 1 30); do [ -s "$WS/rebind.out" ] && break; sleep 0.5; done
+rebind_to "$NET"
+use test-acme
+as_root touch /tmp/be33-go
+wait $pyp
+expect "$(sed -n 1p "$WS/rebind.out")" "200 10.99.0.11" "profile lists 10.99.0.0/24: allowed, connection to 10.99.0.11 kept alive"
+expect "$(sed -n 2p "$WS/rebind.out")" "403 internal-address" "switched to a profile without it: that connection isn't reused, though the name now resolves publicly"
+got=""
+for _ in $(seq 1 10); do got=$(local_ip http://rebind.acme.test/r6); [ "$got" = 203.0.113.11 ] && break; sleep 0.5; done
+expect "$got" "203.0.113.11" "once that connection is closed: allowed again on the public address"
+docker rm -f "$RB" >/dev/null 2>&1
 
 echo "== tools through bounty-run (proxy flag + actor header injected)"
 as_root sh -c 'printf "t1\nt2\n" > /home/hunter/words && chown hunter /home/hunter/words'

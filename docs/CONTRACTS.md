@@ -150,6 +150,15 @@ header. **All three must agree** (case-insensitive, trailing dot removed), other
 
 `url` entries also check the path prefix (after the request line is known).
 
+Upstream connections (BE-33): the guard connects only to the address it checked for the host (its
+own lookup, cached 30 s, emptied on reload; nothing resolves the name again at connect time, so DNS
+rebinding between check and connect can't redirect it). Connections are kept alive and reused only
+for the same host, port and scheme, never for another host on the same IP. A request on a kept
+connection is still decided in full, and is refused (`internal-address` / `out-of-scope`) while a
+live connection to that host reached an address the active profile no longer allows. Idle upstream
+connections close with their client connection, when the server closes them, or after 10 min
+without traffic (mitmproxy `tcp_timeout`). HTTP/1.1 only towards clients and servers (HTTP/2 off).
+
 ### 3.2 Refusal response
 `HTTP/1.1 403 Forbidden`, header `X-Bounty-Guard: refused; reason=<code>`, body one line of text.
 Reason codes: `no-profile`, `host-mismatch`, `out-of-scope`, `not-in-scope`, `internal-address`,
