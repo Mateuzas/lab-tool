@@ -3,7 +3,9 @@
 Runs inside the throwaway target container: HTTP on :80 and HTTPS on :443 (certificate from the
 test CA, SANs for the fake .test names). Every request is answered with JSON describing what
 arrived (method, path, Host, headers), so the test can see exactly what the guard forwarded.
-/ip answers with a fixed documentation address (the stubbed egress-IP lookup).
+/ip answers with a fixed documentation address (the stubbed egress-IP lookup). Each answer also
+says which connection carried it (`conn`: the guard's source port, `local`: the address it reached);
+/conns answers how many connections are open right now (BE-33 reuse checks).
 Usage: python3 bounty-guard-target.py <certfile> <keyfile> <logfile>
 """
 
@@ -15,6 +17,7 @@ import threading
 
 CERT, KEY, LOG = sys.argv[1], sys.argv[2], sys.argv[3]
 lock = threading.Lock()
+open_conns = [0]
 
 
 EXPOSED = {"/.git/config": b"[core]\n\trepositoryformatversion = 0\n",
@@ -66,6 +69,16 @@ def ac_answer(method, path, cookie):
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def setup(self):
+        super().setup()
+        with lock:
+            open_conns[0] += 1
+
+    def finish(self):
+        with lock:
+            open_conns[0] -= 1
+        super().finish()
+
     def _answer(self):
         length = int(self.headers.get("Content-Length") or 0)
         if length:
@@ -73,6 +86,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         status, extra = 200, {}
         if self.path == "/ip":
             body = b"198.51.100.20\n"
+            ctype = "text/plain"
+        elif self.path == "/conns":
+            body = b"%d\n" % open_conns[0]
             ctype = "text/plain"
         elif self.path in EXPOSED:              # planted for the BE-20 exposure checks (CONTRACTS §10.6)
             body = EXPOSED[self.path]
@@ -90,6 +106,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             info = {"method": self.command, "path": self.path, "host": self.headers.get("Host"),
                     "tls": isinstance(self.connection, ssl.SSLSocket),
+                    "conn": self.client_address[1], "local": self.connection.getsockname()[0],
                     "headers": {k: v for k, v in self.headers.items()}}
             with lock, open(LOG, "a") as f:
                 f.write(json.dumps(info) + "\n")

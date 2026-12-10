@@ -9,6 +9,9 @@ enforce permissions there).
 Every request is decided in `request` (CONTRACTS §3.1). `server_connect` is a second, independent
 gate: mitmproxy only opens an upstream connection to a host the current policy allows, to the exact
 address that was checked (no DNS rebinding between check and connect). Raw TCP/UDP is killed.
+Upstream connections keep the hostname as their address, so mitmproxy reuses one only for the same
+host, port and TLS (never across hosts sharing an IP); the socket itself is pinned to the checked IP
+by answering asyncio's name lookup from `pins` (`_pinned_getaddrinfo`).
 """
 
 import asyncio
@@ -78,6 +81,9 @@ class BountyGuard(object):
         self.tunnels = {}
         self.dns = {}
         self.asset_hosts = {}   # host -> monotonic expiry (§3.6 assets, §3.7 third parties)
+        self.pins = {}          # srv.address host -> the IP server_connect checked for it
+        self.live = {}          # upstream connection id -> (host, pinned IP), while it may be reused
+        self._getaddrinfo = None
         self.egress_ip = None
         self.egress_error = None
         self.log_error = None
@@ -125,6 +131,7 @@ class BountyGuard(object):
             self.browse_bucket = gp.RateLimiter(gp.BROWSE_RPS)
             self.dns.clear()
             self.asset_hosts.clear()
+            self.pins.clear()   # a connect that was approved under the old policy fails instead
             if not self.egress_started and policy.recon.get("egress_ip_url"):
                 self.egress_started = True
                 threading.Thread(target=self._lookup_egress, args=(policy.recon["egress_ip_url"],),
@@ -176,7 +183,21 @@ class BountyGuard(object):
 
     # ------------------------------------------------------------------ mitmproxy hooks
     def running(self):
-        asyncio.get_running_loop().create_task(self._poll())
+        loop = asyncio.get_running_loop()
+        self._getaddrinfo = loop.getaddrinfo
+        loop.getaddrinfo = self._pinned_getaddrinfo   # asyncio.open_connection resolves upstream hosts here
+        loop.create_task(self._poll())
+
+    async def _pinned_getaddrinfo(self, host, port, *, family=0, type=0, proto=0, flags=0):
+        """Upstream connects get only the address server_connect checked for that host; listening
+        sockets (AI_PASSIVE) resolve normally. No pin -> no connection."""
+        if flags & socket.AI_PASSIVE:
+            return await self._getaddrinfo(host, port, family=family, type=type, proto=proto, flags=flags)
+        ip = self.pins.get(host)
+        if ip is None:
+            raise socket.gaierror(socket.EAI_NONAME, "bounty-guard: no checked address for %s" % host)
+        fam = socket.AF_INET6 if ":" in ip else socket.AF_INET
+        return [(fam, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (ip, port))]
 
     def client_disconnected(self, client):
         self.tunnels.pop(client.id, None)
@@ -262,7 +283,9 @@ class BountyGuard(object):
             flow.response = http.Response.make(502, b"bounty-guard: cannot resolve host\n",
                                                {"Content-Type": "text/plain"})
             return
-        reason = policy.address_decision(ips)
+        # A reused connection may be pinned to an address checked under an earlier policy: check those too.
+        live = [ip for h, ip in self.live.values() if h == d.host and ip not in ips]
+        reason = policy.address_decision(ips + live)
         meta["ip"] = ips[0] if ips else None
         if reason:
             return self._refuse(flow, meta, reason)
@@ -278,7 +301,7 @@ class BountyGuard(object):
         if self.policy is not policy:   # reloaded while waiting: decide again with the new profile
             policy = self.policy
             d = gp.decide(policy, authority, flow.client_conn.sni, req.host_header, tls, req.scheme, req.port,
-                          req.path, actor, ips, method=req.method, **asset_hdrs)
+                          req.path, actor, ips + live, method=req.method, **asset_hdrs)
             if not d.allowed:
                 return self._refuse(flow, meta, d.reason)
             meta["program"] = policy.handle
@@ -290,17 +313,11 @@ class BountyGuard(object):
         if d.category == "target":
             for name, value in policy.ident.headers(req.headers.get("User-Agent")).items():
                 req.headers[name] = value   # replaces any existing header of that name
-        # server_connect pins each upstream connection to the checked IP, so mitmproxy can't match it
-        # to the next request's host:port and never reuses it; without this every request left an
-        # idle connection open to the target for as long as the client stayed connected (a long
-        # Burp session: hundreds), and servers that limit connections stalled. One connection per
-        # request, closed by the server after its answer. HTTP/1 only: HTTP/2 has no such header.
-        if req.http_version.startswith("HTTP/1"):
-            req.headers["Connection"] = "close"
 
     async def server_connect(self, data):
         """Last gate before any upstream connection: host allowed by the current profile, every
-        resolved address allowed, and the connection pinned to the checked address."""
+        resolved address allowed, and the connection pinned to the checked address (via `pins`:
+        srv.address stays the hostname so mitmproxy reuses the connection only for that host)."""
         srv = data.server
         host, port = srv.address
         policy = self.policy
@@ -316,9 +333,20 @@ class BountyGuard(object):
                 if not reason:
                     if srv.sni is None and not gp.is_ip_literal(host):
                         srv.sni = host
-                    srv.address = (ips[0], port)
+                    self.pins[host] = ips[0]
+                    self.live[srv.id] = (gp.norm_host(host), ips[0])
         if reason:
             srv.error = "bounty-guard refused upstream connection: %s" % reason
+
+    def server_connected(self, data):
+        if data.server.id in self.live:   # the address actually reached, for the check in `request`
+            self.live[data.server.id] = (self.live[data.server.id][0], gp.norm_host(data.server.peername[0]))
+
+    def server_disconnected(self, data):
+        self.live.pop(data.server.id, None)
+
+    def server_connect_error(self, data):
+        self.live.pop(data.server.id, None)
 
     def response(self, flow):
         self._log(flow)
