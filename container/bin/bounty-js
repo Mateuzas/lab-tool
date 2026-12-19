@@ -3,8 +3,10 @@
 `bounty-run --actor human|claude`, so it runs as hunter in /bounty/work/<handle>)
 
 JavaScript reverse engineering for the active program: reads js/seeds.json (the in-scope scripts and
-visited paths host/bounty took from the guard's flow log), fetches every script, follows webpack chunk
-maps to fetch all chunks, fetches source maps (referenced, inline, or `<url>.map` when the entry
+visited paths host/bounty took from the guard's flow log) and each script host's start page (its
+<script src> and modulepreload links), fetches every script, follows webpack chunk maps and ES-module
+imports (static, dynamic, new URL(…, import.meta.url), Vite preload deps, Module Federation
+remoteEntry.js) to fetch all chunks, fetches source maps (referenced, inline, or `<url>.map` when the entry
 scripts have one) and rebuilds their sourcesContent, then lists route literals no visited path matches
 and greps known sinks. Every request goes through the guard (bounty-run's proxy), one at a time at the
 program's rate, as tool:bounty-js (or as claude when the copilot started it: the guard's claude port
@@ -64,20 +66,24 @@ class Fetcher(object):
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler(), NoRedirect())
 
     def get(self, url):
-        """(status, body, refused reason). The proxy comes from bounty-run's environment."""
+        """(status, body, refused reason, guard error reason). The proxy comes from bounty-run's environment."""
         time.sleep(max(0.0, self.last + self.gap - time.time()))
         self.last = time.time()
         req = urllib.request.Request(url, headers=self.headers)
         try:
             with self.opener.open(req, timeout=TIMEOUT) as r:
-                return r.status, r.read(MAX_BYTES), None
+                return r.status, r.read(MAX_BYTES), None, None
         except urllib.error.HTTPError as e:
             g = e.headers.get("X-Bounty-Guard") or ""
-            reason = g.split("reason=", 1)[-1].strip() if g.startswith("refused") else None
-            return e.code, b"", self._refused(url, reason)
+            reason = g.split("reason=", 1)[-1].strip() if "reason=" in g else g
+            if g.startswith("error"):   # the guard's own 502 (dns, connect, tls): the target never answered
+                sys.stderr.write("bounty-guard: ERROR GET %s — %s (this is the guard, not the target)\n"
+                                 % (_clean(url, 300), _clean(reason, 40)))
+                return e.code, b"", None, reason
+            return e.code, b"", self._refused(url, reason if g.startswith("refused") else None), None
         except (urllib.error.URLError, OSError) as e:
             # A CONNECT the guard refuses ends the tunnel with its 403: same as a refusal.
-            return None, b"", self._refused(url, "refused-at-connect" if "403" in str(e) else None)
+            return None, b"", self._refused(url, "refused-at-connect" if "403" in str(e) else None), None
 
     def _refused(self, url, reason):
         if reason:
@@ -138,13 +144,13 @@ class Run(object):
         if len(self.done) > self.limit:
             return None
         log("progress: %d/%d %s" % (len(self.done) - 1, total, _clean(url, 200)))
-        status, body, refused = self.f.get(url)
+        status, body, refused, gerr = self.f.get(url)
         h, st = self.host(url)
         if refused == "automation-forbidden":
             raise Forbidden()
         if status != 200:
             if not refused:
-                st["failed"].append({"url": url, "status": status})
+                st["failed"].append({"url": url, "status": status} if not gerr else {"url": url, "status": None, "guard_error": gerr})
             return None
         st["fetched"] += 1
         return body
@@ -162,6 +168,12 @@ def run_all(run, seeds):
     """Scripts -> chunks -> source maps. Returns visited (the caller writes results)."""
     queue = list(dict.fromkeys(seeds.get("scripts") or []))
     maps, probe = [], set()
+    # Each script host's start page: its <script type="module"> entries and modulepreload links.
+    for page in dict.fromkeys(urllib.parse.urljoin(u, "/") for u in list(queue)):
+        body = run.fetch(page, len(queue))
+        for u in jc.html_scripts(page, body.decode("utf-8", "replace")) if body else []:
+            if u not in queue:
+                queue.append(u)
     for u in queue:
         run.host(u)[1]["scripts"] += 1
     i = 0
@@ -174,7 +186,7 @@ def run_all(run, seeds):
         save(local_path(run.js_dir, url), body)
         run.files[url] = local_path(run.js_dir, url)
         text = body.decode("utf-8", "replace")
-        for c in jc.chunk_urls(url, text):
+        for c in jc.chunk_urls(url, text) + jc.module_urls(url, text):
             if c not in queue:
                 queue.append(c)
                 run.host(c)[1]["chunks"] += 1
@@ -190,9 +202,8 @@ def run_all(run, seeds):
     found = False
     for u in entry:
         body = run.fetch(u.split("?")[0] + ".map", len(queue) + len(maps))
-        if body is not None:
+        if body is not None and add_map(run, u, body, u):
             found = True
-            add_map(run, u, body, u)
     if found:
         maps += [(u.split("?")[0] + ".map", u) for u in probe if u not in entry]
     for m, script in dict.fromkeys(maps):
@@ -202,13 +213,17 @@ def run_all(run, seeds):
 
 
 def add_map(run, url, body, script):
-    run.mapped.add(script)
+    """True when body is a source map with sources (a catch-all server's 200 page is not one)."""
     h, st = run.host(script)
+    rels = jc.rebuild(body, os.path.join(run.js_dir, h, "src"))
+    if not rels:
+        return False
+    run.mapped.add(script)
     save(local_path(run.js_dir, url if url.endswith(".map") else url + ".map"), body)
     st["maps"] += 1
-    rels = jc.rebuild(body, os.path.join(run.js_dir, h, "src"))
     st["sources"] += len(rels)
     st["src_files"] += rels
+    return True
 
 
 def results(run, seeds, js_dir, recon_dir, handle):

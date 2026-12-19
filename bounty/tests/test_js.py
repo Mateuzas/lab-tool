@@ -58,6 +58,71 @@ class ChunkMap(unittest.TestCase):
         self.assertEqual(jc.chunk_urls("https://a.acme.test/a.js", "var u={1:'a'};x.u=5;"), [])
 
 
+A = "https://app.acme.test/assets/"
+# Vite 5 production output, minified: static imports, a lazy route through the preload helper with
+# __vite__mapDeps, a worker via new URL(…, import.meta.url), a bare package and a CSS import.
+VITE = ('const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/Dashboard-C3x9.js",'
+        '"assets/chart-Dk2q.js","assets/Dashboard-a1.css"])))=>i.map(i=>d[i]);'
+        'import{r as e,j as t}from"./vendor-BxY12.js";import"./index-x.css";export{c as default}from"../shared/util-9.js";'
+        'import*as R from"react";const p=e.lazy(()=>Y(()=>import("./Settings-Qw1.js"),__vite__mapDeps([0,1])));'
+        'const w=new Worker(new URL("./worker-Zz.js",import.meta.url),{type:"module"});'
+        'const q=()=>import(`./Lazy-L1.js`);var n=["not a path.js","x"];')
+# Vite 4 (no mapDeps): deps array inline; @originjs federation remoteEntry and the host's remotes.
+VITE4 = 'const h=Y(()=>import("./Admin-A1.js"),["assets/Admin-A1.js","assets/admin-B2.css"]);'
+REMOTE_ENTRY = ('const exposes={"./Button":()=>{dynamicLoadingCss(["style-x.css"],!1,"./Button");'
+                'return __federation_import("./__federation_expose_Button-k9.js").then(m=>()=>m)}};')
+FED_HOST = ('const remotesMap={"billing":{url:"https://billing.acme.test/assets/remoteEntry.js",format:"esm",from:"vite"},'
+            '"wp":"wp@/static/remoteEntry.js"};')
+HTML = ('<!doctype html><html><head><script type="module" crossorigin src="/assets/index-D1.js"></script>'
+        '<link rel="modulepreload" crossorigin href="/assets/vendor-BxY12.js"><link rel=stylesheet href="/a.css">'
+        "<script src='https://cdn.other.test/lib.js'></script><link rel=\"preload\" href=\"/x.js\"></head></html>")
+
+
+class EsModules(unittest.TestCase):
+    def test_vite_imports(self):
+        self.assertEqual(sorted(jc.module_urls(A + "index-D1.js", VITE)), sorted([
+            A + "Dashboard-C3x9.js", A + "chart-Dk2q.js", A + "vendor-BxY12.js",
+            "https://app.acme.test/shared/util-9.js", A + "Settings-Qw1.js", A + "worker-Zz.js", A + "Lazy-L1.js"]))
+
+    def test_deps_base_from_importer(self):
+        self.assertEqual(sorted(jc.module_urls("https://app.acme.test/app/assets/index.js", VITE4)),
+                         ["https://app.acme.test/app/assets/Admin-A1.js"])
+        # importer outside the deps' folder: deps are relative to the site root
+        self.assertEqual(jc.module_urls("https://app.acme.test/m.js", VITE4), ["https://app.acme.test/Admin-A1.js",
+                                                                                "https://app.acme.test/assets/Admin-A1.js"])
+
+    def test_federation(self):
+        self.assertEqual(jc.module_urls(A + "remoteEntry.js", REMOTE_ENTRY), [A + "__federation_expose_Button-k9.js"])
+        self.assertEqual(jc.module_urls(A + "index.js", FED_HOST), ["https://billing.acme.test/assets/remoteEntry.js",
+                                                                    "https://app.acme.test/static/remoteEntry.js"])
+
+    def test_html(self):
+        self.assertEqual(jc.html_scripts("https://app.acme.test/", HTML),
+                         [A + "index-D1.js", A + "vendor-BxY12.js", "https://cdn.other.test/lib.js"])
+
+    def test_no_modules(self):
+        self.assertEqual(jc.module_urls(A + "a.js", 'var important="x";a.import("y");"./z.png";'), [])
+
+
+class AddMap(unittest.TestCase):
+    def test_catch_all_page_is_not_a_map(self):
+        import importlib.machinery
+        import sys
+        sys.path.insert(0, os.path.join(ROOT, "container", "share", "bounty"))
+        loader = importlib.machinery.SourceFileLoader("bounty_js", os.path.join(ROOT, "container", "bin", "bounty-js"))
+        bj = importlib.util.module_from_spec(importlib.util.spec_from_loader("bounty_js", loader))
+        loader.exec_module(bj)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        run = bj.Run(None, None, d, 10)
+        u = "https://app.acme.test/a.js"
+        self.assertFalse(bj.add_map(run, u + ".map", b"<!doctype html><html></html>", u))
+        self.assertNotIn(u, run.mapped)     # its own routes are still read
+        good = json.dumps({"version": 3, "sources": ["src/a.js"], "sourcesContent": ["x"]}).encode()
+        self.assertTrue(bj.add_map(run, u + ".map", good, u))
+        self.assertIn(u, run.mapped)
+
+
 class SourceMaps(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
