@@ -107,7 +107,15 @@ It is a screen, not a mode: opening it starts and stops nothing.
 | `m` | map the active program, most interesting hosts first, with progress; one map at a time. Press `m` again while it runs to **stop** (what it found is kept); later `m` resumes, skipping hosts mapped in the last 7 days (`recon map --all` redoes them) |
 | `e` | check exposures on the hosts a map found live (kali-lab's 13 curated checks: `.git`, `.env`, SQL dumps, actuator, API definitions…), same rules as `m`; a hit shows a filled **exposed** chip (hover it for the checks) |
 | `x` | show / hide out-of-scope and not-in-scope hosts |
+| `a` / `d` | on a **scope gap** (the list above the hosts): `a` adds that host to the program's scope, `d` dismisses it. On a **check again** row (an addition the program's latest scope no longer backs): `a` keeps it, `d` removes it |
 | `l` / `Esc` | close |
+
+Scope gaps come first in the `j`/`k` order: hosts the program names outside its scope list, each with
+where it was found: the sentence from a scope note or the rules (`the API under search-bff.x.com/api/*`),
+an in-scope host's redirect to a sibling (`x.com` answered 301 → `www.x.com`), a call your in-scope page
+made to a same-organisation host the guard refused, or a host in an app config script `recon js` saved
+(`env-prod.js`, line 4). Nothing is added until you press `a`; an added host is in scope for the guard,
+maps and the copilot, limited to the path the sentence names. The program's own out-of-scope list always wins.
 
 New hosts are highlighted. `m` and `e` (one run at a time between them) explain why they can't run when the guard is off or another program
 is active.
@@ -156,6 +164,8 @@ connect.
 | `recon list H [--json]` | the look-here list |
 | `program browse [--handle H]` | hosts of the program's own organisation your browsing hit that aren't in scope (e.g. `cdn.acme.com` when only `app.acme.com` is in scope), and the ones you approved |
 | `program browse allow HOST… [--any-method]` / `remove HOST…` | approve a host for **your own** browsing only (GET/HEAD/OPTIONS; `--any-method` for login hosts that need POST). Tools, maps, replays and Claude stay refused; out-of-scope hosts can't be approved. Applies within seconds. A page's scripts, CSS, fonts and images load on their own (CONTRACTS §3.6), and so does anything on an unrelated third party (Google sign-in, captcha providers, analytics: CONTRACTS §3.7, your browser only, kept out of `flows`). So approval is mostly for same-organisation hosts that aren't in scope. Careful: what you send from Burp to a third party is not stopped, only logged |
+| `program scope [--handle H] [--json]` | scope gaps: hosts the program names outside its scope list (scope notes and rules text, redirects to sibling hosts, your pages' calls, config scripts from `recon js`), with the quote or evidence; your additions, with `REVIEW` when the program's latest scope no longer backs one |
+| `program scope approve HOST` / `reject HOST` | add a suggested host to the scope (path-limited when the quote names a path) or dismiss it; `reject` on an addition removes it. **You only**: refused from the copilot. Logged in `programs/<h>/history.jsonl`; applies within seconds |
 | `program show [H] [--json]` | one program at a glance: scope, rules, legal basis (and whether the owner's written note is recorded), recon, findings, time; default the active program |
 | `finding new <slug> [--title T] [--handle H]` | a draft at `findings/<handle>-<slug>/finding.md` with front matter and the report sections |
 | `finding list [--handle H] [--json]` | your findings, newest first (older drafts without front matter are read too) |
