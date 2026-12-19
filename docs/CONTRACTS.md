@@ -584,9 +584,9 @@ every chunk. Source maps: `//# sourceMappingURL` (URL or inline `data:`), else `
 entry script has one; `sourcesContent` is written under `js/<host>/src/` with sanitised paths
 (scheme and query dropped, `..` resolved against the tree root, no absolute or drive paths, never
 through a symlink). Scripts and maps are saved as `js/<host>/<url path>` (a site path under `src/`
-goes to `_site/src/`). Routes: path literals in the sources (else the scripts), static files left
-out; **never visited** = no visited path matches (`:id`, `{id}`, `${…}` match one segment; a route
-ending in `/` is a prefix). Sinks (rebuilt sources, else scripts; ≤ 20 per kind per file):
+goes to `_site/src/`). Routes: path literals in the rebuilt sources plus the scripts no source map covers,
+static files left out; **never visited** = no visited path matches (`:id`, `{id}`, `${…}` match one segment; a route
+ending in `/` is a prefix). Sinks (same files; ≤ 20 per kind per file):
 `dangerouslySetInnerHTML`, `innerHTML`/`outerHTML =`/`insertAdjacentHTML`/`document.write`,
 `postMessage(…, '*')`, origin checks with `indexOf`/`includes`/`startsWith`/`endsWith`/`match`,
 `eval(`/`new Function(`, `location =` from search/hash/param/redirect-like input; generated/internal

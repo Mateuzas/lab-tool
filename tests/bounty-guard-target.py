@@ -23,6 +23,21 @@ open_conns = [0]
 EXPOSED = {"/.git/config": b"[core]\n\trepositoryformatversion = 0\n",
            "/.env": b"APP_ENV=prod\nDB_PASSWORD=FAKE_GUARD_TEST_VALUE\n"}
 
+# A webpack app for recon js (BE-38, CONTRACTS §10.7): a runtime with an 8e3 chunk key whose source
+# map lives on other.test outside its /allowed path (the guard refuses it), an entry bundle with a
+# source map holding sourcesContent (one path tries to climb out of the tree), and two chunks.
+RJS = {
+    "/rjs/static/js/runtime.js": b'(()=>{var r={};r.p="/rjs/";r.u=e=>"static/js/"+e+"."+{12:"a1",8e3:"b2"}[e]'
+                                 b'+".chunk.js"})();\n//# sourceMappingURL=https://other.test/maps/runtime.js.map\n',
+    "/rjs/static/js/main.js": b'fetch("/api/v1/secret-admin");var v="/rjs/visited";\n//# sourceMappingURL=main.js.map\n',
+    "/rjs/static/js/main.js.map": json.dumps({"version": 3, "sources": ["webpack://app/./src/App.jsx", "../../../escape.js"],
+                                             "sourcesContent": ["el.innerHTML = location.hash; fetch('/api/v1/hidden');\n"
+                                                                "fetch('/api/v1/secret-admin'); go('/rjs/visited')",
+                                                                "var x = 1"]}).encode(),
+    "/rjs/static/js/12.a1.chunk.js": b'var a="/rjs/chunk-route";',
+    "/rjs/static/js/8000.b2.chunk.js": b'var b="/rjs/big-chunk";',
+}
+
 # Access-control endpoints for the BE-19 check (CONTRACTS §13): sid A = alice, sid B = bob.
 AC_A, AC_B = "a" * 20, "b" * 20
 ALICE = {"owner": "alice@acme.test", "account": "1000001", "doc": "alice's travel plans for spring"}
@@ -90,6 +105,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/conns":
             body = b"%d\n" % open_conns[0]
             ctype = "text/plain"
+        elif self.path in RJS:
+            body = RJS[self.path]
+            ctype = "application/javascript"
         elif self.path in EXPOSED:              # planted for the BE-20 exposure checks (CONTRACTS §10.6)
             body = EXPOSED[self.path]
             ctype = "text/plain"

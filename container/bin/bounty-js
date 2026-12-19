@@ -112,7 +112,7 @@ def save(path, data):
 class Run(object):
     def __init__(self, policy, fetcher, js_dir, limit):
         self.policy, self.f, self.js_dir, self.limit = policy, fetcher, js_dir, limit
-        self.done, self.skipped, self.files = set(), [], {}
+        self.done, self.skipped, self.files, self.mapped = set(), [], {}, set()
         self.hosts = {}
 
     def host(self, url):
@@ -180,9 +180,9 @@ def run_all(run, seeds):
                 run.host(c)[1]["chunks"] += 1
         ref = jc.source_map_ref(text, url)
         if ref and ref[0] == "data":
-            add_map(run, url, ref[1])
+            add_map(run, url, ref[1], url)
         elif ref:
-            maps.append(ref[1])
+            maps.append((ref[1], url))
         else:
             probe.add(url)
     # `<script>.map` without a reference: probe the entry scripts, and every script only if one exists.
@@ -192,17 +192,18 @@ def run_all(run, seeds):
         body = run.fetch(u.split("?")[0] + ".map", len(queue) + len(maps))
         if body is not None:
             found = True
-            add_map(run, u, body)
+            add_map(run, u, body, u)
     if found:
-        maps += [u.split("?")[0] + ".map" for u in probe if u not in entry]
-    for m in dict.fromkeys(maps):
+        maps += [(u.split("?")[0] + ".map", u) for u in probe if u not in entry]
+    for m, script in dict.fromkeys(maps):
         body = run.fetch(m, len(queue) + len(maps))
         if body is not None:
-            add_map(run, m, body)
+            add_map(run, m, body, script)
 
 
-def add_map(run, url, body):
-    h, st = run.host(url)
+def add_map(run, url, body, script):
+    run.mapped.add(script)
+    h, st = run.host(script)
     save(local_path(run.js_dir, url if url.endswith(".map") else url + ".map"), body)
     st["maps"] += 1
     rels = jc.rebuild(body, os.path.join(run.js_dir, h, "src"))
@@ -215,9 +216,10 @@ def results(run, seeds, js_dir, recon_dir, handle):
     sinks, clients, out_hosts = [], [], {}
     for h, st in sorted(run.hosts.items()):
         src = os.path.join(js_dir, h, "src")
+        # the rebuilt sources, plus the scripts no source map covers
         files = ([(os.path.join(src, *r.split("/")), "src/" + r) for r in dict.fromkeys(st["src_files"])]
-                 or [(p, os.path.relpath(p, os.path.join(js_dir, h))) for u, p in run.files.items()
-                     if run.host(u)[0] == h])
+                 + [(p, os.path.relpath(p, os.path.join(js_dir, h))) for u, p in run.files.items()
+                    if u not in run.mapped and run.host(u)[0] == h])
         found = set()
         for path, name in files:
             try:
