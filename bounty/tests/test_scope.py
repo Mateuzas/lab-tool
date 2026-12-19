@@ -1,0 +1,198 @@
+"""BE-39: one scope parser for recon and the guard, scope suggestions, approve/reject/review."""
+
+import io
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+from bounty import browse, recon, scope, show
+from bounty.util import BountyError
+
+gp = recon._policy_module()
+
+# form, type, value -> (recon: wildcard bases, exact hosts), guard: [(host, path, port, allowed)]
+FORMS = [
+    ("wildcard", "wildcard", "*.X.com.", ["x.com"], [], [("a.x.com", "/", 443, True), ("x.com", "/", 443, False)]),
+    ("apex", "domain", "X.com.", [], ["x.com"], [("x.com", "/any", 443, True), ("a.x.com", "/", 443, False)]),
+    ("host/*", "url", "x.com/*", [], ["x.com"], [("x.com", "/", 443, True), ("x.com", "/deep/x", 443, True)]),
+    ("host/* typed wildcard", "wildcard", "www.x.com/*", [], ["www.x.com"], [("www.x.com", "/a", 443, True)]),
+    ("host/path/*", "url", "x.com/api/*", [], ["x.com"],
+     [("x.com", "/api/v1", 443, True), ("x.com", "/api", 443, True), ("x.com", "/apix", 443, False),
+      ("x.com", "/", 443, False), ("x.com", "/api/%2e%2e/admin", 443, False)]),
+    ("host/path/* typed wildcard", "wildcard", "search.x.com/api/*", [], ["search.x.com"],
+     [("search.x.com", "/api/q", 443, True), ("search.x.com", "/admin", 443, False)]),
+    ("https url path", "url", "https://X.com./app", [], ["x.com"],
+     [("x.com", "/app/1", 443, True), ("x.com", "/other", 443, False)]),
+    ("host:port", "domain", "x.com:8443", [], ["x.com"], [("x.com", "/", 8443, True), ("x.com", "/", 443, False)]),
+    ("host:port typed wildcard", "wildcard", "x.com:8443", [], ["x.com"], [("x.com", "/", 8443, True), ("x.com", "/", 443, False)]),
+    ("http url port path/*", "url", "http://x.com:8080/path/*", [], ["x.com"],
+     [("x.com", "/path/a", 8080, True), ("x.com", "/path/a", 9090, False), ("x.com", "/", 8080, False)]),
+    ("wildcard + path", "wildcard", "*.x.com/api/*", ["x.com"], [], [("a.x.com", "/api/1", 443, True), ("a.x.com", "/", 443, False)]),
+]
+
+
+def prof(ins, outs=(), text="", scope_version="s1"):
+    return {"schema": 1, "handle": "test-acme", "detail": "ok", "status": "open", "platform": "intigriti",
+            "scope": {"version": scope_version, "in": list(ins), "out": list(outs)},
+            "rules": {"version": "r1", "rate_limit_rps": 2, "automation": "allowed", "text": text}}
+
+
+def scheme_for(port):
+    return "http" if port in (80, 8080) else "https"
+
+
+class Forms(unittest.TestCase):
+    def test_recon_and_guard_agree(self):
+        for name, typ, value, bases, hosts, checks in FORMS:
+            p = prof([{"type": typ, "value": value}])
+            self.assertEqual(recon.passive_domains(p), bases, name)
+            self.assertEqual(recon.scope_hosts(p), hosts, name)
+            pol = gp.Policy(p, "u", None, "test-acme")
+            for host in hosts:   # every host recon maps is a host the guard lets through (at some path)
+                self.assertIsNone(pol.host_decision(host)[0], name)
+            for host, path, port, ok in checks:
+                d = gp.decide(pol, host, host, host, True, scheme_for(port), port, path, "tool:httpx-toolkit", None)
+                self.assertEqual(d.allowed, ok, "%s: %s%s:%s" % (name, host, path, port))
+
+    def test_out_path_wildcard_excludes_the_prefix(self):
+        pol = gp.Policy(prof([{"type": "domain", "value": "x.com"}], [{"type": "url", "value": "x.com/admin/*"}]),
+                        "u", None, "test-acme")
+        self.assertEqual(pol.scope_decision("x.com", "https", 443, "/admin/users")[0], "out-of-scope")
+        self.assertIsNone(pol.scope_decision("x.com", "https", 443, "/shop")[0])
+
+
+class Suggestions(unittest.TestCase):
+    def setUp(self):
+        self.ws = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.ws)
+        os.makedirs(os.path.join(self.ws, "programs", "test-acme"))
+        self.write(prof(
+            [{"type": "wildcard", "value": "*.shop.x.com", "description":
+              "The API endpoints under search-bff.x.com/api/* are in scope too. Mail security@mail.x.com."},
+             {"type": "domain", "value": "x.com", "description": "See www.intigriti.com, app.js and 10.0.0.1."}],
+            [{"type": "domain", "value": "legacy.x.com"}],
+            text="Do not test legacy.x.com. Our login is at https://login.x.com/ and docs at a.shop.x.com."))
+        self.env = mock.patch.dict(os.environ, {"CLAUDECODE": ""})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def write(self, p):
+        with open(os.path.join(self.ws, "programs", "test-acme", "program.json"), "w") as f:
+            json.dump(p, f)
+
+    def profile(self):
+        return recon.load_profile(self.ws, "test-acme")[0]
+
+    def test_from_text_with_filters(self):
+        got = {s["host"]: s for s in scope.from_text(self.profile())}
+        self.assertEqual(sorted(got), ["login.x.com", "search-bff.x.com"])   # not in/out of scope, mail, platform, files, IPs
+        s = got["search-bff.x.com"]
+        self.assertEqual(s["entry"], {"type": "url", "value": "search-bff.x.com/api/*"})
+        self.assertIn("API endpoints under", s["quote"])
+        self.assertEqual(s["source"], "scope: *.shop.x.com")
+        self.assertEqual(got["login.x.com"]["entry"], {"type": "domain", "value": "login.x.com"})
+
+    def test_from_redirects(self):
+        recs = [
+            {"decision": "allowed", "category": "target", "status": 301, "url": "https://x.com/", "host": "x.com",
+             "location": "https://www.x.com/", "ts": "t1"},
+            {"decision": "allowed", "category": "target", "status": 302, "url": "https://x.com/a", "host": "x.com",
+             "location": "https://other.test/", "ts": "t2"},       # another organisation
+            {"decision": "allowed", "category": "target", "status": 302, "url": "https://x.com/b", "host": "x.com",
+             "location": "/c", "ts": "t3"},                         # same host
+            {"decision": "allowed", "category": "target", "status": 302, "url": "https://x.com/d", "host": "x.com",
+             "location": "https://legacy.x.com/", "ts": "t4"},     # out of scope
+            {"decision": "allowed", "category": "target", "status": 200, "url": "https://x.com/e", "host": "x.com",
+             "location": "https://api.x.com/", "ts": "t5"},        # not a redirect
+        ]
+        got = scope.from_redirects(self.profile(), recs)
+        self.assertEqual([(s["host"], s["evidence"]["status"], s["evidence"]["from"]) for s in got],
+                         [("www.x.com", 301, "https://x.com/")])
+
+    def test_from_calls_and_js(self):
+        recs = [
+            {"decision": "refused", "reason": "not-in-scope", "actor": "human", "host": "leadapi.x.com",
+             "url": "https://leadapi.x.com/v1", "referer": "https://x.com/page", "ts": "t1"},
+            {"decision": "refused", "reason": "not-in-scope", "actor": "human", "host": "kyc.x.com",
+             "url": "https://kyc.x.com/", "dest": "empty", "ts": "t2"},
+            {"decision": "refused", "reason": "not-in-scope", "actor": "human", "host": "img.x.com",
+             "url": "https://img.x.com/", "dest": "document", "referer": "https://evil.test/", "ts": "t3"},
+            {"decision": "refused", "reason": "not-in-scope", "actor": "tool:katana", "host": "t.x.com", "dest": "empty"},
+        ]
+        self.assertEqual(sorted(s["host"] for s in scope.from_calls(self.profile(), recs)), ["kyc.x.com", "leadapi.x.com"])
+        d = os.path.join(self.ws, "work", "test-acme", "js", "x.com", "static")
+        os.makedirs(d)
+        with open(os.path.join(d, "env-prod.js"), "w") as f:
+            f.write('window.env={\n api:"https://hasura.x.com/v1/graphql",\n cdn:"https://cdn.other.test",\n'
+                    ' self:"https://x.com",\n old:"legacy.x.com"};\n')
+        with open(os.path.join(d, "main.js"), "w") as f:
+            f.write('fetch("https://notconfig.x.com")')
+        got = scope.from_js(self.profile(), os.path.join(self.ws, "work", "test-acme", "js"))
+        self.assertEqual([(s["host"], s["evidence"]) for s in got],
+                         [("hasura.x.com", {"file": "x.com/static/env-prod.js", "line": 2})])
+
+    def test_approve_reject_review_and_out_wins(self):
+        out = io.StringIO()
+        scope.list_cmd(self.ws, "test-acme", True, out=out, records=[])
+        self.assertEqual([s["host"] for s in json.loads(out.getvalue())["suggestions"]], ["login.x.com", "search-bff.x.com"])
+        with self.assertRaises(BountyError):
+            scope.decide(self.ws, "random.x.com", True, "test-acme", io.StringIO(), records=[])   # never suggested
+        browse.allow(self.ws, ["cdn.other.test"], handle="test-acme", out=io.StringIO())
+        scope.decide(self.ws, "search-bff.x.com", True, "test-acme", io.StringIO(), records=[])
+        scope.decide(self.ws, "login.x.com", False, "test-acme", io.StringIO(), records=[])
+        self.assertIn("cdn.other.test", browse.load(self.ws, "test-acme"))   # browse hosts kept
+        pol = recon.load_profile(self.ws, "test-acme")[1]
+        ok = lambda h, path: gp.decide(pol, h, h, h, True, "https", 443, path, "tool:x", None).allowed  # noqa: E731
+        self.assertTrue(ok("search-bff.x.com", "/api/q"))
+        self.assertFalse(ok("search-bff.x.com", "/admin"))      # path-limited like the quote
+        self.assertFalse(ok("login.x.com", "/"))                # rejected: still refused
+        self.assertIn("search-bff.x.com", recon.scope_hosts(self.profile()))
+        with open(os.path.join(self.ws, "programs", "test-acme", "history.jsonl")) as f:
+            hist = [json.loads(x) for x in f]
+        self.assertEqual([h["kind"] for h in hist], ["scope-approved", "scope-rejected"])
+        self.assertIn("API endpoints", hist[0]["detail"]["quote"])
+        d = scope.suggestions(self.ws, "test-acme", records=[])
+        self.assertEqual((d["suggestions"], d["approved"][0]["review"]), ([], None))
+
+        # re-sync: the sentence is gone from a newer scope -> review, still approved
+        p = self.profile()
+        p.pop("browse")
+        p["scope"]["in"][0]["description"] = ""
+        p["scope"]["version"] = "s2"
+        self.write(p)
+        d = scope.suggestions(self.ws, "test-acme", records=[])
+        self.assertEqual(d["approved"][0]["review"], "the program's text no longer says this")
+        self.assertEqual(show.summary(self.ws, "test-acme")["scope_additions"][0]["review"], d["approved"][0]["review"])
+        scope.decide(self.ws, "search-bff.x.com", True, "test-acme", io.StringIO(), records=[])   # confirm
+        self.assertIsNone(scope.suggestions(self.ws, "test-acme", records=[])["approved"][0]["review"])
+
+        # the program puts it out of scope: review, and the guard refuses it (scope.out wins)
+        p["scope"]["out"].append({"type": "wildcard", "value": "*.search-bff.x.com"})
+        p["scope"]["out"].append({"type": "domain", "value": "search-bff.x.com"})
+        self.write(p)
+        self.assertEqual(scope.suggestions(self.ws, "test-acme", records=[])["approved"][0]["review"], "now out of scope")
+        pol = recon.load_profile(self.ws, "test-acme")[1]
+        self.assertEqual(pol.scope_decision("search-bff.x.com", "https", 443, "/api/q")[0], "out-of-scope")
+        with self.assertRaises(BountyError):
+            scope.decide(self.ws, "search-bff.x.com", True, "test-acme", io.StringIO(), records=[])
+
+    def test_copilot_refused(self):
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
+            with self.assertRaises(BountyError):
+                scope.decide(self.ws, "login.x.com", True, "test-acme", io.StringIO(), records=[])
+        self.assertEqual(scope._load(self.ws, "test-acme"), {})
+
+    def test_malformed_approvals_dropped(self):
+        over = {"scope": {"a.test": {"status": "approved", "entry": {"type": "wildcard", "value": "*.test"}},
+                          "b.x.com": {"status": "approved", "entry": {"type": "domain", "value": "c.x.com"}},
+                          "10.0.0.1": {"status": "approved", "entry": {"type": "domain", "value": "10.0.0.1"}},
+                          "d.x.com": {"status": "rejected", "entry": {"type": "domain", "value": "d.x.com"}},
+                          "e.x.com": "x"}}
+        self.assertEqual(gp.approved_additions(over), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

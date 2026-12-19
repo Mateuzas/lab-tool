@@ -6,6 +6,7 @@ and the container's. Everything fails closed: a profile that does not parse is r
 """
 
 import ipaddress
+import json
 import posixpath
 import re
 
@@ -221,8 +222,11 @@ def _host_pattern_matches(pattern, host, out):
     return host == pattern
 
 
-def _parse_url_value(value):
-    """'https://Host:8443/path' or 'host/path' -> (scheme, host, port, path). Host keeps a '*'."""
+def _parse_url_value(value, out=False):
+    """'https://Host:8443/path' or 'host/path' -> (scheme, host, port, path). Host keeps a '*'.
+    A path wildcard names a prefix (BE-39): 'x.com/*' is the whole host, 'x.com/api/*' is /api/.
+    In scope only a trailing '*' goes (a '*' inside the path stays literal: matches nothing, fails
+    closed); out of scope the path is cut at its first '*' (excludes more, never less)."""
     v = value.strip()
     if "://" not in v:
         v = "//" + v
@@ -234,7 +238,9 @@ def _parse_url_value(value):
     host = (parts.hostname or "").rstrip(".")
     if "*" not in host:
         host = norm_host(host)
-    return parts.scheme.lower(), host, port, parts.path or ""
+    path = parts.path or ""
+    path = path.split("*", 1)[0] if out else (path[:-1] if path.endswith("*") else path)
+    return parts.scheme.lower(), host, port, path
 
 
 def compile_entry(e, out):
@@ -259,8 +265,11 @@ def compile_entry(e, out):
         typ = "url"   # a domain value that carries a scheme, port or path is really a url
     if typ == "wildcard":
         h = v.lower().rstrip(".")
-        if "://" in h or "/" in h:
-            scheme, host, port, path = _parse_url_value(v)
+        if "://" in h or "/" in h or ":" in h:
+            scheme, host, port, path = _parse_url_value(v, out)
+            if not out and (port is not None or path.strip("/")):
+                # 'x.com/api/*', '*.x.com:8443': limited to that path/port, like a url entry (BE-39)
+                return compile_entry({"type": "url", "value": v}, out)
             h = host
         if h.startswith("*.") and "*" not in h[2:] and HOSTNAME_RE.match(h[2:]):
             return Entry("wildcard", host=h, source=val)
@@ -277,7 +286,7 @@ def compile_entry(e, out):
             return Entry("domain", host=h, source=val)
         raise PolicyError("bad domain scope entry %r" % val)
     if typ == "url":
-        scheme, host, port, path = _parse_url_value(v)
+        scheme, host, port, path = _parse_url_value(v, out)
         if not host:
             raise PolicyError("url scope entry without host %r" % val)
         if scheme and scheme not in ("http", "https"):
@@ -330,6 +339,68 @@ def entry_matches(entry, host, scheme, port, path, out):
 def entry_whole_host(entry):
     """An out-of-scope entry that excludes the whole host (no path part)."""
     return entry.kind != "url" or not entry.path or entry.path == "/"
+
+
+def approved_additions(overlay):
+    """browse.json "scope" (BE-39, CONTRACTS §2.2): the in-scope entries you approved, as
+    {"type","value"}. Only exact hostnames as domain/url entries; anything else is dropped (an
+    unreadable approval is simply not approved, never wider)."""
+    adds = overlay.get("scope") if isinstance(overlay, dict) else None
+    out = []
+    for h, a in (adds.items() if isinstance(adds, dict) else ()):
+        e = a.get("entry") if isinstance(a, dict) and a.get("status") == "approved" else None
+        if not isinstance(e, dict) or e.get("type") not in ("domain", "url") or not isinstance(e.get("value"), str):
+            continue
+        try:
+            x = compile_entry(e, False)
+        except PolicyError:
+            continue
+        if x is not None and x.host == norm_host(h) and _HOSTNAME.match(x.host) and not is_ip_literal(x.host):
+            out.append({"type": e["type"], "value": e["value"]})
+    return out
+
+
+def in_entries(profile):
+    """What the guard enforces as in scope: scope.in plus the approved additions."""
+    return list((profile.get("scope") or {}).get("in") or []) + approved_additions(profile.get("browse"))
+
+
+def named_hosts(entries):
+    """In-scope entries -> (wildcard bases for crt.sh, [(exact host, start URL or None)]), read with
+    compile_entry so recon sees every form the guard does: '*.x.com', 'x.com', 'x.com/*',
+    'https://x.com:8443/api/*' (a path or port still names the host; the guard keeps the limit)."""
+    bases, hosts = [], []
+    for e in entries:
+        try:
+            x = compile_entry(e, False)
+        except PolicyError:
+            continue
+        if x is None or x.kind == "cidr":
+            continue
+        if x.host.startswith("*.") and "*" not in x.host[2:]:
+            if x.host[2:] not in bases:
+                bases.append(x.host[2:])
+        elif "*" not in x.host and x.host not in [h for h, _ in hosts]:
+            start = None
+            if x.kind == "url":
+                start = "%s://%s%s%s" % (x.scheme or "https", x.host, ":%d" % x.port if x.port else "", x.path or "/")
+            hosts.append((x.host, start))
+    return bases, hosts
+
+
+def read_profile(program_dir):
+    """program.json with browse.json attached as profile["browse"], the way bounty-ctl hands it to
+    the guard, so tools see the approved additions too. Raises OSError/ValueError for program.json."""
+    with open(program_dir + "/program.json", encoding="utf-8") as f:
+        profile = json.load(f)
+    try:
+        with open(program_dir + "/browse.json", encoding="utf-8") as f:
+            overlay = json.load(f)
+    except (OSError, ValueError):
+        overlay = {}
+    if isinstance(profile, dict):
+        profile["browse"] = overlay if isinstance(overlay, dict) else {}
+    return profile
 
 
 # ---------------------------------------------------------------- templates (step 7)
@@ -481,6 +552,7 @@ class Policy(object):
         ins, outs = scope.get("in"), scope.get("out")
         if not isinstance(ins, list) or not isinstance(outs, list):
             raise PolicyError("%s: scope.in/scope.out are not lists" % h)
+        ins = ins + approved_additions(profile.get("browse"))   # entries you approved (BE-39)
         self.scope_in = [x for x in (compile_entry(e, False) for e in ins) if x is not None]
         self.scope_out = [x for x in (compile_entry(e, True) for e in outs) if x is not None]
         if not self.scope_in:

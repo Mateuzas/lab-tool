@@ -89,8 +89,9 @@ def load_profile(ws, handle):
     gp = _policy_module()
     if not isinstance(handle, str) or not gp.HANDLE_RE.match(handle):
         raise BountyError("usage", "bad handle %r" % handle, 64)
-    profile = read_json(os.path.join(ws, "programs", handle, "program.json"))
-    if profile is None:
+    try:
+        profile = gp.read_profile(os.path.join(ws, "programs", handle))   # with approved additions (BE-39)
+    except (OSError, ValueError):
         raise BountyError("usage", "no program %s (programs sync, or manual add)" % handle, 64)
     try:
         policy = gp.Policy(profile, "check", None, handle)
@@ -100,7 +101,9 @@ def load_profile(ws, handle):
 
 
 def classify(policy, host):
-    reason, _category = policy.host_decision(host)
+    reason, category = policy.host_decision(host)
+    if reason is None and category != "target":
+        return "not-in-scope"   # an approved browse-only host is not a target
     return SCOPE_WORD.get(reason, "not-in-scope")
 
 
@@ -143,27 +146,15 @@ def passive_domains(profile, domain=None):
     """Base domains for crt.sh: every in-scope wildcard (`*.x.com` -> x.com), or --domain."""
     if domain:
         return [domain.strip().lower().lstrip("*.").rstrip(".")]
-    out = []
-    for e in (profile.get("scope") or {}).get("in") or []:
-        v = (e.get("value") or "").strip().lower()
-        if e.get("type") == "wildcard" and v.startswith("*.") and v[2:] not in out:
-            out.append(v[2:].rstrip("."))
-    return out
+    gp = _policy_module()
+    return gp.named_hosts(gp.in_entries(profile))[0]
 
 
 def scope_hosts(profile):
-    """In-scope `domain` and `url` entries: hosts that are in scope by name (source "scope")."""
-    out = []
-    for e in (profile.get("scope") or {}).get("in") or []:
-        t, v = e.get("type"), (e.get("value") or "").strip().lower()
-        host = None
-        if t == "domain":
-            host = v
-        elif t == "url":
-            host = urllib.parse.urlsplit(v if "://" in v else "https://" + v).hostname
-        if host and "*" not in host and host not in out:
-            out.append(host.rstrip("."))
-    return out
+    """Hosts in scope by name (source "scope"): `x.com`, `x.com/*`, `https://x.com:8443/api/*`…,
+    read with the guard's own parser (guard_policy.named_hosts), approved additions included."""
+    gp = _policy_module()
+    return [h for h, _start in gp.named_hosts(gp.in_entries(profile))[1]]
 
 
 def names_from_crtsh(raw, domain):

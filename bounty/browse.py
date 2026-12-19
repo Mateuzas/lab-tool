@@ -31,6 +31,12 @@ def load(ws, handle):
     return hosts if isinstance(hosts, dict) else {}
 
 
+def _save(ws, handle, hosts):
+    """Write the browse hosts, keeping the file's other keys (the scope decisions, BE-39)."""
+    d = read_json(path(ws, handle), {}) or {}
+    write_json(path(ws, handle), dict(d if isinstance(d, dict) else {}, hosts=hosts))
+
+
 def candidates(handle, flows_json=None):
     """Hosts YOUR traffic hit and the guard refused as not-in-scope: {host: {count, last, methods}}."""
     if flows_json is None:
@@ -107,7 +113,7 @@ def allow(ws, hosts, any_method=False, handle=None, out=sys.stdout):
         if reason is None and category == "target":
             raise BountyError("usage", "%s is already in scope: nothing to approve" % host, 64)
         cur[host] = {"methods": "any" if any_method else "read", "approved_at": iso(utcnow())}
-    write_json(path(ws, h), {"hosts": cur})
+    _save(ws, h, cur)
     out.write("approved for your browsing on %s (%s): %s\n" % (h, "any method" if any_method else "GET/HEAD/OPTIONS",
                                                            ", ".join(hosts)))
     out.write("the guard picks it up within a few seconds\n")
@@ -119,6 +125,6 @@ def remove(ws, hosts, handle=None, out=sys.stdout):
     cur = load(ws, h)
     gp = _gp()
     gone = [x for x in (gp.norm_host(r or "") for r in hosts) if cur.pop(x, None) is not None]
-    write_json(path(ws, h), {"hosts": cur})
+    _save(ws, h, cur)
     out.write("removed: %s\n" % (", ".join(gone) or "nothing (not approved)"))
     return 0

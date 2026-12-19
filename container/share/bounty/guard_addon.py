@@ -375,6 +375,15 @@ class BountyGuard(object):
             ("ms", int(round((end - meta.get("t0", end)) * 1000))),
             ("egress_ip", self.egress_ip), ("flow_id", flow.id),
         ])
+        # BE-39: what a scope suggestion needs (a redirect's target, the page an XHR came from);
+        # both without their query, so no tokens (OAuth codes) from them land in the log.
+        if resp and 300 <= resp.status_code < 400 and resp.headers.get("location"):
+            rec["location"] = resp.headers["location"].split("?", 1)[0][:500]
+        ref = req.headers.get("Referer") or req.headers.get("Origin")
+        if ref:
+            rec["referer"] = ref.split("?", 1)[0].split("#", 1)[0][:300]
+        if req.headers.get("Sec-Fetch-Dest"):
+            rec["dest"] = req.headers["Sec-Fetch-Dest"][:20]
         if flow.error:
             rec["error"] = str(flow.error.msg)[:200]
         elif meta.get("error"):
