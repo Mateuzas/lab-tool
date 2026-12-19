@@ -206,6 +206,10 @@ without traffic (mitmproxy `tcp_timeout`). HTTP/1.1 only towards clients and ser
 explanation (BE-36). The status stays 403 (browsers and Burp rely on it).
 Reason codes: `no-profile`, `host-mismatch`, `out-of-scope`, `not-in-scope`, `internal-address`,
 `rate-limited`, `automation-forbidden`.
+Guard-made errors (BE-40): when the request was allowed but the target wasn't reached, the guard's
+own answer (status 502, or mitmproxy's own status) carries `X-Bounty-Guard: error; reason=<dns|connect|tls|upstream>`
+and the first body line `bounty-guard ERROR (<reason>): this response is from the scope guard, not the target`,
+then the error text. Tools and recon treat it as no answer from the target (a mapped host is dead, not a live 502).
 
 ### 3.3 Ports and processes
 | What | Where |
@@ -338,6 +342,10 @@ One line per request the guard saw, allowed or refused:
 
 Optional (BE-39): `location` (a 3xx answer's Location), `referer` (Referer, else Origin) and `dest`
 (Sec-Fetch-Dest); location and referer without their query string.
+A request the guard allowed but could not deliver (DNS failure, connect error, upstream TLS
+verification failure, server_connect refusal) also has `"error": "<text>"` and
+`"guard_error": "dns|connect|tls|upstream"` (BE-40, BE-28).
+
 `actor` comes from the `X-Bounty-Actor` request header, which `bounty-run` sets and the guard
 **strips** before forwarding. Requests without it are `human` (Burp, the terminal). `egress_ip` is
 looked up once per guard start via a `recon-source` and logged on every line.
@@ -375,7 +383,9 @@ While the command runs, `bounty-run` prints one stderr line per request of that 
 guard refused (read from the flow log, §5, by actor and the run's time window), and a count at the
 end if there were any (BE-36):
 `bounty-guard: REFUSED <METHOD> <url> — <reason> (this is the guard, not the target)` ·
-`bounty-guard: <N> request(s) refused by the guard`. Another client with the same actor in that
+`bounty-guard: <N> request(s) refused by the guard`; the same for guard-made errors (§3.2, BE-40):
+`bounty-guard: ERROR <METHOD> <url> — <dns|connect|tls|upstream> (this is the guard, not the target)` ·
+`bounty-guard: <N> request(s) answered by the guard (target not reached)`. Another client with the same actor in that
 window (e.g. Burp as `human`) is listed too. Not for login shells (`bash -l`) or the `bounty-*`
 helpers, which report refusals themselves. Exit code: the command's own.
 
@@ -557,7 +567,8 @@ additions, `guard_policy.named_hosts`), then in-scope resolving hosts from
 `hosts.jsonl`, each re-checked with the guard's matcher inside the container. One host at a time:
 httpx `-fhr` (same-host redirects only; `location` kept, so an off-site redirect shows without being
 followed) with `-irh`, so a guard refusal (`X-Bounty-Guard: refused; reason=…`) is recorded as
-`status: null, refused: <reason>` instead of a live 403; katana `-fs fqdn` (never leaves the host),
+`status: null, refused: <reason>` instead of a live 403, and a guard-made error (§3.2) as
+`status: null, guard_error: <reason>` (dead, not a live 502; BE-40); katana `-fs fqdn` (never leaves the host),
 5 min per host. `recon/mapped.json` `{"hosts":{host: ts}}` records what was probed. Results are saved
 after every host, also on interrupt. `bounty-map` exit: 0; 1 nothing to map; 6 the guard refused the
 tools (automation-forbidden); 130 interrupted.
@@ -629,7 +640,13 @@ never sent. It fetches the seed scripts, parses each for a webpack chunk-filenam
 (`X.u=…` webpack 5, `return X.p+…` webpack 4; string/template concatenation of the id, `{map}[id]`
 and `({map}[id]||id)`; keys quoted or unquoted, numeric keys normalised: `8e3` = `8000`), joins the
 chunk names to the public path (`X.p`, or the runtime's folder for an automatic one) and fetches
-every chunk. Source maps: `//# sourceMappingURL` (URL or inline `data:`), else `<script>.map` when an
+every chunk. ES modules / Vite / Module Federation (BE-40): each seed host's start page `/` is fetched
+once for `<script src>` (incl. `type="module"`) and `<link rel="modulepreload">`; every script is
+parsed for `import … from "…"` / `export … from "…"`, `import("…")`, `new URL("…", import.meta.url)`,
+Vite preload dep arrays (`__vitePreload(…, ["assets/x.js"])`, `__vite__mapDeps`; joined to the app's
+base, guessed from the importer's path), `__federation_import("…")` and `remoteEntry.js` strings
+(federation remotes, fetched only when in scope). Relative specifiers resolve against the importing
+file; bare package names are skipped; only `.js`/`.mjs`. Source maps: `//# sourceMappingURL` (URL or inline `data:`), else `<script>.map` when an
 entry script has one; `sourcesContent` is written under `js/<host>/src/` with sanitised paths
 (scheme and query dropped, `..` resolved against the tree root, no absolute or drive paths, never
 through a symlink). Scripts and maps are saved as `js/<host>/<url path>` (a site path under `src/`
@@ -641,7 +658,8 @@ ending in `/` is a prefix). Sinks (same files; ≤ 20 per kind per file):
 `eval(`/`new Function(`, `location =` from search/hash/param/redirect-like input; generated/internal
 API client folders (`*-internal-client`, `*api*-client`, `generated/`, `openapi/`, `swagger/`).
 A refusal prints `bounty-guard: REFUSED GET <url> — <reason> (this is the guard, not the target)`
-and is recorded; `automation-forbidden` stops the run (exit 6).
+and is recorded; a guard-made error prints `bounty-guard: ERROR GET <url> — <reason> …` and is listed
+under `failed` as `{"url","status":null,"guard_error"}`; `automation-forbidden` stops the run (exit 6).
 Outputs: `recon/js.json` `{"ts","program","hosts":{host:{"scripts","chunks","fetched","maps","sources",
 "routes","never_visited":[…],"refused":[{"url","reason"}],"failed":[{"url","status"}]}},
 "skipped":[…],"sinks":[{"host","sink","file","line","snippet"}],"clients":[{"host","path"}]}` and
