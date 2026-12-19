@@ -77,6 +77,8 @@ jobs:
         run: python3 -B -m unittest discover -s bounty/tests -t .
       - name: scope guard policy
         run: python3 -B -m unittest tests/test_guard_policy.py
+      - name: Burp MCP redacting proxy
+        run: python3 -B -m unittest tests/test_burp_redact.py
 
   # Scope guard end to end (tests/bounty-guard-test.sh): builds kali-lab:guard-test, runs a separate
   # guard container on 127.0.0.1:18081 and a fake target on --internal Docker networks. All local:

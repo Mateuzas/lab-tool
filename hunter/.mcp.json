@@ -1,5 +1,5 @@
 {
   "mcpServers": {
-    "burp": { "type": "sse", "url": "http://127.0.0.1:9876" }
+    "burp": { "type": "stdio", "command": "python3", "args": ["../host/burp_redact_mcp.py"] }
   }
 }

@@ -10,6 +10,9 @@ what they approve.
    required headers, `ai_use`, and for `manual-*` targets the `authorization` block.
 3. Look at `../workspace/bounty/work/<handle>/` (the user's notes and tool output) and recent
    flows (`../host/bounty flows --tail 50`) or Burp's proxy history (read-only MCP).
+   The `burp` MCP server is a redacting proxy (`../host/burp_redact_mcp.py`): cookies, auth and
+   CSRF headers, token-ish parameters and JWTs come back as `[redacted]`. That's expected; don't
+   try to recover them (no regex searches for a token value, no other route to Burp on 9876).
 4. Read results the user already produced, without running anything new:
    - recon: `../workspace/bounty/work/<handle>/recon/` (`hosts.jsonl`, `live.jsonl`, `urls.jsonl`);
      the user sees the same as `host/bounty recon list <handle>` / the look-here panel.
