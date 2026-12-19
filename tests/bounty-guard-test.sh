@@ -197,7 +197,7 @@ while True:
     data += c
 head = data.split(b"\r\n\r\n")[0].decode()
 print(head.split()[1], [l.split("reason=")[1] for l in head.split("\r\n") if "reason=" in l][0] if "reason=" in head else "")
-' 2>&1 | tail -1)
+' 2>&1 | grep -v '^bounty-guard: ' | tail -1)
 expect "$sni" "403 host-mismatch" "CONNECT target differs from SNI+Host"
 
 echo "== (f) internal addresses"
@@ -339,7 +339,7 @@ for _ in range(60):
     if os.path.exists("/tmp/be33-go"):
         break
     time.sleep(0.5)
-get("/r5")' > "$WS/rebind.out" 2>&1 &
+get("/r5")' > "$WS/rebind.out" 2>"$WS/rebind.err" &
 pyp=$!
 for _ in $(seq 1 30); do [ -s "$WS/rebind.out" ] && break; sleep 0.5; done
 rebind_to "$NET"

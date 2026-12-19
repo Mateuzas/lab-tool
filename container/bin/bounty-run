@@ -137,8 +137,15 @@ class Refusals(object):
 
     def __init__(self, label):
         self.label, self.count, self.offsets = label, 0, {}
-        self.since = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - 1))
-        for path in self._paths():
+        now = time.time()   # same format as the log's ts (UTC, ms), so strings compare in time order
+        self.since = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)) + ".%03dZ" % (int(now * 1000) % 1000)
+        day = time.strftime("%Y%m%d", time.gmtime(now))
+        try:
+            dirs = os.listdir(FLOWS)        # every program's log: the active one may change mid-run
+        except OSError:
+            dirs = []
+        for d in dirs:
+            path = os.path.join(FLOWS, d, day + ".jsonl")
             try:
                 self.offsets[path] = os.path.getsize(path)
             except OSError:
