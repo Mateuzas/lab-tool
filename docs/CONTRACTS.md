@@ -639,13 +639,32 @@ account B and with no session, and flags responses that look like A's. Nothing i
 automatically, and every flag is a hint to confirm by hand in Burp.
 
 ### 13.1 Sessions (never on disk)
-`host/bounty ac session a|b [--marker TEXT]...` reads header lines (`Cookie: …`,
-`Authorization: …`, any `Name: value`) from **stdin** (never argv, so never in `ps` or shell
-history) and stores them for the guard's active program in the container's tmpfs
-(`/dev/shm/bounty-ac/<handle>/<a|b>.json`, root, 0600). `--marker` is text only A's data contains
-(A's email, user id); stored the same way. `ac session a|b --clear` removes one. A container restart
-clears all sessions. `host/bounty ac status [--json]` prints per account the header **names**, the
-number of markers and when it was set; never a value. Exit 64 when stdin has no `Name: value` line.
+`host/bounty ac session a|b [--marker TEXT]... [--json]` reads a pasted session from **stdin**
+(never argv, so never in `ps` or shell history) and stores it for the guard's active program in the
+container's tmpfs (`/dev/shm/bounty-ac/<handle>/<a|b>.json`, root, 0600). Accepted pastes (BE-37):
+`Name: value` lines; a "Copy as cURL" command in bash, cmd (`^"…^"`, `^` continuations) or
+PowerShell (`` ` `` continuations) style, read from `-H` / `--header` and `-b` / `--cookie`
+(`name=value` pairs become `Cookie`; a `-b` without `=` is a cookie file and is skipped); a raw HTTP
+request (request line, headers, a body after the first blank line is ignored). Only **session
+headers** are kept: `Cookie` (all merged into one), `Authorization`, `X-Csrf-Token`, `X-Xsrf-Token`
+and any `X-…-Token`; everything else (Host, hop-by-hop, content headers, the URL, other lines) is
+dropped silently. Exit 64 "no session headers found …" only when nothing session-like is left.
+`--marker` is text only A's data contains (A's email, user id); stored the same way.
+`ac session a|b --clear` removes one. A container restart clears all sessions.
+
+**From the flows (BE-37).** `ac session a|b --from-flows --identify TEXT [--marker …] [--json]`:
+the helper reads the guard's flow log and `.mitm` flows of the active program (last 24 h, the same
+store §13.2 uses; full requests and answers, guard volume, root only) and takes the session headers
+(rule above) of the **newest `human`, allowed, in-scope, 2xx request whose answer body contains
+TEXT** (case-insensitive; e.g. the account's email), skipping requests that carry no session header
+or the other account's stored session (so B's page that shows A's email is never taken as A).
+TEXT is 4+ characters, one line; it travels to the helper on stdin like the session. For A, TEXT is
+also added as a marker. No match: exit 64 "no request of yours in the last 24 h shows 'TEXT' …".
+Output (`--json`): `{"who","names","markers","from":{"ts","method","url"},"handle"}`, URL redacted as
+in §13.2; never a value. `ac session` (both forms) is denied to the copilot (hunter settings).
+
+`host/bounty ac status [--json]` prints per account the header **names**, the number of markers,
+when it was set and, for B, `expired` (bool, §13.3); never a value.
 
 ### 13.2 Candidates
 `host/bounty ac candidates [--since HOURS (24)] [--limit N (50)] [--json]` (guard's active program):
@@ -695,6 +714,11 @@ refused it, e.g. the scope changed; `refused: <reason>` kept) · `error` (no ans
 A counted write whose answer has no countable rows (the server ignored `Prefer`) falls through to
 the other rules, so an empty `204` is `inconclusive`. A `wrote` on a POST insert can be B creating
 its own row: confirm whose row it is by hand.
+**Expiry (BE-37).** B's variant gets `"expired": true` when A's recorded answer was 2xx and B's is
+401, or a 3xx whose `Location` looks like a login page (`login`, `signin`, `sign_in`, `logon`,
+`/auth`, `/sso`, `oauth`, `/session/new`). `ac status` marks B `expired` when B's newest result since
+B was set has it; setting B again clears it. Text: `expired?` after B's verdict and on `ac status`.
+A is never replayed, so its expiry isn't detected (refresh it with `--from-flows`).
 A refusal for `automation-forbidden` stops the run (exit 6). Logic: `container/share/bounty/ac_core.py`.
 `hint` per request (flagged = `leak`, `same-as-a`, `a-data` or `wrote`; `no-effect` and
 `inconclusive` never are): `likely-broken-access` when B is flagged and none is not; `public` when
@@ -707,8 +731,9 @@ text form shows `rows=N` after a counted variant's verdict and a note when any i
 ### 13.4 App (FE-9)
 | Command | Runs | Returns |
 |---|---|---|
-| `bounty_ac_status()` | `ac status --json` | `{handle, a: {names, markers, set_at}\|null, b: …\|null}` |
+| `bounty_ac_status()` | `ac status --json` | `{handle, a: {names, markers, set_at, expired?}\|null, b: …\|null}` |
 | `bounty_ac_set_session(who, headers, markers)` | `ac session <who> [--marker m]…` with `headers` written to the CLI's **stdin** | `()` |
+| `bounty_ac_session_from_flows(who, identify)` | `ac session <who> --from-flows --identify=<text> --json` (`identify` trimmed, 4–200 chars, one line, checked in Rust) | `{names, markers, from: {ts, method, url} \| null}` |
 | `bounty_ac_clear_session(who)` | `ac session <who> --clear` | `()` |
 | `bounty_ac_candidates(since_hours)` | `ac candidates --json --since H` | `AcCandidate[]` (§13.2 row) |
 | `bounty_ac_replay(ids, unsafe_ids, on_event: Channel<SyncEvent>)` | `ac replay <ids…> [--unsafe id]…`, progress streamed; one at a time | `()` after one `done` (no changes) / `error`; then emits `bounty-ac-updated {handle}` |
@@ -724,8 +749,13 @@ logged, stored, echoed back or kept in UI state after sending.
 UI: on the Programs screen **`v`** opens the **Access check** panel for the guard's active program
 (disabled with a tooltip when the guard is off or no program is active; in the `?` overlay, the
 footer key strip and as a button next to Shell/Claude/Burp). Header "Access check: <program>" with
-two session chips (A / B: header names, marker count, set time, or "not set"). `1`/`2` open a paste
-dialog for A/B (header lines; one marker field for A only; Save/Cancel; the textarea is cleared on
+two session chips (A / B: header names, marker count, set time, or "not set"; red with `expired?`
+when §13.3 says so), each with an attached **Latest** button. **`a`/`b`** take A's/B's session from
+the flows (`bounty_ac_session_from_flows`): the first time per program and account a small dialog
+asks for the identifier (the account's email), remembered in the app's localStorage per program
+and account (never the session); later presses use it directly; Shift-`A`/`B` changes it; no match
+reopens the dialog with the CLI's message. `1`/`2` open a paste dialog for A/B (header lines, a
+"Copy as cURL" or a raw request; one marker field for A only; Save/Cancel; the textarea is cleared on
 save or cancel); `c` clears a session after a confirm (`1`/`2` picks which when both are set;
 not Shift-`1`, which is `!` on most layouts). Candidates (last 24 h): `j/k`
 move, Space picks; a row whose method isn't safe shows "changes data" and needs `!` on it to be

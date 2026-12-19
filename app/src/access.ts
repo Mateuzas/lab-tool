@@ -6,19 +6,22 @@ import type { SyncEvent } from "./programs";
  * The access check panel (FE-9, docs/CONTRACTS.md §13): replay requests made as test account A as
  * account B and with no session, through the scope guard, and show which answers look like A's.
  * Nothing is replayed until Enter. Session header text is read from the paste dialog only when
- * Save is pressed, sent once and cleared; it never lives in this module's state.
+ * Save is pressed, sent once and cleared; it never lives in this module's state. "Use latest" (BE-37)
+ * sends only an identifier (the account's email), remembered per program in localStorage.
  */
-export type AcSession = { names: string[]; markers: number; set_at: string | null };
+export type AcSession = { names: string[]; markers: number; set_at: string | null; expired?: boolean };
+type AcFromFlows = { names: string[]; markers: number; from: { ts: string | null; method: string; url: string } | null };
 export type AcStatus = { handle: string | null; a: AcSession | null; b: AcSession | null };
 export type AcCandidate = { flow_id: string; ts: string; method: string; url: string; status: number | null; length: number | null; safe: boolean };
 export type AcVariant = {
   status: number | null; length: number | null; similarity?: number; markers?: number; a_ids?: number;
-  verdict?: string; refused?: string; rows?: number; reason?: string;
+  verdict?: string; refused?: string; rows?: number; reason?: string; expired?: boolean;
 };
 export type AcResult = { ts: string; flow_id: string; method: string; url: string; a: AcVariant; b: AcVariant; none: AcVariant; hint: string | null };
 type Who = "a" | "b";
 
 const SINCE_HOURS = 24;
+const identKey = (handle: string, who: Who) => `kl.ac.identify.${handle}.${who}`;
 const DASH = "–";
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = "") => {
@@ -68,12 +71,16 @@ export function setupAccess(opts: {
   let clearing: Who | "which" | null = null;
   let pasting: Who | null = null;
   let saving = false;
+  let asking: Who | null = null;           // the identifier dialog is open for this account
+  let fetching: Who | null = null;         // "use latest" is running for this account
 
   const panel = $("ac");
   const wrap = $("ac-wrap");
   const dialog = $("ac-paste");
   const area = $<HTMLTextAreaElement>("ac-headers");
   const marker = $<HTMLInputElement>("ac-marker");
+  const identDlg = $("ac-ident");
+  const identText = $<HTMLInputElement>("ac-ident-text");
 
   const isOpen = () => !panel.hidden;
 
@@ -127,6 +134,7 @@ export function setupAccess(opts: {
 
   function close() {
     cancelPaste();
+    cancelIdent();
     panel.hidden = true;
     delete document.getElementById("programs")!.dataset.lh;
     note = null; clearing = null;
@@ -135,15 +143,15 @@ export function setupAccess(opts: {
 
   // ---- Sessions ----
   function openPaste(who: Who) {
-    if (replay) return;
+    if (replay || fetching) return;
     pasting = who;
     clearing = null;
     area.value = "";
     marker.value = "";
     $("ac-paste-title").textContent = `Account ${who.toUpperCase()} session`;
     $("ac-paste-lead").textContent = who === "a"
-      ? "Copy the session headers from one of A's requests in Burp (Proxy, HTTP history, the request's Raw view)."
-      : "Log in as account B in another browser profile, then copy its session headers the same way.";
+      ? "Copy one of A's requests: Burp (Proxy, HTTP history, the Raw view) or the browser's Copy as cURL. Only the session headers are kept."
+      : "Log in as account B in another browser profile, then copy one of its requests the same way.";
     $("ac-marker-row").hidden = who !== "a";
     $("ac-paste-error").hidden = true;
     dialog.hidden = false;
@@ -164,8 +172,8 @@ export function setupAccess(opts: {
     const headers = area.value;
     const markers = who === "a" && marker.value.trim() ? [marker.value.trim()] : [];
     area.value = "";               // the text leaves the UI now, whatever happens next
-    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+:\s*\S/m.test(headers)) {
-      showPasteError("Paste at least one header line, like Cookie: session=… or Authorization: Bearer …. Paste it again.");
+    if (!headers.trim()) {
+      showPasteError("Paste header lines, a Copy as cURL command or the raw request.");
       return;
     }
     saving = true;
@@ -189,6 +197,71 @@ export function setupAccess(opts: {
     p.textContent = text;
     p.hidden = false;
     area.focus();
+  }
+
+  // ---- Use the latest session the guard saw (BE-37) ----
+  function useLatest(who: Who, change = false) {
+    if (replay || fetching || !handle) return;
+    const ident = localStorage.getItem(identKey(handle, who)) ?? "";
+    if (!ident || change) openIdent(who, ident);
+    else void fromFlows(who, ident);
+  }
+
+  function openIdent(who: Who, value: string, error = "") {
+    asking = who;
+    clearing = null;
+    const W = who.toUpperCase();
+    $("ac-ident-title").textContent = `Account ${W}: use the latest session`;
+    $("ac-ident-lead").textContent = `Log in as ${W} and open any page that shows the account. The newest request whose answer shows this text gives the session.`;
+    $("ac-ident-label").textContent = `Text only account ${W}'s pages show, like its email`;
+    identText.value = value;
+    const err = $("ac-ident-error");
+    err.textContent = error;
+    err.hidden = !error;
+    identDlg.hidden = false;
+    identText.focus();
+    identText.select();
+  }
+
+  function cancelIdent() {
+    identDlg.hidden = true;
+    asking = null;
+    if (isOpen()) wrap.focus({ preventScroll: true });
+  }
+
+  function submitIdent() {
+    if (!asking) return;
+    const who = asking, ident = identText.value.trim();
+    if (ident.length < 4) {
+      const err = $("ac-ident-error");
+      err.textContent = "Type at least 4 characters, like the account's email.";
+      err.hidden = false;
+      return;
+    }
+    identDlg.hidden = true;
+    asking = null;
+    wrap.focus({ preventScroll: true });
+    void fromFlows(who, ident);
+  }
+
+  async function fromFlows(who: Who, ident: string) {
+    const h = handle!, W = who.toUpperCase();
+    fetching = who;
+    note = { text: `Looking for the newest request that shows ${ident}…`, kind: "confirm" };
+    draw();
+    try {
+      const res = await invoke<AcFromFlows>("bounty_ac_session_from_flows", { who, identify: ident });
+      localStorage.setItem(identKey(h, who), ident);
+      const src = res.from ? ` from ${res.from.method} ${res.from.url}${hhmm(res.from.ts) ? ` (${hhmm(res.from.ts)})` : ""}` : "";
+      note = { text: `Account ${W} set${src}.`, kind: "ok" };
+      void load();
+    } catch (e) {
+      note = null;
+      if (handle === h && isOpen()) openIdent(who, ident, `${String(e).replace(/[.\s]*$/, ".")} Change the text, or press Esc and paste with ${who === "a" ? 1 : 2}.`);
+    } finally {
+      fetching = null;
+      draw();
+    }
   }
 
   async function clearSession(who: Who) {
@@ -228,8 +301,8 @@ export function setupAccess(opts: {
   function replayBlocked(): string | null {
     if (opts.active() !== handle) return "The guard's program changed. Press Esc, then v to check the new one.";
     if (!status?.a || !status?.b) {
-      const miss = [!status?.a && "1 for account A", !status?.b && "2 for account B"].filter(Boolean).join(" and ");
-      return `Set both sessions first: press ${miss}.`;
+      const miss = [!status?.a && "a for account A", !status?.b && "b for account B"].filter(Boolean).join(" and ");
+      return `Set both sessions first: press ${miss} (or 1, 2 to paste).`;
     }
     if (!picked.size) return "Pick requests with Space, then press Enter to replay them.";
     return null;
@@ -274,6 +347,7 @@ export function setupAccess(opts: {
     const s = status?.[who] ?? null;
     const c = $(`ac-${who}`);
     c.dataset.set = String(!!s);
+    c.dataset.expired = String(!!s?.expired);
     const body = el("span", "ac-chip-body");
     if (s) {
       const names = el("span", "ac-names", s.names.join(", ") || "headers");
@@ -281,10 +355,23 @@ export function setupAccess(opts: {
       body.append(names);
       const meta = [who === "a" && s.markers ? `${s.markers} marker${s.markers === 1 ? "" : "s"}` : "", hhmm(s.set_at) && `set ${hhmm(s.set_at)}`]
         .filter(Boolean).join(", ");
-      if (meta) body.append(el("span", "ac-meta", meta));
+      const m = el("span", "ac-meta", s.expired ? "" : meta);
+      if (s.expired) m.append(el("span", "ac-expired", "expired?"), ` ${meta}`);
+      if (meta || s.expired) body.append(m);
     } else body.append(el("span", "ac-meta", loading && !status ? "checking…" : "not set"));
     c.replaceChildren(el("span", "ac-who", who.toUpperCase()), body, kbd(who === "a" ? "1" : "2"));
-    c.title = s ? `Account ${who.toUpperCase()}: press ${who === "a" ? 1 : 2} to replace, c to clear` : `Press ${who === "a" ? 1 : 2} to paste account ${who.toUpperCase()}'s session headers`;
+    c.title = s?.expired
+      ? `Account ${who.toUpperCase()}: replays as ${who.toUpperCase()} got 401 or a login page, so the session may have expired. Press ${who} to take the latest one`
+      : s ? `Account ${who.toUpperCase()}: press ${who === "a" ? 1 : 2} to replace, c to clear` : `Press ${who === "a" ? 1 : 2} to paste account ${who.toUpperCase()}'s session headers`;
+    const lb = $<HTMLButtonElement>(`ac-${who}-latest`);
+    const busy = fetching === who;
+    lb.disabled = !!replay || (!!fetching && !busy);
+    lb.classList.toggle("spinning", busy);
+    lb.toggleAttribute("aria-busy", busy);
+    const ident = handle ? localStorage.getItem(identKey(handle, who)) : null;
+    lb.title = ident
+      ? `Take account ${who.toUpperCase()}'s session from the newest request that shows ${ident}. Shift-${who.toUpperCase()} changes the text`
+      : `Take account ${who.toUpperCase()}'s session from the newest request that shows its email (asked once)`;
   }
 
   function draw() {
@@ -334,7 +421,7 @@ export function setupAccess(opts: {
     let et = "";
     if (view === "cand" && !cands.length) {
       if (loading) et = "Loading requests made as account A…";
-      else if (!status?.a) et = "Set account A's session first: press 1 and paste its Cookie or Authorization header. Then browse as A through the guard (Burp) and press r.";
+      else if (!status?.a) et = "Set account A's session first: log in as A through the guard (Burp) and press a to take its latest session, or 1 to paste it. Then browse as A and press r.";
       else et = `No requests as account A in the last ${SINCE_HOURS} h. Browse as account A through the guard (Burp), then press r to reload.`;
     } else if (view === "res" && !results.length) {
       et = loading ? "Loading results…" : "No replays yet. Press Tab, pick requests with Space, then press Enter.";
@@ -389,6 +476,11 @@ export function setupAccess(opts: {
       const p = el("span", `vd vd-${verdict}${FLAGGED.has(verdict) ? " flag" : ""}`, verdict);
       p.title = (VERDICT_TITLE[verdict] ?? verdict) + (v.refused ? `: ${v.refused}` : "");
       td.append(p);
+    }
+    if (v.expired) {
+      const x = el("span", "ac-expired", "expired?");
+      x.title = "401 or a login page where A's request worked: B's session may have expired. Press b to take the latest one";
+      td.append(x);
     }
     if (withSim) td.append(el("span", "sim", v.rows != null ? `rows=${v.rows}`
       : v.similarity != null && v.status != null ? v.similarity.toFixed(2) : ""));
@@ -451,6 +543,10 @@ export function setupAccess(opts: {
   /** Keys while the panel is open. True when handled (the screen below gets nothing). */
   function key(e: KeyboardEvent): boolean {
     if (!isOpen()) return false;
+    if (!identDlg.hidden) {
+      if (e.key === "Escape") { cancelIdent(); return true; }
+      return false; // typing; Enter submits the form
+    }
     if (!dialog.hidden) {
       if (e.key === "Escape") { cancelPaste(); return true; }
       if (e.key === "Enter" && (e.target as HTMLElement) === marker) { void savePaste(); return true; }
@@ -475,6 +571,8 @@ export function setupAccess(opts: {
       case "Tab": switchView(); break;
       case "1": openPaste("a"); break;
       case "2": openPaste("b"); break;
+      case "a": case "b": useLatest(e.key); break;
+      case "A": case "B": useLatest(e.key === "A" ? "a" : "b", true); break;
       case "c": if (!replay && (status?.a || status?.b)) { clearing = status?.a && status?.b ? "which" : status?.a ? "a" : "b"; draw(); } break;
       case "r": note = null; void load(); break;
       case "Escape": if (note) { note = null; draw(); } else close(); break;
@@ -490,6 +588,10 @@ export function setupAccess(opts: {
   $("ac-tab-res").addEventListener("click", () => switchView("res"));
   $("ac-a").addEventListener("click", () => openPaste("a"));
   $("ac-b").addEventListener("click", () => openPaste("b"));
+  $("ac-a-latest").addEventListener("click", (e) => useLatest("a", (e as MouseEvent).shiftKey));
+  $("ac-b-latest").addEventListener("click", (e) => useLatest("b", (e as MouseEvent).shiftKey));
+  $("ac-ident-cancel").addEventListener("click", cancelIdent);
+  $("ac-ident-form").addEventListener("submit", (e) => { e.preventDefault(); submitIdent(); });
   $("ac-cancel").addEventListener("click", cancelPaste);
   $("ac-paste-form").addEventListener("submit", (e) => { e.preventDefault(); void savePaste(); });
   area.addEventListener("keydown", (e) => {

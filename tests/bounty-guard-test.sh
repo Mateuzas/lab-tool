@@ -638,6 +638,33 @@ expect "$got" "[('accept_invites', None), ('notes', 'missing=default, return=rep
 n=$(echo "$sent" | grep -c "sid=$SA")
 expect "$n" 0 "PostgREST replays never carried account A's session"
 grep -q "B 200 wrote rows=1" < <(host/bounty ac results) && check ok "ac results shows rows=N" || check bad "ac results shows rows=N"
+# BE-37: sessions taken from the flows the guard saw; a pasted cURL; B's expiry marked.
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -b "sid=$SB" https://app.acme.test/ac/own    # B's page: bob
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -b "sid=$SB" https://app.acme.test/ac/idor   # B's page showing alice
+sleep 1
+out=$(host/bounty ac session a --from-flows --identify alice@acme.test 2>&1); rc=$?
+expect "$rc" 0 "ac session a --from-flows exits 0"
+sa_file=$(as_root cat /dev/shm/bounty-ac/test-acme/a.json)
+case "$sa_file" in *"sid=$SA"*) check ok "from-flows: A's session taken, not B's newer page that shows A's email";; *) check bad "from-flows: A's session taken, not B's newer page that shows A's email";; esac
+case "$out" in *"$SA"*|*"$SB"*) check bad "from-flows prints no session value";; *) check ok "from-flows prints no session value";; esac
+got=$(host/bounty ac status --json | jget '(d["a"]["names"], d["a"]["markers"])')
+expect "$got" "(['Cookie'], 1)" "from-flows: A's identifier kept as its marker"
+host/bounty ac session b --from-flows --identify bob@acme.test >/dev/null 2>&1; rc=$?
+grep -q "sid=$SB" < <(as_root cat /dev/shm/bounty-ac/test-acme/b.json) && [ "$rc" = 0 ] && check ok "from-flows: B's session from B's page" || check bad "from-flows: B's session from B's page (rc $rc)"
+host/bounty ac session b --from-flows --identify nobody@acme.test >/dev/null 2>"$WS/ff.err"; rc=$?
+grep -q "shows 'nobody@acme.test'" "$WS/ff.err" && [ "$rc" = 64 ] && check ok "from-flows: no match exits 64 with a clear message" || check bad "from-flows: no match exits 64 with a clear message (rc $rc)"
+printf "curl 'https://app.acme.test/ac/own' \\\\\n  -H 'accept: */*' \\\\\n  -b 'sid=%s' --compressed\n" "$SB" | host/bounty ac session b >/dev/null 2>&1; rc=$?
+got=$(host/bounty ac status --json | jget 'd["b"]["names"]')
+expect "$rc $got" "0 ['Cookie']" "ac session b accepts a pasted 'Copy as cURL'"
+printf 'Cookie: sid=cccccccccccccccccccc\n' | host/bounty ac session b >/dev/null 2>&1
+iid=$(host/bounty ac candidates --json | jget '[r["flow_id"] for r in d if r["url"].endswith("/ac/idor")][0]')
+host/bounty ac replay "$iid" >/dev/null 2>&1
+got=$(host/bounty ac status --json | jget 'd["b"]["expired"]')
+expect "$got" "True" "a replay as B answered 401 marks B's session expired?"
+grep -q "expired?" < <(host/bounty ac results) && check ok "ac results shows expired?" || check bad "ac results shows expired?"
+printf 'Cookie: sid=%s\n' "$SB" | host/bounty ac session b >/dev/null 2>&1
+got=$(host/bounty ac status --json | jget 'd["b"]["expired"]')
+expect "$got" "False" "setting B again clears expired?"
 
 echo "== (r) curated exposure checks on mapped live hosts (CONTRACTS §10.6)"
 use test-acme

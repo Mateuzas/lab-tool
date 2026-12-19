@@ -270,8 +270,14 @@
         <header class="lh-head">
           <h2 id="ac-title"></h2>
           <div class="ac-sessions" role="group" aria-label="Test account sessions">
-            <button type="button" class="ac-chip" id="ac-a" aria-keyshortcuts="1"></button>
-            <button type="button" class="ac-chip" id="ac-b" aria-keyshortcuts="2"></button>
+            <div class="ac-acct">
+              <button type="button" class="ac-chip" id="ac-a" aria-keyshortcuts="1"></button>
+              <button type="button" class="ac-latest" id="ac-a-latest" aria-keyshortcuts="a">Latest <kbd aria-hidden="true">a</kbd></button>
+            </div>
+            <div class="ac-acct">
+              <button type="button" class="ac-chip" id="ac-b" aria-keyshortcuts="2"></button>
+              <button type="button" class="ac-latest" id="ac-b-latest" aria-keyshortcuts="b">Latest <kbd aria-hidden="true">b</kbd></button>
+            </div>
           </div>
           <button type="button" class="lh-close" id="ac-close" aria-label="Close access check">Close <kbd>Esc</kbd></button>
         </header>
@@ -298,7 +304,7 @@
         <p class="ac-note" id="ac-note" hidden>Confirm CHECK rows by hand in Burp before reporting.</p>
         <footer class="lh-foot">
           <span><kbd>j</kbd><kbd>k</kbd> move</span><span><kbd>Space</kbd> pick</span><span><kbd>!</kbd> allow changes data</span>
-          <span><kbd>↵</kbd> replay</span><span><kbd>Tab</kbd> results</span><span><kbd>1</kbd><kbd>2</kbd> set A, B</span>
+          <span><kbd>↵</kbd> replay</span><span><kbd>Tab</kbd> results</span><span><kbd>a</kbd><kbd>b</kbd> latest session A, B</span><span><kbd>1</kbd><kbd>2</kbd> paste A, B</span>
           <span><kbd>c</kbd> clear</span><span><kbd>r</kbd> reload</span><span><kbd>Esc</kbd> close</span>
         </footer>
         <div class="ac-paste" id="ac-paste" hidden>
@@ -306,19 +312,35 @@
             <h3 id="ac-paste-title"></h3>
             <p class="ac-paste-lead" id="ac-paste-lead"></p>
             <label class="ac-field">
-              <span>Header lines (Cookie: …, Authorization: …)</span>
+              <span>Header lines, a “Copy as cURL” command or the raw request</span>
               <textarea id="ac-headers" rows="6" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
-                placeholder="Cookie: session=…&#10;Authorization: Bearer …"></textarea>
+                placeholder="Cookie: session=…&#10;Authorization: Bearer …&#10;&#10;or curl 'https://…' -H '…' -b '…'"></textarea>
             </label>
             <label class="ac-field" id="ac-marker-row">
               <span>Marker: text only A's data contains, like A's email or user id (optional)</span>
               <input id="ac-marker" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
             </label>
             <p class="ac-paste-error" id="ac-paste-error" role="alert" hidden></p>
-            <p class="ac-paste-note">Kept in the guard container's memory only, until it restarts. Never written to disk or shown again.</p>
+            <p class="ac-paste-note">Only Cookie, Authorization and X-…-Token headers are kept. Kept in the guard container's memory only, until it restarts. Never written to disk or shown again.</p>
             <div class="ac-paste-actions">
               <button type="button" id="ac-cancel">Cancel <kbd>Esc</kbd></button>
               <button type="submit" class="primary" id="ac-save">Save <kbd>⌘↵</kbd></button>
+            </div>
+          </form>
+        </div>
+        <div class="ac-paste" id="ac-ident" hidden>
+          <form class="ac-paste-card" id="ac-ident-form" role="dialog" aria-modal="true" aria-labelledby="ac-ident-title" autocomplete="off">
+            <h3 id="ac-ident-title"></h3>
+            <p class="ac-paste-lead" id="ac-ident-lead"></p>
+            <label class="ac-field">
+              <span id="ac-ident-label"></span>
+              <input id="ac-ident-text" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="name@example.com" />
+            </label>
+            <p class="ac-paste-error" id="ac-ident-error" role="alert" hidden></p>
+            <p class="ac-paste-note">The text is remembered for this program on this Mac. The session itself is never shown.</p>
+            <div class="ac-paste-actions">
+              <button type="button" id="ac-ident-cancel">Cancel <kbd>Esc</kbd></button>
+              <button type="submit" class="primary" id="ac-ident-go">Use latest session <kbd>↵</kbd></button>
             </div>
           </form>
         </div>
@@ -410,7 +432,7 @@
               <dt><kbd>m</kbd></dt><dd>Map the active program through the guard (httpx + katana)</dd>
               <dt><kbd>t</kbd></dt><dd>Terminal shell in the guard container</dd>
               <dt><kbd>h</kbd></dt><dd>Claude copilot for the active program</dd>
-              <dt><kbd>v</kbd></dt><dd>Access check: replay account A's requests as B and with no session</dd>
+              <dt><kbd>v</kbd></dt><dd>Access check: replay account A's requests as B and with no session. In it, <kbd>a</kbd> <kbd>b</kbd> take A's or B's latest session, <kbd>1</kbd> <kbd>2</kbd> paste one</dd>
               <dt><kbd>b</kbd></dt><dd>Open Burp through the guard</dd>
               <dt><kbd>g</kbd></dt><dd>Stop the guard</dd>
               <dt><kbd>R</kbd></dt><dd>Requests the guard refused</dd>
@@ -507,7 +529,8 @@
               <ul class="gd-steps">
                 <li><span class="gd-k"></span><p>Log in as account A in Burp’s browser, and as B in its incognito window (<kbd>⌘⇧N</kbd>). Don’t log out of either.</p></li>
                 <li><span class="gd-k"><kbd>v</kbd></span><p>Open the access check.</p></li>
-                <li><span class="gd-k"><kbd>1</kbd><kbd>2</kbd></span><p><kbd>1</kbd> pastes A’s <code>Cookie</code> (and <code>X-Csrf-Token</code>) lines, <kbd>⌘↵</kbd> saves. <kbd>2</kbd> does the same for B.</p></li>
+                <li><span class="gd-k"><kbd>a</kbd><kbd>b</kbd></span><p>Open one page as each account, then <kbd>a</kbd> takes A’s session from the newest request whose answer shows A’s email, <kbd>b</kbd> B’s. The email is asked once per program.</p></li>
+                <li><span class="gd-k"><kbd>1</kbd><kbd>2</kbd></span><p>Or paste: <kbd>1</kbd> takes A’s header lines, a “Copy as cURL” or the raw request, <kbd>⌘↵</kbd> saves. <kbd>2</kbd> does the same for B. A chip marked <em>expired?</em> needs refreshing.</p></li>
                 <li><span class="gd-k"></span><p>Click around the site as A.</p></li>
                 <li><span class="gd-k"><kbd>Space</kbd><kbd>↵</kbd></span><p>In <kbd>v</kbd>: <kbd>Space</kbd> picks requests, <kbd>!</kbd> allows one that changes data, <kbd>↵</kbd> replays them as B and with no session.</p></li>
                 <li><span class="gd-k"><kbd>Tab</kbd></span><p>Results. Confirm every <span class="gd-chip gd-chip-check">CHECK</span> by hand in Burp before reporting.</p></li>

@@ -1,6 +1,8 @@
 """Two-account access-control check, Mac side (CONTRACTS §13, BE-19).
 
-  ac session a|b [--marker T]... [--clear]   header lines on stdin -> the container's tmpfs
+  ac session a|b [--marker T]... [--clear] [--json]   pasted headers / cURL / raw request on stdin
+                                             -> the container's tmpfs
+  ac session a|b --from-flows --identify T   the newest request of yours whose answer shows T
   ac status [--json]                         which sessions are set (names only)
   ac candidates [--since H] [--limit N] [--json]
   ac replay ID... [--unsafe ID]...           B + no-session replays through the guard
@@ -42,34 +44,63 @@ def _helper(cfg, handle, sub, extra=(), stdin_text=None):
     return out
 
 
-def session(ws, who, markers=None, clear=False, stdin=None, out=sys.stdout):
+def session(ws, who, markers=None, clear=False, stdin=None, out=sys.stdout, from_flows=False, identify=None,
+            as_json=False):
+    if identify is not None and not from_flows:
+        raise BountyError("usage", "--identify goes with --from-flows", 64)
+    if from_flows and not (identify or "").strip():
+        raise BountyError("usage", "--from-flows needs --identify TEXT (e.g. the account's email)", 64)
     cfg, handle = _active(ws)
     if clear:
         _helper(cfg, handle, "session-clear", ["--who", who])
         out.write("cleared account %s for %s\n" % (who.upper(), handle))
         return 0
-    stdin = stdin if stdin is not None else sys.stdin
-    if hasattr(stdin, "isatty") and stdin.isatty():
-        out.write("paste account %s's header lines (Cookie: …, Authorization: …), then Ctrl-D\n" % who.upper())
-    text = stdin.read()
-    payload = json.dumps({"headers": text, "markers": list(markers or [])})
-    res = json.loads(_helper(cfg, handle, "session-set", ["--who", who], stdin_text=payload) or "{}")
-    out.write("account %s set for %s: %s%s\n" % (
+    if from_flows:   # the identifier travels on stdin too: it stays out of the container's ps
+        payload = json.dumps({"identify": identify.strip(), "markers": list(markers or [])})
+        args = ["--who", who, "--from-flows"]
+    else:
+        stdin = stdin if stdin is not None else sys.stdin
+        if hasattr(stdin, "isatty") and stdin.isatty():
+            out.write("paste account %s's headers, a 'Copy as cURL' command or a raw request, then Ctrl-D\n" % who.upper())
+        payload = json.dumps({"headers": stdin.read(), "markers": list(markers or [])})
+        args = ["--who", who]
+    res = json.loads(_helper(cfg, handle, "session-set", args, stdin_text=payload) or "{}")
+    if as_json:
+        out.write(json.dumps(dict(res, handle=handle)) + "\n")
+        return 0
+    src = res.get("from")
+    out.write("account %s set for %s: %s%s%s\n" % (
         who.upper(), handle, ", ".join(res.get("names") or []),
-        (", %d marker(s)" % res["markers"]) if res.get("markers") else ""))
+        (", %d marker(s)" % res["markers"]) if res.get("markers") else "",
+        (" (from %s %s at %s)" % (src.get("method"), src.get("url"), src.get("ts"))) if src else ""))
     return 0
+
+
+def _expired(ws, handle, set_at):
+    """B's newest replay since B was set came back 401 or as a login redirect (CONTRACTS §13.3)."""
+    if not set_at:
+        return False
+    rows = [r for r in recon._read_jsonl(os.path.join(ws, "work", handle, "ac", "results.jsonl"))
+            if (r.get("ts") or "") >= set_at]
+    if not rows:
+        return False
+    newest = max(rows, key=lambda r: r.get("ts") or "")
+    return bool((newest.get("b") or {}).get("expired"))
 
 
 def status(ws, as_json=False, out=sys.stdout):
     cfg, handle = _active(ws)
     st = json.loads(_helper(cfg, handle, "status") or "{}")
+    if st.get("b"):
+        st["b"]["expired"] = _expired(ws, handle, st["b"].get("set_at"))
     if as_json:
         out.write(json.dumps(dict(st, handle=handle)) + "\n")
         return 0
     for who in ("a", "b"):
         s = st.get(who)
-        out.write("account %s: %s\n" % (who.upper(), "not set" if not s else "%s (%d marker(s), set %s)" % (
-            ", ".join(s["names"]), s["markers"], s["set_at"])))
+        out.write("account %s: %s\n" % (who.upper(), "not set" if not s else "%s (%d marker(s), set %s)%s" % (
+            ", ".join(s["names"]), s["markers"], s["set_at"],
+            "  expired? replays as %s get 401 or a login page: set it again" % who.upper() if s.get("expired") else "")))
     return 0
 
 
@@ -119,12 +150,14 @@ def _print_results(rows, out):
     for r in sorted(rows, key=_flag):
         b, n = r.get("b") or {}, r.get("none") or {}
         mark = {"likely-broken-access": "CHECK", "public": "public"}.get(r.get("hint"), "")
-        out.write("%-6s %-7s %s\n       A %s  B %s %s%s (%.2f)  none %s %s%s\n" % (
+        out.write("%-6s %-7s %s\n       A %s  B %s %s%s (%.2f)%s  none %s %s%s\n" % (
             mark, r.get("method"), r.get("url"), (r.get("a") or {}).get("status"),
             b.get("status"), b.get("verdict"), _rows(b), b.get("similarity") or 0,
-            n.get("status"), n.get("verdict"), _rows(n)))
+            " expired?" if b.get("expired") else "", n.get("status"), n.get("verdict"), _rows(n)))
     if any(r.get("hint") == "likely-broken-access" for r in rows):
         out.write("CHECK rows: confirm by hand in Burp before reporting (repeat as B, compare the data).\n")
+    if any((r.get("b") or {}).get("expired") for r in rows):
+        out.write("expired?: B got 401 or a login page where A's request worked: B's session may have expired; set it again.\n")
     if any((r.get(k) or {}).get("verdict") == "inconclusive" for r in rows for k in ("b", "none")):
         out.write("inconclusive: the answers are empty or tiny, so they can't be compared; check by hand in Burp.\n")
 

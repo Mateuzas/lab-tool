@@ -55,6 +55,10 @@ const programs = {
     for (const k of ["Space", "j", "Space", "j", "j", "Space", "Enter"]) await p.keyboard.press(k);
     await p.waitForFunction(() => /Replaying 2\/3/.test(document.getElementById("ac-line")?.textContent ?? "")); }, "synced", "active", "&ac=running"],
   "access-paste": ["loaded", async (p) => { await p.keyboard.press("v"); await p.waitForSelector("#ac-cand-body tr"); await p.keyboard.press("1"); }, "synced", "active"],
+  "access-latest-ask": ["loaded", async (p) => { await p.keyboard.press("v"); await p.waitForSelector("#ac-cand-body tr"); await p.keyboard.press("a"); await p.keyboard.type("alice@dropbox-test.example"); }, "synced", "active"],
+  "access-latest-done": ["loaded", async (p) => { await p.keyboard.press("v"); await p.waitForSelector("#ac-cand-body tr"); await p.keyboard.press("b"); await p.keyboard.type("bob@dropbox-test.example"); await p.keyboard.press("Enter"); await p.waitForFunction(() => /Account B set/.test(document.getElementById("ac-line")?.textContent ?? "")); }, "synced", "active"],
+  "access-latest-miss": ["loaded", async (p) => { await p.keyboard.press("v"); await p.waitForSelector("#ac-cand-body tr"); await p.keyboard.press("a"); await p.keyboard.type("nobody@dropbox-test.example"); await p.keyboard.press("Enter"); await p.waitForFunction(() => !document.getElementById("ac-ident-error")?.hidden); }, "synced", "active"],
+  "access-expired": ["loaded", async (p) => { await p.keyboard.press("v"); await p.waitForSelector("#ac-cand-body tr"); await p.keyboard.press("Tab"); await p.waitForSelector("#ac-res-body tr"); }, "synced", "active", "&ac=expired"],
   "access-empty": ["loaded", async (p) => { await p.keyboard.press("v"); await p.waitForFunction(() => /Set account A/.test(document.getElementById("ac-empty")?.textContent ?? "")); }, "synced", "active", "&ac=empty"],
   "access-off": ["loaded", async (p) => { await p.keyboard.press("v"); await p.hover("#pg-access"); }, "synced", "off"],
   // Findings and time (FE-10): 5th element = extra query (?t=run | idle, ?fd=empty, ?api=1)
