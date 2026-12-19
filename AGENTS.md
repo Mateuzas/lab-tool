@@ -25,6 +25,12 @@ the protocol's `backend/ frontend/ infra/` folders map onto existing directories
 - Before opening a PR: `make lint`, `make app-test` if `app/` changed, `make test-bounty` if
   `bounty/`, the guard or `container/` changed (unit tests + `tests/bounty-guard-test.sh`, local
   listeners only; CI runs both too), the tests your task names, and `scripts/secrets.sh check`.
+- Work in Ponytail mode (full): load the `ponytail` skill (`~/.claude/skills/ponytail`) at the start
+  of every task and follow it: the smallest complete change, reuse what the repo has, no new
+  dependencies, never cut validation, security or accessibility, end the report with what you skipped
+  and any risk. If a file you touch has code that can be clearly more compact with the same behaviour,
+  refactor it in a separate commit, covered by the existing tests; don't widen into files the task
+  doesn't touch.
 - Report back in at most 25 lines: files changed, commands and results, contract deviations, open
   questions, and what you did **not** verify (e.g. "not run against a real program").
 
