@@ -38,6 +38,149 @@ class Session(unittest.TestCase):
             with self.assertRaises(core.SessionError, msg=bad):
                 core.parse_session(bad)
 
+    def test_parse_keeps_only_session_headers(self):
+        text = ("Host: a.test\nCookie: sid=x\nUser-Agent: Mozilla/5.0\nConnection: keep-alive\n:authority: a.test\n"
+                "https://a.test/api/me\nX-Csrf-Token: c1\nX-Auth-Token: t1\nAccept: */*\nCookie: two=2;\n")
+        self.assertEqual(core.parse_session(text), [["Cookie", "sid=x; two=2"], ["X-Csrf-Token", "c1"], ["X-Auth-Token", "t1"]])
+
+    def test_parse_curl_bash(self):
+        text = ("curl 'https://app.a.test/api/me?x=1' \\\n  -H 'accept: */*' \\\n  -H 'authorization: Bearer abc.def' \\\n"
+                "  -b 'sid=aaaaaaaaaaaaaaaaaaaa; theme=dark' \\\n  -H $'x-xsrf-token: t\\'k' \\\n"
+                "  --data-raw $'{\"a\":\"\\u00e9\\'\"}' \\\n  --compressed")
+        self.assertEqual(core.parse_session(text), [["Cookie", "sid=aaaaaaaaaaaaaaaaaaaa; theme=dark"],
+                                                    ["authorization", "Bearer abc.def"], ["x-xsrf-token", "t'k"]])
+        # Burp's "Copy as curl command", --header=/--cookie= forms, a cookie file is skipped
+        burp = "curl -i -s -k -X $'GET' -H $'Host: a.test' -H $'Cookie: s=1' -b $'p=2' -b jar.txt --header=X-Csrf-Token:\\ c $'https://a.test/'"
+        self.assertEqual(core.parse_session(burp), [["Cookie", "s=1; p=2"], ["X-Csrf-Token", "c"]])
+
+    def test_parse_curl_cmd_and_powershell(self):
+        cmd = ('curl ^"https://app.a.test/api/me^" ^\n  -H ^"accept: */*^" ^\n'
+               '  -H ^"cookie: sid=aaaa^%^20b; t=^\\^"q^\\^"^" ^\n  -H ^"X-Csrf-Token: zz^" ^\n'
+               '  --data-raw ^"^{^\\^"a^\\^":1^}^"')
+        self.assertEqual(core.parse_session(cmd), [["Cookie", 'sid=aaaa%20b; t="q"'], ["X-Csrf-Token", "zz"]])
+        ps = 'curl.exe "https://a.test/" `\n -H "Authorization: Bearer q" `\n --cookie "s=1" `\n -H "Accept: x"'
+        self.assertEqual(core.parse_session(ps), [["Cookie", "s=1"], ["Authorization", "Bearer q"]])
+
+    def test_parse_raw_request(self):
+        raw = ("GET /api/me HTTP/2\r\nHost: a.test\r\nCookie: s=1\r\nAuthorization: Bearer z\r\nContent-Length: 13\r\n\r\n"
+               "Cookie: nope=1")
+        self.assertEqual(core.parse_session(raw), [["Cookie", "s=1"], ["Authorization", "Bearer z"]])
+        self.assertEqual(core.parse_session("\nPOST /x HTTP/1.1\nHost: a\nX-Csrf-Token: q\n\n{\"a\":1}"), [["X-Csrf-Token", "q"]])
+
+    def test_parse_nothing_left(self):
+        for bad in ("curl 'https://a.test/' -H 'Accept: */*'", "GET / HTTP/1.1\nHost: a.test\n\nCookie: x=1",
+                    "curl -b cookies.txt https://a.test/", "User-Agent: x\nHost: y"):
+            with self.assertRaises(core.SessionError, msg=bad) as cm:
+                core.parse_session(bad)
+            self.assertIn("no session headers found", str(cm.exception))
+        with self.assertRaises(core.SessionError) as cm:
+            core.parse_session("curl 'https://a.test/ -H 'Cookie: sid=SECRET")
+        self.assertNotIn("SECRET", str(cm.exception))
+
+
+class FromFlows(unittest.TestCase):
+    """BE-37: ac session --from-flows takes the newest human request whose answer shows the identifier."""
+    def fl(self, ts, sid, body, extra=()):
+        return {"ts": ts, "headers": [["Host", "a.test"], ["Cookie", "sid=%s" % sid]] + list(extra), "body": body}
+
+    def test_newest_match_wins(self):
+        flows = [self.fl("2026-12-19T10:00:00", "a" * 20, b'{"email":"Alice@a.test"}'),
+                 self.fl("2026-12-19T11:00:00", "c" * 20, b'{"email":"alice@a.test"}', [["X-Csrf-Token", "t"], ["Accept", "*/*"]]),
+                 self.fl("2026-12-19T12:00:00", "d" * 20, b'{"email":"bob@b.test"}')]
+        fl, sess = core.pick_session(flows, "alice@a.test")
+        self.assertEqual(fl["ts"], "2026-12-19T11:00:00")
+        self.assertEqual(sess, [["Cookie", "sid=" + "c" * 20], ["X-Csrf-Token", "t"]])
+
+    def test_other_account_and_sessionless_skipped(self):
+        b = [["Cookie", "sid=" + "b" * 20]]
+        flows = [self.fl("2026-12-19T10:00:00", "a" * 20, b"alice@a.test"),
+                 self.fl("2026-12-19T12:00:00", "b" * 20, b"shared with alice@a.test"),     # B's page shows A
+                 {"ts": "2026-12-19T13:00:00", "headers": [["Host", "a.test"]], "body": b"alice@a.test"}]
+        self.assertEqual(core.pick_session(flows, "alice@a.test", (b,))[0]["ts"], "2026-12-19T10:00:00")
+
+    def test_no_match(self):
+        self.assertIsNone(core.pick_session([self.fl("t", "a" * 20, b"bob")], "alice@a.test"))
+        self.assertIsNone(core.pick_session([self.fl("t", "a" * 20, b"x")], ""))
+
+
+def _helper_module():
+    """container/bin/bounty-ac, imported by path (its mitmproxy reads are replaced in the test)."""
+    import importlib.machinery
+    with mock.patch.dict(os.environ, {"BOUNTY_SHARE": os.path.join(ROOT, "container", "share", "bounty")}):
+        loader = importlib.machinery.SourceFileLoader("bounty_ac_helper", os.path.join(ROOT, "container", "bin", "bounty-ac"))
+        spec = importlib.util.spec_from_loader("bounty_ac_helper", loader)
+        m = importlib.util.module_from_spec(spec)
+        loader.exec_module(m)
+    return m
+
+
+class FromFlowsHelper(unittest.TestCase):
+    """The helper's selection over the flow log: human actor, this program only, clear error."""
+    def setUp(self):
+        self.h = _helper_module()
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.h.FLOWS, self.h.SESS = os.path.join(self.dir, "flows"), os.path.join(self.dir, "shm")
+        self.fake = {}
+        now = self.h.datetime.datetime.now(self.h.datetime.timezone.utc)
+        ts = lambda m: (now - self.h.datetime.timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        for prog, fid, mins, actor, sid in (("test-acme", "f-old", 30, "human", "a" * 20),
+                                            ("test-acme", "f-new", 10, "human", "c" * 20),
+                                            ("test-acme", "f-claude", 5, "claude", "e" * 20),
+                                            ("test-acme", "f-tool", 4, "tool:ac-check", "f" * 20),
+                                            ("other-prog", "f-other", 1, "human", "d" * 20)):
+            d = os.path.join(self.h.FLOWS, prog)
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "x.jsonl"), "a") as f:
+                f.write(json.dumps({"ts": ts(mins), "flow_id": fid, "decision": "allowed", "category": "target",
+                                    "status": 200, "actor": actor}) + "\n")
+            self.fake[fid] = self._flow(sid)
+
+    def _flow(self, sid):
+        class Msg:
+            def __init__(self, headers, body=b""):
+                self.headers = mock.Mock(items=lambda multi=True: headers)
+                self.method, self.pretty_url, self.raw_content = "GET", "https://app.acme.test/me?token=zz", body
+                self.status_code = 200
+
+            def get_content(self, strict=False):
+                return self.raw_content
+        fl = mock.Mock()
+        fl.request = Msg([("Host", "app.acme.test"), ("Cookie", "sid=" + sid)])
+        fl.response = Msg([], b'{"email":"alice@acme.test"}')
+        return fl
+
+    def pick(self, who="a", ident="alice@acme.test"):
+        read = lambda handle, wanted, since=None: {k: v for k, v in self.fake.items() if k in wanted}
+        with mock.patch.object(self.h, "read_flows", side_effect=read):
+            return self.h.session_from_flows("test-acme", who, ident, 24.0)
+
+    def test_newest_human_in_this_program(self):
+        sess, src = self.pick()
+        self.assertEqual(sess, [["Cookie", "sid=" + "c" * 20]])          # not other-prog's, claude's or the tool's
+        self.assertEqual((src["method"], src["url"]), ("GET", "https://app.acme.test/me?token=***"))
+
+    def test_no_match_is_a_clear_usage_error(self):
+        with self.assertRaises(self.h.Usage) as cm:
+            self.pick(ident="nobody@acme.test")
+        self.assertIn("shows 'nobody@acme.test'", str(cm.exception))
+        with self.assertRaises(self.h.Usage):
+            self.pick(ident="ab")
+
+
+class Expiry(unittest.TestCase):
+    def test_session_expired(self):
+        e = core.session_expired
+        self.assertTrue(e(200, 401))
+        self.assertTrue(e(200, 302, "https://a.test/login?next=/x"))
+        self.assertTrue(e(204, 303, "/users/sign_in"))
+        self.assertTrue(e(200, 302, "https://sso.a.test/oauth2/authorize?client_id=1"))
+        self.assertFalse(e(200, 302, "/dashboard"))
+        self.assertFalse(e(200, 403))
+        self.assertFalse(e(200, 404))
+        self.assertFalse(e(401, 401))       # never worked: not an expiry
+        self.assertFalse(e(200, None))
+
     def test_matches(self):
         req = [["Host", "a.test"], ["Cookie", "theme=dark; sid=aaaaaaaaaaaaaaaaaaaa"]]
         self.assertTrue(core.matches(A, req))
@@ -210,6 +353,59 @@ class MacSide(unittest.TestCase):
         self.assertIn("SECRETVALUE1234567", stdin)
         self.assertNotIn("SECRETVALUE", out.getvalue())
         self.assertIn("Cookie", out.getvalue())
+
+    def _active(self):
+        return (mock.patch.object(ac.guard, "running", return_value=True),
+                mock.patch.object(ac.shell, "active_program", return_value="test-acme"))
+
+    def test_from_flows_identifier_on_stdin(self):
+        calls = []
+
+        def fake(args, check=False, capture=True, env=None, input_text=None):
+            calls.append((args, input_text))
+            return 0, json.dumps({"names": ["Cookie"], "markers": 1, "from": {"ts": "t", "method": "GET", "url": "https://a/me"}}), ""
+        r, p = self._active()
+        with r, p, mock.patch.object(ac.guard, "_docker", side_effect=fake):
+            out = io.StringIO()
+            ac.session(self.ws, "a", from_flows=True, identify=" alice@a.test ", out=out,
+                       stdin=io.StringIO("must not be read"))
+        args, stdin = calls[0]
+        self.assertEqual(args[-3:], ["--who", "a", "--from-flows"])
+        self.assertNotIn("alice@a.test", " ".join(args))
+        self.assertEqual(json.loads(stdin), {"identify": "alice@a.test", "markers": []})
+        self.assertIn("from GET https://a/me", out.getvalue())
+
+    def test_from_flows_needs_identify(self):
+        for kw in ({"from_flows": True}, {"identify": "x@y.z"}):
+            with self.assertRaises(BountyError) as cm:
+                ac.session(self.ws, "a", out=io.StringIO(), **kw)
+            self.assertEqual(cm.exception.exit_code, 64)
+
+    def test_status_marks_b_expired(self):
+        d = os.path.join(self.ws, "work", "test-acme", "ac")
+        os.makedirs(d)
+        rows = [{"ts": "2026-12-19T09:00:00Z", "b": {"status": 401, "expired": True}},     # before B was set
+                {"ts": "2026-12-19T10:00:01Z", "b": {"status": 200}},
+                {"ts": "2026-12-19T10:00:02Z", "b": {"status": 401, "expired": True}}]
+        with open(os.path.join(d, "results.jsonl"), "w") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in rows))
+        st = {"a": {"names": ["Cookie"], "markers": 0, "set_at": "2026-12-19T08:00:00Z"},
+              "b": {"names": ["Cookie"], "markers": 0, "set_at": "2026-12-19T10:00:00Z"}}
+        r, p = self._active()
+        with r, p, mock.patch.object(ac.guard, "_docker", return_value=(0, json.dumps(st), "")):
+            out = io.StringIO()
+            ac.status(self.ws, True, out=out)
+            got = json.loads(out.getvalue())
+            self.assertTrue(got["b"]["expired"])
+            self.assertNotIn("expired", got["a"])
+            out = io.StringIO()
+            ac.status(self.ws, False, out=out)
+            self.assertIn("expired?", out.getvalue())
+        st["b"]["set_at"] = "2026-12-19T11:00:00Z"        # set again: no replay since
+        with r, p, mock.patch.object(ac.guard, "_docker", return_value=(0, json.dumps(st), "")):
+            out = io.StringIO()
+            ac.status(self.ws, True, out=out)
+            self.assertFalse(json.loads(out.getvalue())["b"]["expired"])
 
     def test_replay_refused_when_automation_forbidden(self):
         self.profile(rps=0, automation="forbidden")

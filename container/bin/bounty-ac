@@ -1,7 +1,9 @@
 #!/usr/bin/python3 -I
 """bounty-ac <cmd> --handle H ...   (CONTRACTS §13; run as root with `docker exec` by host/bounty ac)
 
-  session-set --who a|b         stdin: {"headers": "<Name: value lines>", "markers": [...]}
+  session-set --who a|b         stdin: {"headers": "<pasted lines, cURL or raw request>", "markers": [...]}
+  session-set --who a|b --from-flows [--since H]   stdin: {"identify": "<text>", "markers": [...]}: the
+                                session headers of the newest human request whose answer shows <text>
   session-clear --who a|b
   status                        JSON: per account header names, marker count, set_at (never values)
   candidates [--since H] [--limit N]   JSON rows of A's replayable flows
@@ -50,7 +52,8 @@ def log(line):
 
 
 def now():
-    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    """UTC with milliseconds, so a session set and a replay in the same second still order (BE-37)."""
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 # -- sessions -------------------------------------------------------------------------------------
@@ -67,13 +70,37 @@ def load_session(handle, who):
         return None
 
 
+def session_from_flows(handle, who, ident, since_hours):
+    """(session headers, source row) of the newest human request in this program whose answer
+    contains `ident` (CONTRACTS §13.1). The other account's stored session is never taken."""
+    if not isinstance(ident, str) or len(ident.strip()) < 4 or any(c in ident for c in "\r\n"):
+        raise Usage("--identify needs one line of at least 4 characters that this account's pages show (its email)")
+    idx = {k: r for k, r in log_index(handle, since_hours).items() if r.get("actor") == "human"}
+    other = (load_session(handle, "b" if who == "a" else "a") or {}).get("headers")
+    flows = ({"ts": idx[fid].get("ts"), "headers": headers_of(fl), "body": body_of(fl.response), "fl": fl}
+             for fid, fl in read_flows(handle, set(idx), since_hours).items() if fl.response is not None)
+    got = ac.pick_session(flows, ident, (other,))
+    if not got:
+        raise Usage("no request of yours in the last %g h shows '%s' in its answer and carries a session: log in as "
+                    "account %s and open a page that shows it, through the guard" % (since_hours, ident.strip(), who.upper()))
+    fl = got[0]["fl"]
+    return got[1], {"ts": got[0]["ts"], "method": fl.request.method, "url": ac.redact_url(fl.request.pretty_url)}
+
+
 def cmd_session_set(a):
+    source = None
     try:
         data = json.loads(sys.stdin.read() or "{}")
-        headers = ac.parse_session(data.get("headers") or "")
-    except (ValueError, ac.SessionError) as e:
+        markers = [m for m in data.get("markers") or [] if isinstance(m, str) and m.strip()]
+        if a.from_flows:
+            headers, source = session_from_flows(a.handle, a.who, data.get("identify"), a.since)
+            ident = data["identify"].strip()
+            if a.who == "a" and ident not in markers:   # A's identifier is exactly what a marker is
+                markers.append(ident)
+        else:
+            headers = ac.parse_session(data.get("headers") or "")
+    except (ValueError, AttributeError, ac.SessionError) as e:
         raise Usage(str(e))
-    markers = [m for m in data.get("markers") or [] if isinstance(m, str) and m.strip()]
     os.makedirs(os.path.join(SESS, a.handle), mode=0o700, exist_ok=True)
     os.chmod(SESS, 0o700)
     p = sess_path(a.handle, a.who)
@@ -81,7 +108,10 @@ def cmd_session_set(a):
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump({"headers": headers, "markers": markers, "set_at": now()}, f)
     os.replace(p + ".tmp", p)
-    print(json.dumps({"who": a.who, "names": [n for n, _ in headers], "markers": len(markers)}))
+    out = {"who": a.who, "names": [n for n, _ in headers], "markers": len(markers)}
+    if source:
+        out["from"] = source
+    print(json.dumps(out))
     return 0
 
 
@@ -123,12 +153,17 @@ def log_index(handle, since_hours):
     return idx
 
 
-def read_flows(handle, wanted):
-    """flow_id -> mitmproxy flow, for ids in `wanted`."""
+def read_flows(handle, wanted, since_hours=None):
+    """flow_id -> mitmproxy flow, for ids in `wanted` (day files older than `since_hours` skipped)."""
     from mitmproxy import io as mio
     from mitmproxy.exceptions import FlowReadException
     out = {}
+    day = None
+    if since_hours is not None:
+        day = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=since_hours)).strftime("%Y%m%d")
     for path in sorted(glob.glob(os.path.join(FLOWS, handle, "*.mitm"))):
+        if day and os.path.basename(path)[:8] < day:
+            continue
         with open(path, "rb") as f:
             try:
                 for fl in mio.FlowReader(f).stream():
@@ -155,7 +190,7 @@ def body_of(msg):
 
 def candidates(handle, since_hours, sa, sb):
     idx = log_index(handle, since_hours)
-    flows = read_flows(handle, set(idx))
+    flows = read_flows(handle, set(idx), since_hours)
     rows = {}
     for fid, fl in flows.items():
         rec = idx[fid]
@@ -192,7 +227,7 @@ def cmd_candidates(a):
 
 def send(method, url, headers, body):
     """One request through the guard, no redirects followed -> (status, body, refused reason,
-    Content-Range). Content-Range is only read to count rows; it's never stored."""
+    Content-Range, Location). Content-Range counts rows, Location tells a login redirect; neither is stored."""
     p = urllib.parse.urlsplit(url)
     path = (p.path or "/") + ("?" + p.query if p.query else "")
     hdrs = [(k, v) for k, v in headers if not k.startswith(":")]
@@ -217,13 +252,13 @@ def send(method, url, headers, body):
         data = r.read(MAX_BODY)
         g = r.getheader("X-Bounty-Guard") or ""
         refused = g.split("reason=", 1)[-1].strip() if g.startswith("refused") else None
-        return r.status, data, refused, r.getheader("Content-Range")
+        return r.status, data, refused, r.getheader("Content-Range"), r.getheader("Location")
     except (OSError, http.client.HTTPException) as e:
         # A CONNECT the guard refuses ends the tunnel with its 403: same as a refusal.
         msg = str(e)
         if "403" in msg:
-            return None, b"", "refused-at-connect", None
-        return None, b"", None, None
+            return None, b"", "refused-at-connect", None, None
+        return None, b"", None, None, None
     finally:
         conn.close()
 
@@ -273,12 +308,14 @@ def cmd_replay(a):
             hdrs = ac.rewrite(p["headers"], sessions, use)
             if p["count"]:   # a PostgREST write: ask for the changed rows back (same rows targeted)
                 hdrs = ac.with_representation(hdrs)
-            st, body, refused, crange = send(p["method"], p["url"], hdrs, p["body"])
+            st, body, refused, crange, loc = send(p["method"], p["url"], hdrs, p["body"])
             if refused == "automation-forbidden":
                 log("automation-forbidden: the guard refuses automated tools for %s" % a.handle)
                 return 6
             rec[name] = ac.judge(p["a_status"], p["a_body"], p["url"], markers, st, body, refused,
                                  count=p["count"], content_range=crange)
+            if name == "b" and ac.session_expired(p["a_status"], st, loc):
+                rec["b"]["expired"] = True     # B's session no longer works: refresh it
         rec["hint"] = ac.hint(rec["b"]["verdict"], rec["none"]["verdict"])
         results.append(rec)
         with open(os.path.join(out_dir, "results.jsonl"), "a", encoding="utf-8") as f:
@@ -296,6 +333,9 @@ def main(argv):
         s.add_argument("--handle", required=True)
         if name.startswith("session"):
             s.add_argument("--who", choices=("a", "b"), required=True)
+        if name == "session-set":
+            s.add_argument("--from-flows", action="store_true")
+            s.add_argument("--since", type=float, default=24.0)
         if name == "candidates":
             s.add_argument("--since", type=float, default=24.0)
             s.add_argument("--limit", type=int, default=50)

@@ -15,7 +15,6 @@ SIMILAR = 0.95
 COMPARE_BYTES = 64 * 1024
 HOP = {"connection", "keep-alive", "proxy-connection", "proxy-authorization", "te", "trailer",
        "transfer-encoding", "upgrade", "content-length", "accept-encoding"}
-NEVER_SESSION = {"host", "content-length", "content-type", "accept", "user-agent"}
 STATIC = re.compile(r"\.(js|mjs|css|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|otf|eot|mp4|webm|mp3)$", re.I)
 SECRET_KEY = re.compile(r"(token|key|secret|sig|signature|session|sess|auth|code|password|pass|jwt|ticket)", re.I)
 _HEADER = re.compile(r"^([A-Za-z0-9!#$%&'*+.^_`|~-]+):[ \t]*(.*?)[ \t]*$")
@@ -34,23 +33,187 @@ class SessionError(ValueError):
     pass
 
 
-def parse_session(text):
-    """`Name: value` lines -> [[name, value], ...]; blank and # lines ignored."""
-    out = []
-    for line in (text or "").splitlines():
+SESSION_NAMES = {"cookie", "authorization", "x-csrf-token", "x-xsrf-token"}
+_X_TOKEN = re.compile(r"^x-[a-z0-9_-]*token$")          # X-Csrf-Token, X-Auth-Token, X-CSRFToken ...
+_REQUEST_LINE = re.compile(r"^[A-Z]+ \S+ HTTP/[0-9.]+$")
+_CURL = re.compile(r"^curl(\.exe)?(\s|$)", re.I)
+_ANSI_ESC = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "v": "\v"}
+NOTHING = ("no session headers found (Cookie, Authorization, X-Csrf-Token, X-...-Token): paste header lines, "
+           "a 'Copy as cURL' command or a raw request")
+_LOGIN = re.compile(r"(log-?in|log-?on|sign-?in|sign_in|signon|/auth\b|/sso\b|oauth|/session/new|/account/new)", re.I)
+
+
+def is_session_header(name):
+    n = (name or "").lower()
+    return n in SESSION_NAMES or bool(_X_TOKEN.match(n))
+
+
+def keep_session(pairs):
+    """Only the session headers of [[name, value], ...]: every Cookie merged into one (first), other
+    names once (the last value wins), empty values dropped."""
+    cookies, other = [], {}
+    for name, value in pairs or []:
+        value = (value or "").strip()
+        if not value or not is_session_header(name):
+            continue
+        if name.lower() == "cookie":
+            cookies.append(value.rstrip("; "))
+        else:
+            other[name.lower()] = [name, value]
+    return ([["Cookie", "; ".join(cookies)]] if cookies else []) + list(other.values())
+
+
+def _header_lines(text):
+    """`Name: value` lines; a raw HTTP request's request line is skipped and its body (after the
+    first blank line) ignored. Anything else (`:authority:` pseudo-headers, notes, URLs) is skipped."""
+    pairs, raw, first = [], False, True
+    for line in text.split("\n"):
         line = line.strip()
+        if first and line:
+            first = False
+            if _REQUEST_LINE.match(line):
+                raw = True
+                continue
+        if raw and not line and pairs:
+            break
         if not line or line.startswith("#"):
             continue
         m = _HEADER.match(line)
-        if not m or not m.group(2):
-            raise SessionError("not a 'Name: value' header line")
-        name = m.group(1)
-        if name.lower() in NEVER_SESSION or name.lower() in HOP:
-            raise SessionError("%s can't be a session header" % name)
-        out.append([name, m.group(2)])
+        if m:
+            pairs.append([m.group(1), m.group(2)])
+    return pairs
+
+
+def _shell_words(s):
+    """Words of a cURL command line as bash ('..', "..", $'..', backslash) would split it; cmd's
+    ^-escapes and line continuations (backslash, ^, backtick) are undone first by the caller."""
+    words, cur, have, i, n = [], [], False, 0, len(s)
+    while i < n:
+        c = s[i]
+        if c in " \t\n":
+            if have:
+                words.append("".join(cur))
+                cur, have = [], False
+            i += 1
+            continue
+        have = True
+        if c == "\\" and i + 1 < n:
+            cur.append(s[i + 1])
+            i += 2
+        elif c == "'":
+            j = s.find("'", i + 1)
+            if j < 0:
+                raise SessionError("the cURL command has an unclosed quote")
+            cur.append(s[i + 1:j])
+            i = j + 1
+        elif c == "$" and s.startswith("'", i + 1):
+            i += 2
+            while i < n and s[i] != "'":
+                if s[i] == "\\" and i + 1 < n:
+                    e = s[i + 1]
+                    m = re.match(r"x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|([0-7]{1,3})", s[i + 1:])
+                    if m and (e in "xuU" or e.isdigit()):
+                        cur.append(chr(int(next(g for g in m.groups() if g), 8 if m.group(4) else 16)))
+                        i += 1 + m.end()
+                        continue
+                    cur.append(_ANSI_ESC.get(e, e))
+                    i += 2
+                else:
+                    cur.append(s[i])
+                    i += 1
+            if i >= n:
+                raise SessionError("the cURL command has an unclosed quote")
+            i += 1
+        elif c == '"':
+            i += 1
+            while i < n and s[i] != '"':
+                if s[i] == "\\" and i + 1 < n and s[i + 1] in '"\\$`':
+                    cur.append(s[i + 1])
+                    i += 2
+                else:
+                    cur.append(s[i])
+                    i += 1
+            if i >= n:
+                raise SessionError("the cURL command has an unclosed quote")
+            i += 1
+        else:
+            cur.append(c)
+            i += 1
+    if have:
+        words.append("".join(cur))
+    return words
+
+
+def _curl_headers(text):
+    """-H / --header lines and -b / --cookie name=value pairs of a "Copy as cURL" command (bash,
+    cmd or PowerShell style). A -b without `=` names a cookie file: skipped."""
+    cmd = bool(re.search(r'(^|\s)\^"', text))
+    text = re.sub(r"[\\^`][ \t]*\n", " ", text) if cmd else re.sub(r"[\\`][ \t]*\n", " ", text)
+    if cmd:
+        text = re.sub(r"\^(.)", r"\1", text, flags=re.S)
+    words = _shell_words(text)
+    pairs, i = [], 1
+    while i < len(words):
+        w, val, cookie = words[i], None, False
+        if w in ("-H", "--header", "-b", "--cookie"):
+            val, cookie = (words[i + 1] if i + 1 < len(words) else ""), w in ("-b", "--cookie")
+            i += 1
+        elif w.startswith(("--header=", "--cookie=")):
+            val, cookie = w.split("=", 1)[1], w.startswith("--cookie=")
+        elif w.startswith(("-H", "-b")) and len(w) > 2:
+            val, cookie = w[2:], w.startswith("-b")
+        i += 1
+        if val is None:
+            continue
+        if cookie:
+            if "=" in val:
+                pairs.append(["Cookie", val])
+            continue
+        m = _HEADER.match(val.strip())
+        if m:
+            pairs.append([m.group(1), m.group(2)])
+    return pairs
+
+
+def parse_session(text):
+    """A pasted session -> [[name, value], ...] with only session headers (Cookie, Authorization,
+    X-Csrf-Token, X-Xsrf-Token, X-*-Token). Accepts `Name: value` lines, a "Copy as cURL" command
+    (bash, cmd or PowerShell) or a raw HTTP request; everything else is dropped silently.
+    SessionError only when nothing session-like is left. Messages never contain a value."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    pairs = _curl_headers(text.strip()) if _CURL.match(text.lstrip()) else _header_lines(text)
+    out = keep_session(pairs)
     if not out:
-        raise SessionError("no 'Name: value' header lines on stdin")
+        raise SessionError(NOTHING)
     return out
+
+
+def pick_session(flows, ident, others=()):
+    """`ac session --from-flows` (CONTRACTS §13.1): of `flows` (dicts with "ts", "headers" = the
+    request's [[name, value]...], "body" = the answer's bytes), the newest whose answer contains
+    `ident` (case-insensitive) and whose request carries session headers that aren't one of
+    `others` (the other account's stored session). -> (flow, session headers) or None."""
+    want = (ident or "").strip().lower().encode("utf-8")
+    best = None
+    for fl in flows:
+        if not want or want not in (fl.get("body") or b"").lower():
+            continue
+        sess = keep_session(fl.get("headers"))
+        if not sess or any(o and matches(o, fl.get("headers")) for o in others):
+            continue
+        if best is None or (fl.get("ts") or "") > (best[0].get("ts") or ""):
+            best = (fl, sess)
+    return best
+
+
+def session_expired(a_status, status, location=None):
+    """A replay's answer that says the session no longer works (CONTRACTS §13.3): 401, or a
+    redirect to a login page, for a request whose recorded answer was 2xx."""
+    if a_status is None or not 200 <= a_status < 300 or status is None:
+        return False
+    if status == 401:
+        return True
+    return 300 <= status < 400 and bool(_LOGIN.search(location or ""))
 
 
 def cookie_pairs(value):

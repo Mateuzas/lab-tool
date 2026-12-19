@@ -157,8 +157,13 @@ def build_parser():
 
     acp = sub.add_parser("ac", help="two-account access-control check, on demand (CONTRACTS §13)")
     acs = acp.add_subparsers(dest="cmd")
-    se = acs.add_parser("session", help="set a test account's session from header lines on stdin")
+    se = acs.add_parser("session", help="set a test account's session: pasted headers, a 'Copy as cURL' command "
+                        "or a raw request on stdin, or --from-flows")
     se.add_argument("who", choices=("a", "b"))
+    se.add_argument("--from-flows", action="store_true",
+                    help="take it from your newest request (through the guard) whose answer shows --identify")
+    se.add_argument("--identify", metavar="TEXT", help="text only this account's pages show (its email)")
+    se.add_argument("--json", action="store_true")
     se.add_argument("--marker", action="append", metavar="TEXT",
                     help="text only account A's data contains (its email, user id); repeatable")
     se.add_argument("--clear", action="store_true", help="forget this account's session")
@@ -407,7 +412,8 @@ def main(argv=None):
         ("finding", "new"): lambda a, w: findings_mod.new(w, a.slug, a.title, a.handle),
         ("finding", "list"): lambda a, w: findings_mod.list_cmd(w, a.handle, a.json),
         ("finding", "evidence"): lambda a, w: findings_mod.evidence(w, a.id, a.flow_ids),
-        ("ac", "session"): lambda a, w: ac_mod.session(w, a.who, a.marker, a.clear),
+        ("ac", "session"): lambda a, w: ac_mod.session(w, a.who, a.marker, a.clear, from_flows=a.from_flows,
+                                                    identify=a.identify, as_json=a.json),
         ("ac", "status"): lambda a, w: ac_mod.status(w, a.json),
         ("ac", "candidates"): lambda a, w: ac_mod.candidates(w, a.since, a.limit, a.json),
         ("ac", "replay"): lambda a, w: ac_mod.replay(w, a.ids, a.unsafe),
