@@ -27,6 +27,7 @@ list can never call a host in scope that the guard would refuse.
 
 import concurrent.futures
 import datetime
+import functools
 import importlib.util
 import json
 import os
@@ -77,6 +78,7 @@ TWO_LEVEL = {"co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "com.au", "net.au", 
 
 # -- shared ------------------------------------------------------------------------------------
 
+@functools.lru_cache(maxsize=None)
 def _policy_module():
     p = os.path.join(REPO_ROOT, "container", "share", "bounty", "guard_policy.py")
     spec = importlib.util.spec_from_file_location("guard_policy", p)
