@@ -7,6 +7,9 @@
                                         kali-bounty (httpx-toolkit + katana through the guard).
   recon exposures [--limit N]           the ACTIVE program only, on a key press: kali-lab's curated
                                         nuclei checks on hosts a map found live, through the guard.
+  recon js [--limit N]                  the ACTIVE program only, on a command: JavaScript reverse
+                                        engineering (bounty-js: scripts from the flows, webpack chunks,
+                                        source maps rebuilt, never-visited routes, sinks), through the guard.
   recon list <handle> [--json]          hosts + live + urls + exposures merged into one row per host.
 
 Files in work/<handle>/recon/ (CONTRACTS §10):
@@ -15,6 +18,7 @@ Files in work/<handle>/recon/ (CONTRACTS §10):
   urls.jsonl    katana URLs (bounty-map)
   mapped.json   {"hosts": {host: ts}}: hosts bounty-map probed, so "no answer" reads as not live
   exposures.json {"checked": {host: ts}, "hits": [...]}: bounty-exposures (no bodies kept)
+  js.json       bounty-js: per host counts, never-visited routes, refusals; sinks; API clients
   state.json    {"baseline_at": first passive run}: hosts found by that first run are not "new"
 
 Names are classified with the guard's own matcher (guard_policy.py, imported by path), so the
@@ -356,6 +360,7 @@ def rows(ws, handle, now=None):
             exposures.setdefault(h["host"], [])
             if h["check"] not in exposures[h["host"]]:
                 exposures[h["host"]].append(h["check"])
+    js_hosts = (read_json(os.path.join(d, "js.json"), {}) or {}).get("hosts") or {}
     state = read_json(os.path.join(d, "state.json"), {}) or {}
     now = now or utcnow()
     baseline = state.get("baseline_at")
@@ -396,6 +401,7 @@ def rows(ws, handle, now=None):
             "signals": sig,
             "exposures": exp,
             "interest": interest(new, is_live, [x for x in sig if x != "exposed"], bool(exp)),
+            "js_never_visited": len((js_hosts.get(host) or {}).get("never_visited") or []),
             "first_seen": first,
         })
     # interest desc, then first_seen desc (unknown last), then host: stable sorts, last key first
@@ -425,9 +431,9 @@ def list_cmd(ws, handle, as_json=False, out=sys.stdout):
 
 # -- map ---------------------------------------------------------------------------------------
 
-def map_args(container, handle, limit=None, script="bounty-map", redo_all=False):
+def map_args(container, handle, limit=None, script="bounty-map", redo_all=False, actor="human"):
     args = ["exec", "-e", "BOUNTY_HANDLE=" + handle, "-w", "%s/%s" % (shell.WORK, handle),
-            container, "bounty-run", "--actor", "human", "--", script]
+            container, "bounty-run", "--actor", actor, "--", script]
     if limit:
         args += ["--limit", str(int(limit))]
     if redo_all and script == "bounty-map":
@@ -446,7 +452,7 @@ def write_map_order(ws, handle):
                {"hosts": [r["host"] for r in rs if r["scope"] == "in-scope"]})
 
 
-STOP_PATTERN = "bounty-(map|exposures)"
+STOP_PATTERN = "bounty-(map|exposures|js)"
 
 
 def stop_cmd(out=sys.stdout):
@@ -469,21 +475,27 @@ def automation_allowed(profile):
     return not (rules.get("automation") == "forbidden" or rps == 0)
 
 
-def map_cmd(ws, limit=None, run=subprocess.call, script="bounty-map", redo_all=False):
-    """Active mapping of the guard's active program (CONTRACTS §10.2), or with script
-    bounty-exposures the curated exposure checks (§10.6). Exit: the script's own code;
-    3 guard not running; 5 no active program; 6 the program forbids automated tools."""
+def _active(ws):
+    """(cfg, handle, profile, policy) of the guard's active program, ready for an automated stage.
+    Raises 3 guard not running; 5 no active program; 6 the program forbids automated tools."""
     cfg = guard._cfg()
     if not guard.running(cfg["container"]):
         raise BountyError("guard", "%s is not running: start the guard first" % cfg["container"], 3)
     handle = shell.active_program(cfg)
     if not handle:
         raise BountyError("no-program", "the guard has no active program: pick one first (program use)", 5)
-    profile, _policy = load_profile(ws, handle)
+    profile, policy = load_profile(ws, handle)
     if not automation_allowed(profile):
         raise BountyError("automation-forbidden",
                           "%s forbids automated tools: check it by hand in Burp" % handle, 6)
     guard._docker(shell.mkdir_args(cfg["container"], handle), check=True)
+    return cfg, handle, profile, policy
+
+
+def map_cmd(ws, limit=None, run=subprocess.call, script="bounty-map", redo_all=False):
+    """Active mapping of the guard's active program (CONTRACTS §10.2), or with script
+    bounty-exposures the curated exposure checks (§10.6). Exit: the script's own code, or _active's."""
+    cfg, handle, _profile, _policy = _active(ws)
     if script == "bounty-map":
         write_map_order(ws, handle)
     return run(["docker"] + map_args(cfg["container"], handle, limit, script, redo_all))
@@ -491,3 +503,41 @@ def map_cmd(ws, limit=None, run=subprocess.call, script="bounty-map", redo_all=F
 
 def exposures_cmd(ws, limit=None, run=subprocess.call):
     return map_cmd(ws, limit, run, script="bounty-exposures")
+
+
+# -- js (CONTRACTS §10.7) ----------------------------------------------------------------------
+
+def js_seeds(policy, records):
+    """From flow-log records: in-scope scripts that answered 200 (the runtime and entry bundles
+    are among them), out-of-scope ones (never fetched), and every path requested on the program."""
+    scripts, skipped, visited = [], [], set()
+    for r in records:
+        url = r.get("url")
+        if r.get("category") != "target" or not isinstance(url, str):
+            continue
+        p = urllib.parse.urlsplit(url)
+        visited.add(p.path or "/")
+        if r.get("decision") == "allowed" and r.get("status") == 200 and r.get("method") == "GET" \
+                and p.path.lower().endswith((".js", ".mjs")):
+            (scripts if classify(policy, (p.hostname or "").lower()) == "in-scope" else skipped).append(url)
+    return {"scripts": list(dict.fromkeys(scripts)), "skipped": sorted(set(skipped)), "visited": sorted(visited)}
+
+
+def js_cmd(ws, limit=None, run=subprocess.call, by_claude=None):
+    """JavaScript reverse engineering of the guard's active program (bounty-js in kali-bounty).
+    Started from the copilot (CLAUDECODE=1) it runs as `--actor claude`, so its traffic is labelled
+    claude and bounty-run refuses it when the program forbids AI use. Exit: bounty-js's own code;
+    1 no scripts in the flows yet; 3/5/6 as _active."""
+    if by_claude is None:
+        by_claude = os.environ.get("CLAUDECODE") == "1"
+    cfg, handle, profile, policy = _active(ws)
+    if by_claude and (profile.get("rules") or {}).get("ai_use") == "forbidden":
+        raise BountyError("ai-forbidden", "%s forbids AI use: Claude may read and suggest, not run recon js" % handle, 6)
+    _h, recs = guard.flow_records(handle)
+    seeds = js_seeds(policy, recs)
+    if not seeds["scripts"]:
+        raise BountyError("nothing", "no in-scope JavaScript in %s's flows yet: browse the app through the guard "
+                          "(Burp's browser) first" % handle, 1)
+    write_json(os.path.join(ws, "work", handle, "js", "seeds.json"), seeds)
+    return run(["docker"] + map_args(cfg["container"], handle, limit, "bounty-js",
+                                     actor="claude" if by_claude else "human"))

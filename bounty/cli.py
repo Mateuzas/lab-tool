@@ -119,9 +119,12 @@ def build_parser():
     rm = rcs.add_parser("map", help="httpx + katana on the ACTIVE program's in-scope hosts, through the guard")
     rm.add_argument("--limit", type=int, metavar="N", help="map at most N hosts")
     rm.add_argument("--all", action="store_true", help="also hosts mapped in the last 7 days (default: skip them, so m resumes)")
-    rcs.add_parser("stop", help="stop a running map or exposure check (keeps what it found)")
+    rcs.add_parser("stop", help="stop a running map, exposure check or recon js (keeps what it found)")
     rx = rcs.add_parser("exposures", help="curated checks (.git, .env, dumps, actuator…) on the ACTIVE program's live hosts")
     rx.add_argument("--limit", type=int, metavar="N", help="check at most N hosts")
+    rj = rcs.add_parser("js", help="JavaScript reverse engineering of the ACTIVE program: chunks, source maps, "
+                        "never-visited routes, sinks, through the guard")
+    rj.add_argument("--limit", type=int, metavar="N", help="fetch at most N files")
     rl = rcs.add_parser("list", help="hosts ranked by interest")
     rl.add_argument("handle")
     rl.add_argument("--json", action="store_true")
@@ -402,6 +405,7 @@ def main(argv=None):
         ("recon", "stop"): lambda a, w: recon_mod.stop_cmd(),
         ("recon", "list"): lambda a, w: recon_mod.list_cmd(w, a.handle, a.json),
         ("recon", "exposures"): lambda a, w: recon_mod.exposures_cmd(w, a.limit),
+        ("recon", "js"): lambda a, w: recon_mod.js_cmd(w, a.limit),
         ("program", "browse"): cmd_browse,
         ("program", "show"): lambda a, w: show_mod.show(w, a.handle, a.json),
         ("payouts", "sync"): cmd_payouts_sync,

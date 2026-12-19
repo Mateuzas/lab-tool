@@ -193,7 +193,7 @@ class List(Base):
         self.assertEqual(order[0], "api.acme.test")
         self.assertLess(order.index("new.acme.test"), order.index("silent.acme.test"))
         self.assertEqual(set(api), {"host", "scope", "new", "live", "status", "title", "tech", "urls",
-                                    "signals", "exposures", "interest"})
+                                    "signals", "exposures", "interest", "js_never_visited"})
 
     def test_exposures_score_and_show(self):
         self.put("hosts.jsonl", [{"host": "old.acme.test", "scope": "in-scope", "first_seen": "2026-11-01T00:00:00Z"}])

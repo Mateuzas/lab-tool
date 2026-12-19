@@ -1,0 +1,324 @@
+#!/usr/bin/python3 -I
+"""bounty-js [--limit N]   (CONTRACTS §10.7, BE-38; started by `host/bounty recon js` through
+`bounty-run --actor human|claude`, so it runs as hunter in /bounty/work/<handle>)
+
+JavaScript reverse engineering for the active program: reads js/seeds.json (the in-scope scripts and
+visited paths host/bounty took from the guard's flow log), fetches every script, follows webpack chunk
+maps to fetch all chunks, fetches source maps (referenced, inline, or `<url>.map` when the entry
+scripts have one) and rebuilds their sourcesContent, then lists route literals no visited path matches
+and greps known sinks. Every request goes through the guard (bounty-run's proxy), one at a time at the
+program's rate, as tool:bounty-js (or as claude when the copilot started it: the guard's claude port
+can't be relabelled). Hosts are re-checked with the guard's matcher first; others are skipped, never
+sent. A refusal prints `bounty-guard: REFUSED <method> <url> — <reason> (this is the guard, not the
+target)`.
+
+Writes js/<host>/<url path> (scripts, chunks, maps), js/<host>/src/ (the rebuilt tree),
+js/report.txt and recon/js.json. Progress on stderr: `bounty: progress: <done>/<total> <url>`.
+Exit: 0 done; 1 nothing fetched; 6 the guard refuses automated tools; 64 usage; 130 interrupted
+(partial results kept).
+"""
+
+import json
+import os
+import signal
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+SHARE = os.environ.get("BOUNTY_SHARE", "/usr/local/share/bounty")
+sys.path.insert(0, SHARE)
+import guard_policy as gp  # noqa: E402
+import js_core as jc  # noqa: E402
+
+PROGRAMS = "/bounty/programs"
+WORK = "/bounty/work"
+ACTOR = "tool:bounty-js"   # bounty-run's label for it (active-tools); never human: no browser lanes
+TIMEOUT = 30            # above the guard's 10 s rate-limit queue
+MAX_BYTES = 20 << 20
+MAX_FETCHES = 3000
+SHOWN = 50
+
+
+def log(line):
+    sys.stderr.write("bounty: " + line + "\n")
+    sys.stderr.flush()
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None     # a 3xx is an answer to record, never followed (it may leave the scope)
+
+
+class Fetcher(object):
+    def __init__(self, rps, label):
+        self.gap, self.last, self.refused = 1.0 / rps, 0.0, []
+        self.headers = {"Accept": "*/*"}
+        if label != "claude":
+            self.headers[gp.ACTOR_HEADER] = label if str(label).startswith("tool:") else ACTOR
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler(), NoRedirect())
+
+    def get(self, url):
+        """(status, body, refused reason). The proxy comes from bounty-run's environment."""
+        time.sleep(max(0.0, self.last + self.gap - time.time()))
+        self.last = time.time()
+        req = urllib.request.Request(url, headers=self.headers)
+        try:
+            with self.opener.open(req, timeout=TIMEOUT) as r:
+                return r.status, r.read(MAX_BYTES), None
+        except urllib.error.HTTPError as e:
+            g = e.headers.get("X-Bounty-Guard") or ""
+            reason = g.split("reason=", 1)[-1].strip() if g.startswith("refused") else None
+            return e.code, b"", self._refused(url, reason)
+        except (urllib.error.URLError, OSError) as e:
+            # A CONNECT the guard refuses ends the tunnel with its 403: same as a refusal.
+            return None, b"", self._refused(url, "refused-at-connect" if "403" in str(e) else None)
+
+    def _refused(self, url, reason):
+        if reason:
+            self.refused.append({"url": url, "reason": reason})
+            sys.stderr.write("bounty-guard: REFUSED GET %s — %s (this is the guard, not the target)\n"
+                             % (_clean(url, 300), _clean(reason, 40)))
+        return reason
+
+
+def _clean(v, n):
+    return "".join(c if c.isprintable() else "?" for c in str(v))[:n]
+
+
+def local_path(js_dir, url):
+    """js/<host>/<url path>; a site path under src/ moves to _site/src/ (src/ is the rebuilt tree)."""
+    p = urllib.parse.urlsplit(url)
+    rel = jc.safe_rel(p.path) or "index.js"
+    if rel.split("/")[0] == "src":
+        rel = "_site/" + rel
+    return os.path.join(js_dir, gp.norm_host(p.hostname or ""), *rel.split("/"))
+
+
+def save(path, data):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+    except OSError:
+        pass
+
+
+class Run(object):
+    def __init__(self, policy, fetcher, js_dir, limit):
+        self.policy, self.f, self.js_dir, self.limit = policy, fetcher, js_dir, limit
+        self.done, self.skipped, self.files = set(), [], {}
+        self.hosts = {}
+
+    def host(self, url):
+        h = gp.norm_host(urllib.parse.urlsplit(url).hostname or "")
+        return h, self.hosts.setdefault(h, {"scripts": 0, "chunks": 0, "fetched": 0, "maps": 0, "sources": 0,
+                                            "failed": [], "src_files": []})
+
+    def allowed(self, url):
+        p = urllib.parse.urlsplit(url)
+        if p.scheme not in ("http", "https") or not p.hostname:
+            return False
+        reason, category = self.policy.host_decision(gp.norm_host(p.hostname))
+        return reason is None and category == "target"
+
+    def fetch(self, url, total):
+        """Body of url (200 only) or None; out-of-scope URLs are recorded and never requested."""
+        if url in self.done:
+            return None
+        self.done.add(url)
+        if not self.allowed(url):
+            self.skipped.append(url)
+            return None
+        if len(self.done) > self.limit:
+            return None
+        log("progress: %d/%d %s" % (len(self.done) - 1, total, _clean(url, 200)))
+        status, body, refused = self.f.get(url)
+        h, st = self.host(url)
+        if refused == "automation-forbidden":
+            raise Forbidden()
+        if status != 200:
+            if not refused:
+                st["failed"].append({"url": url, "status": status})
+            return None
+        st["fetched"] += 1
+        return body
+
+
+class Forbidden(Exception):
+    pass
+
+
+def stop(_sig, _frame):
+    raise KeyboardInterrupt
+
+
+def run_all(run, seeds):
+    """Scripts -> chunks -> source maps. Returns visited (the caller writes results)."""
+    queue = list(dict.fromkeys(seeds.get("scripts") or []))
+    maps, probe = [], set()
+    for u in queue:
+        run.host(u)[1]["scripts"] += 1
+    i = 0
+    while i < len(queue):
+        url = queue[i]
+        i += 1
+        body = run.fetch(url, len(queue) + len(maps))
+        if body is None:
+            continue
+        save(local_path(run.js_dir, url), body)
+        run.files[url] = local_path(run.js_dir, url)
+        text = body.decode("utf-8", "replace")
+        for c in jc.chunk_urls(url, text):
+            if c not in queue:
+                queue.append(c)
+                run.host(c)[1]["chunks"] += 1
+        ref = jc.source_map_ref(text, url)
+        if ref and ref[0] == "data":
+            add_map(run, url, ref[1])
+        elif ref:
+            maps.append(ref[1])
+        else:
+            probe.add(url)
+    # `<script>.map` without a reference: probe the entry scripts, and every script only if one exists.
+    entry = [u for u in seeds.get("scripts") or [] if u in probe]
+    found = False
+    for u in entry:
+        body = run.fetch(u.split("?")[0] + ".map", len(queue) + len(maps))
+        if body is not None:
+            found = True
+            add_map(run, u, body)
+    if found:
+        maps += [u.split("?")[0] + ".map" for u in probe if u not in entry]
+    for m in dict.fromkeys(maps):
+        body = run.fetch(m, len(queue) + len(maps))
+        if body is not None:
+            add_map(run, m, body)
+
+
+def add_map(run, url, body):
+    h, st = run.host(url)
+    save(local_path(run.js_dir, url if url.endswith(".map") else url + ".map"), body)
+    st["maps"] += 1
+    rels = jc.rebuild(body, os.path.join(run.js_dir, h, "src"))
+    st["sources"] += len(rels)
+    st["src_files"] += rels
+
+
+def results(run, seeds, js_dir, recon_dir, handle):
+    visited = seeds.get("visited") or []
+    sinks, clients, out_hosts = [], [], {}
+    for h, st in sorted(run.hosts.items()):
+        src = os.path.join(js_dir, h, "src")
+        files = ([(os.path.join(src, *r.split("/")), "src/" + r) for r in dict.fromkeys(st["src_files"])]
+                 or [(p, os.path.relpath(p, os.path.join(js_dir, h))) for u, p in run.files.items()
+                     if run.host(u)[0] == h])
+        found = set()
+        for path, name in files:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except OSError:
+                continue
+            found |= jc.routes(text)
+            sinks += [dict(s, host=h) for s in jc.sinks(text, name)]
+        clients += [{"host": h, "path": "src/" + c} for c in jc.clients(st["src_files"])]
+        nv = jc.never_visited(found, visited)
+        out_hosts[h] = {k: v for k, v in st.items() if k != "src_files"}
+        out_hosts[h].update(routes=len(found), never_visited=nv,
+                            refused=[r for r in run.f.refused if run.host(r["url"])[0] == h])
+    data = {"ts": now(), "program": handle, "hosts": out_hosts, "skipped": run.skipped,
+            "sinks": sinks[:2000], "clients": clients}
+    tmp = os.path.join(recon_dir, ".js.json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+    os.replace(tmp, os.path.join(recon_dir, "js.json"))
+    with open(os.path.join(js_dir, "report.txt"), "w", encoding="utf-8") as f:
+        f.write(report(data))
+    return data
+
+
+def report(d):
+    lines = ["recon js for %s at %s (leads to confirm by hand, not findings)" % (d["program"], d["ts"]), ""]
+    for h, st in d["hosts"].items():
+        lines.append("%s: %d scripts, %d chunks, %d fetched, %d source maps, %d sources, %d routes, "
+                     "%d never visited, %d refused" % (h, st["scripts"], st["chunks"], st["fetched"], st["maps"],
+                                                       st["sources"], st["routes"], len(st["never_visited"]),
+                                                       len(st["refused"])))
+        for r in st["never_visited"][:SHOWN]:
+            lines.append("  never visited: " + r)
+        if len(st["never_visited"]) > SHOWN:
+            lines.append("  … %d more in recon/js.json" % (len(st["never_visited"]) - SHOWN))
+        for r in st["refused"]:
+            lines.append("  refused by the guard: %s (%s)" % (r["url"], r["reason"]))
+    if d["skipped"]:
+        lines.append("not in scope, not fetched: %d (e.g. %s)" % (len(d["skipped"]), d["skipped"][0]))
+    if d["clients"]:
+        lines += ["", "generated/internal API clients:"] + ["  %s %s" % (c["host"], c["path"]) for c in d["clients"]]
+    if d["sinks"]:
+        lines += ["", "sinks (%d):" % len(d["sinks"])]
+        lines += ["  %s %s %s:%d  %s" % (s["sink"], s["host"], s["file"], s["line"], s["snippet"][:120])
+                  for s in d["sinks"][:100]]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv):
+    limit = MAX_FETCHES
+    if argv[:1] == ["--limit"] and len(argv) == 2 and argv[1].isdigit():
+        limit = int(argv[1])
+    elif argv:
+        sys.stderr.write("usage: bounty-js [--limit N]\n")
+        return 64
+    handle = os.environ.get("BOUNTY_HANDLE") or ""
+    if not gp.HANDLE_RE.match(handle):
+        log("usage: BOUNTY_HANDLE is not set (run it through host/bounty recon js)")
+        return 64
+    try:
+        with open(os.path.join(PROGRAMS, handle, "program.json"), encoding="utf-8") as f:
+            profile = json.load(f)
+        policy = gp.Policy(profile, "check", None, handle)
+    except (OSError, ValueError, gp.PolicyError) as e:
+        log("profile: %s: %s" % (handle, getattr(e, "message", e)))
+        return 1
+    js_dir, recon_dir = os.path.join(WORK, handle, "js"), os.path.join(WORK, handle, "recon")
+    os.makedirs(recon_dir, exist_ok=True)
+    try:
+        with open(os.path.join(js_dir, "seeds.json"), encoding="utf-8") as f:
+            seeds = json.load(f)
+    except (OSError, ValueError):
+        log("usage: no js/seeds.json (run it through host/bounty recon js)")
+        return 64
+    rps = (profile.get("rules") or {}).get("rate_limit_rps")
+    run = Run(policy, Fetcher(2 if rps is None else max(0.5, float(rps)), os.environ.get("BOUNTY_ACTOR")),
+              js_dir, limit)
+    signal.signal(signal.SIGTERM, stop)
+    code = 0
+    try:
+        run_all(run, seeds)
+    except Forbidden:
+        log("automation-forbidden: the guard refuses automated tools for %s" % handle)
+        code = 6
+    except KeyboardInterrupt:
+        log("interrupted: partial results kept")
+        code = 130
+    d = results(run, seeds, js_dir, recon_dir, handle)
+    fetched = sum(st["fetched"] for st in d["hosts"].values())
+    if code:
+        return code
+    log("progress: %d/%d done" % (len(run.done), len(run.done)))
+    print("%s: %d files fetched, %d source maps, %d sources rebuilt, %d never-visited routes, %d sinks, "
+          "%d refused by the guard; report: work/%s/js/report.txt"
+          % (handle, fetched, sum(st["maps"] for st in d["hosts"].values()),
+             sum(st["sources"] for st in d["hosts"].values()),
+             sum(len(st["never_visited"]) for st in d["hosts"].values()), len(d["sinks"]),
+             len(run.f.refused), handle))
+    return 0 if fetched else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
