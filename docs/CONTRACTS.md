@@ -103,6 +103,45 @@ Currency → EUR with fixed rates from `config/ranking.json` (`fx`), not live ra
 
 Enforceable by the guard: `wildcard` (`*.example.com` matches subdomains at any depth, **not** the
 apex), `domain` (exact host), `url` (scheme + host + path prefix), `cidr`. The rest are shown only.
+Scope forms (BE-39): one parser, `guard_policy.compile_entry`, reads every entry for the guard, recon
+and bounty-map (`named_hosts`). Case and trailing dots don't matter. `x.com/*` is the whole host;
+`x.com/path/*` and `https://x.com/path` are the path prefix `/path` (segment boundaries, as before);
+`x.com:8443` and `http://x.com:8080/path/*` add the port (and scheme). A `wildcard`-typed value with a
+path or port (`www.x.com/api/*`, `*.x.com:8443`) is limited like a `url` entry. In `scope.in` only a
+trailing `*` of a path is a wildcard (one inside the path matches nothing); in `scope.out` the path
+is cut at its first `*` (excludes more, never less). A path or port still names the host, so recon
+lists and maps it; the guard keeps the limit.
+
+## 2.2 Scope gaps: suggestions you approve (BE-39)
+User decision 2026-12-19: the tool finds hosts a program names outside its scope list; only you add
+them, each one visible and logged. Suggestions (never added on their own; a host already in or out of
+scope, an IP literal or already decided is never suggested):
+- **text**: a hostname in a `scope.in` description or `rules.text`, found on sync and stored in
+  `program.json` as `scope_suggestions: [{host, entry, quote, source}]` (`quote` = the sentence,
+  `source` = `scope: <entry value>` or `rules`). Not suggested: the platforms' and reference domains
+  (`NON_TARGETS` in bounty/scope.py: intigriti, hackerone, bugcrowd, yeswehack, example.*, owasp,
+  mitre, first, nist), email domains (`@host`), file names (`app.js`). `entry` is `url` (the named
+  path/port, e.g. `search-bff.x.com/api/*`) or `domain`.
+- **redirect**: an allowed in-scope target answered 301/302/303/307/308 with a `Location` on another
+  host of the same registrable domain (§3.7) → evidence `{from, status, location, ts}`.
+- **call**: your (`human`) request refused `not-in-scope` with `Sec-Fetch-Dest: empty` or a Referer
+  from an in-scope page, to a host of the scope's organisation (§3.7) → `{ts, referer, url}`.
+- **js**: a same-organisation host in a config/env script `recon js` saved (`work/<h>/js/**`, file name
+  with `env`/`environment`/`config`/`settings`) → `{file, line}`.
+Redirect, call and js suggestions are computed when listed (flow log read via docker exec; none when
+the guard is down). `host/bounty program scope [suggestions] [--handle H] [--json]` →
+`{handle, suggestions: [{host, entry, quote, source, evidence}], approved: [... , review], rejected: [...]}`.
+`program scope approve|reject HOST [--handle H]`: **human only**, refused (exit 64) when `CLAUDECODE=1`
+and denied in hunter/.claude/settings.json. Approve needs a current suggestion (or an earlier approval:
+re-approving confirms it); out-of-scope hosts are refused. Stored in `programs/<h>/browse.json` under
+`"scope": {host: {"status": "approved"|"rejected", "entry": {type, value}, "quote", "source",
+"evidence", "by", "at", "basis": [scope.version, rules.version]}}` (the §3.5 overlay; `browse allow`
+keeps this key) and appended to `programs/<h>/history.jsonl` as `scope-approved` / `scope-rejected`
+with the record. `review` (computed, never stored): the host now matches `scope.out` (`now out of
+scope`), or the quote is gone from the texts and the scope/rules version differs from `basis`. A
+review approval stays applied (scope.out still wins in the guard) and shows in `program scope`,
+`program show` (`scope_additions[].review`) and the app. Approved entries are added to `scope.in` by
+`guard_policy.in_entries` for the guard (§3.1), recon (§10.1) and bounty-map/bounty-exposures (§10.2).
 `{Username}` in templates is replaced with `INTIGRITI_USERNAME` at `program use` time.
 
 ## 2.1 Manual targets (ADR 010)
@@ -149,6 +188,8 @@ header. **All three must agree** (case-insensitive, trailing dot removed), other
    `program use` fail (exit 4) rather than send a malformed header.
 
 `url` entries also check the path prefix (after the request line is known).
+Approved scope additions (§2.2: `profile.browse.scope`, status `approved`, exact hostnames as
+`domain`/`url` only; anything malformed is dropped) count as `scope.in` entries in every step above.
 
 Upstream connections (BE-33): the guard connects only to the address it checked for the host (its
 own lookup, cached 30 s, emptied on reload; nothing resolves the name again at connect time, so DNS
@@ -295,6 +336,8 @@ One line per request the guard saw, allowed or refused:
  "status":200,"req_bytes":512,"resp_bytes":2048,"ms":143,"egress_ip":"198.51.100.20","flow_id":"<mitm id>"}
 ```
 
+Optional (BE-39): `location` (a 3xx answer's Location), `referer` (Referer, else Origin) and `dest`
+(Sec-Fetch-Dest); location and referer without their query string.
 `actor` comes from the `X-Bounty-Actor` request header, which `bounty-run` sets and the guard
 **strips** before forwarding. Requests without it are `human` (Burp, the terminal). `egress_ip` is
 looked up once per guard start via a `recon-source` and logged on every line.
@@ -308,6 +351,7 @@ looked up once per guard start via a `recon-source` and logged on every line.
 | `programs rank [...]` | §4 | 0 |
 | `programs changes [--since TS]` | diff of the last two syncs, appended to each `history.jsonl` | 0, 1 if nothing changed |
 | `program use H` | write `active`, `docker exec … bounty-ctl reload` | 0, 5 if the container is not running |
+| `program scope [suggestions\|approve\|reject] [HOST] [--handle H] [--json]` | §2.2; approve/reject human only | 0, 64 |
 | `program show [H] [--json]` | profile, scope, rules, legal basis, application, recon/findings/time summary; H defaults to the guard's active program | 0, 64 |
 | `guard start` / `guard stop [--purge]` | start `kali-bounty` (stops `kali-lab`) / remove it (`--purge` also the guard volume) | 0, 5 Docker not running |
 | `guard status [--json]` | `guard.json` via docker exec | 0, 5 |
@@ -489,8 +533,8 @@ Names are classified with the guard's own matcher (`container/share/bounty/guard
 by path, not copied): `in-scope` | `out-of-scope` | `not-in-scope`. Writes/merges
 `work/<handle>/recon/hosts.jsonl` (one line per name, updated in place):
 `{"host","sources":["crt.sh"|"scope"],"first_seen","last_seen","scope":"in-scope|…","resolves":bool|null,"ips":[…]}`.
-In-scope `domain` and `url` entries are added as hosts too (source `scope`, no crt.sh query: their
-subdomains aren't in scope). Only in-scope names are looked up; others keep `resolves: null`.
+In-scope `domain` and `url` entries (every form in §2, approved additions included) are added as hosts
+too (source `scope`, no crt.sh query: their subdomains aren't in scope). Only in-scope names are looked up; others keep `resolves: null`.
 `recon/state.json` `{"baseline_at","passive_at"}`: hosts found by the first run are the baseline,
 never `new`. crt.sh gets a generic User-Agent (`kali-lab-recon/1`): nothing identifying leaves the Mac.
 Exit 0; 3 if crt.sh failed (partial results kept); 4 profile not enforceable; 64 usage.
@@ -508,7 +552,8 @@ max 300 URLs per live host, JS crawling on, same rate. Outputs `recon/live.jsonl
 `recon/urls.jsonl` (`{"host","url","method","source","ts"}`). Progress lines on stderr:
 `bounty: progress: <done>/<total> <host>`. All traffic is in the guard's flow log as `tool:httpx-toolkit`
 / `tool:katana`.
-Built (BE-18): targets are the in-scope `domain`/`url` entries, then in-scope resolving hosts from
+Built (BE-18): targets are the in-scope `domain`/`url` entries (BE-39: every §2 form plus approved
+additions, `guard_policy.named_hosts`), then in-scope resolving hosts from
 `hosts.jsonl`, each re-checked with the guard's matcher inside the container. One host at a time:
 httpx `-fhr` (same-host redirects only; `location` kept, so an off-site redirect shows without being
 followed) with `-irh`, so a guard refusal (`X-Bounty-Guard: refused; reason=…`) is recorded as
@@ -545,6 +590,10 @@ FE-6: on the Programs screen `l` opens the **look-here** panel for the selected 
 §10.3, keyboard: j/k, Enter/o opens the host in the default browser — not through the guard, so it
 shows the URL and says "open in Burp's browser to test"; `m` maps the active program with progress).
 Hosts marked `new` are highlighted; out-of-scope ones are hidden behind a toggle.
+BE-39: `bounty_scope_suggestions(handle)` → the §2.2 object; `bounty_scope_decide(handle, host,
+approve)` → `program scope approve|reject` (the key press is the human's decision; host checked
+before spawning). The panel lists scope gaps (suggestions, then approvals with `review`) above the
+hosts, in the same j/k order, with the quote or evidence; `a` approves, `d` rejects.
 
 ### 10.6 Curated exposure checks (BE-20)
 `host/bounty recon exposures [--limit N]`, app key **`e`** in the look-here panel: same rules as the

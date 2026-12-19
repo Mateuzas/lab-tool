@@ -22,6 +22,26 @@ export type ReconRow = {
   interest: number;
 };
 
+/** A host the program names outside its scope list (BE-39, CONTRACTS §2.2), or an approval to look at again. */
+export type ScopeGap = {
+  host: string;
+  entry: { type: string; value: string };
+  quote?: string | null;
+  source?: string | null;
+  evidence?: Record<string, unknown> | null;
+  review?: string | null;
+};
+type Scope = { suggestions: ScopeGap[]; approved: ScopeGap[] };
+
+/** Where a suggestion was found, in a word, and the line that shows it. */
+function gapSource(g: ScopeGap): [string, string] {
+  const e = g.evidence ?? {};
+  if (g.quote) return [g.source === "rules" ? "rules text" : "scope note", ""];
+  if ("location" in e) return ["redirect", `${e.from} answered ${e.status} → ${e.location}`];
+  if ("file" in e) return ["recon js", `Named in ${e.file}, line ${e.line}`];
+  return ["page call", `Your browser called ${e.url} from ${e.referer ?? "an in-scope page (XHR)"}`];
+}
+
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = "") => {
   const e = document.createElement(tag);
@@ -50,6 +70,11 @@ export function setupLookHere(opts: {
   type Job = "map" | "exposures";
   let map: { kind: Job; handle: string; done: number; total: number; text: string } | null = null;
   let mapError = "";
+  // Scope gaps: suggestions, then approvals the program's changes put up for review. They come
+  // before the hosts in the j/k order, so `selected` counts gaps first.
+  let gaps: ScopeGap[] = [];
+  let gapLine = "", gapKind = "";
+  let deciding = false;
 
   const panel = $("lh");
   const body = $("lh-body");
@@ -62,6 +87,7 @@ export function setupLookHere(opts: {
     const h = handle;
     loading = true;
     draw();
+    const sc = invoke<Scope>("bounty_scope_suggestions", { handle: h }).catch(() => null);   // optional: never blocks the hosts
     try {
       const got = await invoke<ReconRow[]>("bounty_recon_list", { handle: h });
       if (h !== handle) return;
@@ -71,12 +97,15 @@ export function setupLookHere(opts: {
       if (h !== handle) return;
       loadError = String(e);
     }
+    const s = await sc;
+    if (h !== handle) return;
+    gaps = s ? [...s.suggestions, ...s.approved.filter((a) => a.review)] : [];
     loading = false;
     draw();
   }
 
   function open(h: string) {
-    if (h !== handle) { rows = []; selected = 0; showOut = false; opened = null; loadError = ""; }
+    if (h !== handle) { rows = []; gaps = []; gapLine = ""; selected = 0; showOut = false; opened = null; loadError = ""; }
     handle = h;
     panel.hidden = false;
     document.getElementById("programs")!.dataset.lh = "open";
@@ -134,14 +163,38 @@ export function setupLookHere(opts: {
     }
   }
 
-  function url(r: ReconRow) { return `https://${r.host}/`; }
+  function url(r: { host: string }) { return `https://${r.host}/`; }
+
+  /** The selected gap, if the selection is in the scope-gaps list. */
+  const gapAt = () => (selected < gaps.length ? gaps[selected] : null);
 
   function openHost() {
-    const r = shown[selected];
+    const r = gapAt() ?? shown[selected - gaps.length];
     if (!r) return;
     opened = url(r);
     copied = false;
     draw();
+  }
+
+  /** a / d on a gap: add it to the scope or dismiss it (a review flag: confirm or drop the approval). */
+  async function decide(approve: boolean) {
+    const g = gapAt();
+    if (!g || !handle || deciding) return;
+    const h = handle;
+    deciding = true;
+    gapLine = `${approve ? "Adding" : "Dismissing"} ${g.host}…`;
+    gapKind = "";
+    draw();
+    try {
+      await invoke("bounty_scope_decide", { handle: h, host: g.host, approve });
+      gapLine = approve ? `Added ${g.entry.value} to the scope. The guard picks it up in a few seconds; press m to map it.`
+        : g.review ? `Removed ${g.host} from the scope.` : `Dismissed ${g.host}. It won't be suggested again.`;
+    } catch (e) {
+      gapLine = String(e);
+      gapKind = "error";
+    }
+    deciding = false;
+    if (handle === h) void load();
   }
 
   async function copy() {
@@ -160,7 +213,7 @@ export function setupLookHere(opts: {
     const inScope = rows.filter((r) => r.scope === "in-scope");
     const out = rows.length - inScope.length;
     shown = showOut ? rows : inScope;
-    if (selected >= shown.length) selected = Math.max(0, shown.length - 1);
+    if (selected >= gaps.length + shown.length) selected = Math.max(0, gaps.length + shown.length - 1);
 
     const n = (f: (r: ReconRow) => boolean) => inScope.filter(f).length;
     const sum = rows.length
@@ -203,9 +256,11 @@ export function setupLookHere(opts: {
     ml.hidden = !mt;
     ml.style.setProperty("--p", mine && map?.total ? String(map.done / map.total) : "0");
 
+    drawGaps();
+
     // Rows
     const frag = document.createDocumentFragment();
-    shown.forEach((r, i) => frag.append(row(r, i)));
+    shown.forEach((r, i) => frag.append(row(r, gaps.length + i)));
     body.replaceChildren(frag);
 
     const empty = $("lh-empty");
@@ -225,6 +280,40 @@ export function setupLookHere(opts: {
       $("lh-copy").textContent = copied ? "Copied" : "Copy";
     }
     markSelected();
+  }
+
+  function drawGaps() {
+    const box = $("lh-gaps");
+    const n = gaps.filter((g) => !g.review).length, rv = gaps.length - n;
+    box.hidden = !gaps.length && !gapLine;
+    $("lh-gap-keys").hidden = !gaps.length;
+    const t = $("lh-gaps-title");
+    t.replaceChildren(
+      n ? `${n} ${n === 1 ? "host" : "hosts"} the program names but doesn't list` : rv ? "Your scope additions" : "Scope",
+      el("span", "", rv ? ` · ${rv} to check again after a program change` : n ? " · only you can add them to the scope" : ""));
+    const list = $("lh-gaps-list");
+    list.replaceChildren(...gaps.map((g, i) => {
+      const li = el("li");
+      li.dataset.i = String(i);
+      if (g.review) li.classList.add("review");
+      const host = el("span", "g-host", g.host);
+      const path = g.entry.value.slice(g.host.length);
+      if (path) host.append(el("span", "g-path", path));
+      host.title = g.entry.value;
+      const [src, ev] = gapSource(g);
+      const chip = el("span", g.review ? "sig g-src review" : "sig g-src", g.review ? "check again" : src);
+      const why = el("span", "g-why");
+      if (g.review) why.append(`Approved earlier, but ${g.review}. a keeps it, d removes it.`);
+      else if (g.quote) { why.append(el("q", "", g.quote)); if (g.source && g.source !== "rules") why.append(` (${g.source})`); }
+      else why.append(ev);
+      li.append(host, chip, why);
+      li.addEventListener("click", () => { selected = i; markSelected(); });
+      return li;
+    }));
+    const line = $("lh-gaps-line");
+    line.textContent = gapLine;
+    line.hidden = !gapLine;
+    line.dataset.kind = gapKind;
   }
 
   function row(r: ReconRow, i: number) {
@@ -270,7 +359,7 @@ export function setupLookHere(opts: {
   }
 
   function markSelected() {
-    for (const tr of body.children) {
+    for (const tr of [...$("lh-gaps-list").children, ...body.children]) {
       const on = Number((tr as HTMLElement).dataset.i) === selected;
       tr.classList.toggle("selected", on);
       if (on) { tr.setAttribute("aria-selected", "true"); tr.scrollIntoView({ block: "nearest" }); }
@@ -279,8 +368,9 @@ export function setupLookHere(opts: {
   }
 
   function move(by: number) {
-    if (!shown.length) return;
-    selected = Math.max(0, Math.min(shown.length - 1, selected + by));
+    const total = gaps.length + shown.length;
+    if (!total) return;
+    selected = Math.max(0, Math.min(total - 1, selected + by));
     markSelected();
   }
 
@@ -299,6 +389,8 @@ export function setupLookHere(opts: {
       case "m": void runMap(); break;
       case "e": void runMap("exposures"); break;
       case "x": showOut = !showOut; draw(); break;
+      case "a": void decide(true); break;
+      case "d": void decide(false); break;
       case "Escape": if (opened) { opened = null; draw(); } else close(); break;
       case "l": close(); break;
       case "Tab": case " ": return false;

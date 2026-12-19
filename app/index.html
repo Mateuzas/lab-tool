@@ -253,6 +253,11 @@
           <button type="button" id="lh-copy" aria-keyshortcuts="y">Copy</button>
           <span>Open in Burp's browser to test. The app's browser link would skip the scope guard.</span>
         </div>
+        <section class="lh-gaps" id="lh-gaps" aria-labelledby="lh-gaps-title" hidden>
+          <h3 id="lh-gaps-title"></h3>
+          <ol id="lh-gaps-list"></ol>
+          <p class="lh-gaps-line" id="lh-gaps-line" role="status" hidden></p>
+        </section>
         <div class="lh-table-wrap" id="lh-table-wrap" tabindex="-1">
           <table class="lh-table" id="lh-table">
             <thead><tr><th class="num" scope="col" title="Interest: new 0.35, live 0.15, 0.1 per signal">Interest</th><th scope="col">Host</th><th class="num" scope="col">Status</th><th scope="col">Title</th><th scope="col" class="wide">Tech</th><th class="num" scope="col" title="URLs found by the crawler">URLs</th><th scope="col">Signals</th></tr></thead>
@@ -262,7 +267,8 @@
         </div>
         <footer class="lh-foot">
           <span><kbd>j</kbd><kbd>k</kbd> move</span><span><kbd>↵</kbd> or <kbd>o</kbd> show URL</span><span><kbd>y</kbd> copy</span>
-          <span><kbd>m</kbd> map hosts</span><span><kbd>e</kbd> exposures</span><span><kbd>x</kbd> out of scope</span><span><kbd>Esc</kbd> close</span>
+          <span><kbd>m</kbd> map hosts</span><span><kbd>e</kbd> exposures</span><span><kbd>x</kbd> out of scope</span>
+          <span id="lh-gap-keys" hidden><kbd>a</kbd> add to scope <kbd>d</kbd> dismiss</span><span><kbd>Esc</kbd> close</span>
         </footer>
       </section>
 
@@ -428,7 +434,7 @@
             <dl>
               <dt>Scope guard</dt><dd></dd>
               <dt><kbd>u</kbd></dt><dd>Use the selected program or manual target</dd>
-              <dt><kbd>l</kbd></dt><dd>Look here: the program's hosts, most interesting first</dd>
+              <dt><kbd>l</kbd></dt><dd>Look here: the program's hosts, most interesting first. Hosts the program names but doesn't list come first: <kbd>a</kbd> adds one to the scope, <kbd>d</kbd> dismisses it</dd>
               <dt><kbd>m</kbd></dt><dd>Map the active program through the guard (httpx + katana)</dd>
               <dt><kbd>t</kbd></dt><dd>Terminal shell in the guard container</dd>
               <dt><kbd>h</kbd></dt><dd>Claude copilot for the active program</dd>
@@ -507,6 +513,9 @@
                   <p>Map every host again, recent ones too.</p></li>
                 <li><span class="gd-k"><kbd>e</kbd></span><p>In look here, after a map: the 13 exposure checks on live hosts. A hit adds the <span class="gd-chip">exposed</span> chip and raises interest.</p></li>
                 <li><span class="gd-k"><kbd>↵</kbd><kbd>y</kbd></span><p>In look here: <kbd>↵</kbd> shows the host’s URL, <kbd>y</kbd> copies it.</p></li>
+                <li><span class="gd-k"><kbd>a</kbd><kbd>d</kbd></span><p>Scope gaps, at the top of look here: hosts the program’s own text names, an in-scope host redirects to, your pages call, or its config scripts list, but the scope doesn’t. Read the quote or evidence, then <kbd>a</kbd> adds the host to the scope (with the quote’s path limit) or <kbd>d</kbd> dismisses it. Nothing is added unless you press <kbd>a</kbd>; <span class="gd-chip">check again</span> marks an addition the program’s latest scope no longer backs.</p></li>
+                <li class="gd-cli"><span class="gd-k"></span><div class="gd-cmd"><code>host/bounty program scope</code><button type="button" class="gd-copy">Copy</button></div>
+                  <p>The same list in the terminal; <code>program scope approve HOST</code> or <code>reject HOST</code> decides.</p></li>
               </ul>
             </li>
 

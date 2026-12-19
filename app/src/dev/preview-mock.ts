@@ -214,6 +214,26 @@ if (new URLSearchParams(location.search).get("recon") === "1") {
     emit("bounty-recon-updated", { handle: "intigriti-dropbox" });
   }, 2000);
 }
+// ---- Scope gaps (BE-39, CONTRACTS §2.2): Dropbox names hosts outside its scope list.
+type Gap = { host: string; entry: { type: string; value: string }; quote?: string | null; source?: string | null;
+  evidence?: Record<string, unknown> | null; review?: string | null };
+let scopeGaps: Gap[] = [
+  { host: "search-bff.dropboxbusiness.net", entry: { type: "url", value: "search-bff.dropboxbusiness.net/api/*" },
+    quote: "The search API under search-bff.dropboxbusiness.net/api/* is part of this program too.", source: "scope: *.dropboxbusiness.com" },
+  { host: "dropbox.com", entry: { type: "domain", value: "dropbox.com" }, quote: null,
+    evidence: { from: "https://www.dropbox.com/login", status: 301, location: "https://dropbox.com/login", ts: iso(12) } },
+  { host: "leadapi.dropboxer.net", entry: { type: "domain", value: "leadapi.dropboxer.net" }, quote: null,
+    evidence: { file: "legacy-tools.dropboxer.net/static/env-prod.js", line: 4 } },
+  { host: "kyc.dropbox.com", entry: { type: "domain", value: "kyc.dropbox.com" }, quote: null,
+    evidence: { ts: iso(5), referer: "https://www.dropbox.com/account", url: "https://kyc.dropbox.com/v2/status" } },
+];
+let scopeReview: Gap[] = [{ host: "paper-api.dropbox.com", entry: { type: "domain", value: "paper-api.dropbox.com" },
+  quote: "Paper's API lives on paper-api.dropbox.com.", source: "rules", review: "the program's text no longer says this" }];
+function scopeDecide(host: string) {
+  scopeGaps = scopeGaps.filter((g) => g.host !== host);
+  scopeReview = scopeReview.filter((g) => g.host !== host);
+}
+
 // ---- Access check (CONTRACTS §13): ?ac=set (default) | empty (no sessions, nothing yet) | running
 // (a replay stays mid-progress) | expired (B's replays got 401: B is expired?). Header values never
 // reach the mock's state: only names are kept.
@@ -335,6 +355,11 @@ async function bountyRefresh(channel: { id: number }) {
     if (cmd === "bounty_refresh") return bountyRefresh(args.onEvent as unknown as { id: number });
     if (cmd === "bounty_recon_list") { await sleep(60); return reconList(args.handle); }
     if (cmd === "bounty_recon_stop") return null;
+    if (cmd === "bounty_scope_suggestions") {
+      await sleep(40);
+      return args.handle === "intigriti-dropbox" ? { suggestions: scopeGaps, approved: scopeReview } : { suggestions: [], approved: [] };
+    }
+    if (cmd === "bounty_scope_decide") { await sleep(120); scopeDecide(args.host); return null; }
     if (cmd === "bounty_recon_map" || cmd === "bounty_recon_exposures") {
       if (guard.status !== "active") throw "bounty: guard: no active program (exit 5)";
       return reconMap(args.onEvent as unknown as { id: number });

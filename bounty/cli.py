@@ -8,6 +8,7 @@ import sys
 from bounty import ac as ac_mod
 from bounty import applications
 from bounty import browse as browse_mod
+from bounty import scope as scope_mod
 from bounty import findings as findings_mod
 from bounty import payouts as payouts_mod
 from bounty import show as show_mod
@@ -92,6 +93,12 @@ def build_parser():
     pb.add_argument("--any-method", action="store_true", help="also POST/PUT… (login hosts); default GET/HEAD/OPTIONS")
     pb.add_argument("--handle", help="default: the guard's active program")
     pb.add_argument("--json", action="store_true")
+    psc = prs.add_parser("scope", help="hosts the program names outside its scope list (text, redirects, calls, "
+                                       "recon js): list them; only you approve or reject (CONTRACTS §2.2)")
+    psc.add_argument("action", nargs="?", choices=("suggestions", "approve", "reject"), default="suggestions")
+    psc.add_argument("host", nargs="?", metavar="HOST")
+    psc.add_argument("--handle", help="default: the guard's active program")
+    psc.add_argument("--json", action="store_true")
     ap = prs.add_parser("apply-state", help="record where your application to a private program stands")
     ap.add_argument("handle")
     ap.add_argument("state", help="applied | accepted | rejected | withdrawn | none (clear)")
@@ -255,6 +262,16 @@ def cmd_browse(args, ws):
     return browse_mod.remove(ws, args.hosts, args.handle)
 
 
+def cmd_scope(args, ws):
+    if args.action == "suggestions":
+        if args.host:
+            raise BountyError("usage", "to approve: program scope approve HOST", 64)
+        return scope_mod.list_cmd(ws, args.handle, args.json)
+    if not args.host:
+        raise BountyError("usage", "give the HOST to %s" % args.action, 64)
+    return scope_mod.decide(ws, args.host, args.action == "approve", args.handle)
+
+
 def cmd_payouts_sync(args, ws):
     token = os.environ.get(TOKEN_ENV)
     if not token:
@@ -407,6 +424,7 @@ def main(argv=None):
         ("recon", "exposures"): lambda a, w: recon_mod.exposures_cmd(w, a.limit),
         ("recon", "js"): lambda a, w: recon_mod.js_cmd(w, a.limit),
         ("program", "browse"): cmd_browse,
+        ("program", "scope"): cmd_scope,
         ("program", "show"): lambda a, w: show_mod.show(w, a.handle, a.json),
         ("payouts", "sync"): cmd_payouts_sync,
         ("time", "start"): lambda a, w: time_mod.start(w, a.note, a.handle),

@@ -744,6 +744,31 @@ host/bounty program browse remove shop.other.test --handle test-acme >/dev/null 
 for _ in $(seq 1 30); do got=$(req human https://shop.other.test/brw-7); [ "$got" = "403 not-in-scope" ] && break; sleep 0.5; done
 expect "$got" "403 not-in-scope" "removed: refused again"
 
+echo "== (s1) scope additions you approve (BE-39, CONTRACTS §2.2)"
+python3 - "$WS/programs/test-acme/program.json" <<'PY'
+import json, sys
+p = json.load(open(sys.argv[1]))
+p["rules"]["text"] = "The API under shop.other.test/sx/* is in scope too."
+json.dump(p, open(sys.argv[1], "w"), indent=1)
+PY
+expect "$(req claude https://shop.other.test/sx/0)" "403 not-in-scope" "before approval: a suggested host is refused"
+got=$(host/bounty program scope --handle test-acme --json | jget '[(s["host"], s["entry"]["value"]) for s in d["suggestions"]]')
+expect "$got" "[('shop.other.test', 'shop.other.test/sx/*')]" "the host named in the rules text is a suggestion, with its path"
+CLAUDECODE=1 host/bounty program scope approve shop.other.test --handle test-acme >/dev/null 2>&1; rc=$?
+expect "$rc" 64 "the copilot can't approve a scope addition"
+env -u CLAUDECODE host/bounty program scope approve shop.other.test --handle test-acme >/dev/null 2>&1; rc=$?
+expect "$rc" 0 "program scope approve"
+for _ in $(seq 1 30); do got=$(req claude https://shop.other.test/sx/1); [ "$got" = "200 " ] && break; sleep 0.5; done
+expect "$got" "200 " "approved addition in scope for the guard (autoreload picked browse.json up)"
+expect "$(req claude https://shop.other.test/elsewhere)" "403 not-in-scope" "approved addition keeps the quote's path limit"
+got=$(body human https://shop.other.test/sx/2 | jget 'd["headers"].get("X-Intigriti-Username")')
+expect "$got" "tester" "an approved addition is a target: program identification added"
+env -u CLAUDECODE host/bounty program scope reject shop.other.test --handle test-acme >/dev/null 2>&1
+for _ in $(seq 1 30); do got=$(req claude https://shop.other.test/sx/3); [ "$got" = "403 not-in-scope" ] && break; sleep 0.5; done
+expect "$got" "403 not-in-scope" "rejected: refused again"
+got=$(grep -c '"scope-approved"\|"scope-rejected"' "$WS/programs/test-acme/history.jsonl")
+expect "$got" 2 "approve and reject logged in history.jsonl"
+
 echo "== (s2) page assets for your browser (CONTRACTS §3.6)"
 A=(-H "Sec-Fetch-Dest: script" -H "Referer: https://app.acme.test/page")
 got=$(req human "${A[@]}" https://shop.other.test/ast-1.js)

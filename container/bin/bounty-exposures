@@ -147,8 +147,7 @@ def main(argv):
         log("usage: BOUNTY_HANDLE is not set (run it through host/bounty recon exposures)")
         return 64
     try:
-        with open(os.path.join(PROGRAMS, handle, "program.json"), encoding="utf-8") as f:
-            profile = json.load(f)
+        profile = gp.read_profile(os.path.join(PROGRAMS, handle))   # with the approved additions
         policy = gp.Policy(profile, "check", None, handle)
     except (OSError, ValueError, gp.PolicyError) as e:
         log("profile: %s: %s" % (handle, getattr(e, "message", e)))

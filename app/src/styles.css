@@ -871,6 +871,25 @@ tr.join .total .tbar {
 .sig-exposed { color: var(--field); background: var(--stop); border-color: var(--stop); font-weight: 700; }
 .lh-exp.spinning, .lh-exp:disabled { color: var(--ink-soft); }
 .sig-api, .sig-graphql, .sig-swagger { color: var(--cta); border-color: color-mix(in srgb, var(--cta) 40%, var(--field)); }
+/* Scope gaps (BE-39): hosts the program names but doesn't list; only the user adds them. */
+.lh-gaps { max-height: 38vh; overflow: auto; padding: 6px 10px 8px; border-radius: 4px; background: var(--field); border-left: 3px solid var(--wait); }
+.lh-gaps[hidden], .lh-gaps-line[hidden] { display: none; }
+.lh-gaps h3 { margin: 0 0 4px; font-size: 1em; font-weight: 700; }
+.lh-gaps h3 span { font-weight: 400; color: var(--ink-soft); }
+.lh-gaps ol { margin: 0; padding: 0; list-style: none; }
+.lh-gaps li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; padding: 4px 8px; border-radius: 4px; cursor: default; }
+.lh-gaps li:hover { background: var(--paper); }
+.lh-gaps li.selected { background: color-mix(in srgb, var(--cta) 12%, var(--field)); box-shadow: inset 3px 0 0 var(--cta); }
+.lh-gaps li.review { box-shadow: inset 3px 0 0 var(--stop); }
+.lh-gaps li.selected.review { box-shadow: inset 3px 0 0 var(--stop), inset 6px 0 0 var(--cta); }
+.lh-gaps .g-host { font: 700 0.95em var(--mono); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lh-gaps .g-host .g-path { font-weight: 400; color: var(--ink-soft); }
+.lh-gaps .g-why { grid-column: 1 / -1; color: var(--ink-soft); font-size: 0.92em; overflow-wrap: anywhere; }
+.lh-gaps .g-why q { color: var(--ink); font-style: italic; }
+.lh-gaps .g-src { justify-self: end; }
+.lh-gaps .g-src.review { color: var(--stop); border-color: color-mix(in srgb, var(--stop) 40%, var(--field)); font-weight: 700; }
+.lh-gaps-line { margin: 6px 0 0; color: var(--ink-soft); }
+.lh-gaps-line[data-kind="error"] { color: var(--stop); }
 .lh-foot { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 2px 0 10px; color: var(--ink-soft); font-size: 0.9em; }
 .lh-foot kbd + kbd { margin-left: 2px; }
 @media (max-width: 900px) {

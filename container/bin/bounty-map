@@ -96,13 +96,8 @@ def targets(profile, policy, hosts):
             seen.add(host)
             out.append((host, start))
 
-    for e in (profile.get("scope") or {}).get("in") or []:
-        t, v = e.get("type"), (e.get("value") or "").strip()
-        if t == "domain":
-            add(v)
-        elif t == "url":
-            u = v if "://" in v else "https://" + v
-            add(urllib.parse.urlsplit(u).hostname, u)
+    for host, start in gp.named_hosts(gp.in_entries(profile))[1]:
+        add(host, start)
     for r in hosts:
         if r.get("scope") == "in-scope" and r.get("resolves"):
             add(r.get("host"))
@@ -243,8 +238,7 @@ def main(argv):
         sys.stderr.write("bounty: usage: BOUNTY_HANDLE is not set (run it through host/bounty recon map)\n")
         return 64
     try:
-        with open(os.path.join(PROGRAMS, handle, "program.json"), encoding="utf-8") as f:
-            profile = json.load(f)
+        profile = gp.read_profile(os.path.join(PROGRAMS, handle))   # with the approved additions
         policy = gp.Policy(profile, "check", None, handle)
     except (OSError, ValueError, gp.PolicyError) as e:
         log("profile: %s: %s" % (handle, getattr(e, "message", e)))

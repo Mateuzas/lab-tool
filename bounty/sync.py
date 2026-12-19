@@ -11,7 +11,7 @@ import json
 import os
 import sys
 
-from bounty import normalise
+from bounty import normalise, scope
 from bounty.config import load_ranking
 from bounty.store import Store
 from bounty.util import (BountyError, append_jsonl, dumps, iso, iso_from_unix, read_json, ts_name,
@@ -290,6 +290,8 @@ def run(client, ws, handle=None, now=None, log=None, full=False):
             errors.append({"handle": h, "code": "parse", "message": "normalise: %s" % type(e).__name__})
             prog = normalise.program(h, r, None, "error", fx, synced_at, iso_from_unix(fs), prev)
             state = "error"
+        if prog.get("scope"):
+            prog["scope_suggestions"] = scope.from_text(prog)   # BE-39: hosts its text names, never added
         if state == "not-fetched" and status == "open":
             counts["detail_kept"] += 1
             state = prog["detail"] if prog["detail"] in ("ok", "needs-join") else state

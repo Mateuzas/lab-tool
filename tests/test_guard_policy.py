@@ -535,5 +535,65 @@ class Refusals(unittest.TestCase):
             self.assertNotIn(r, text)          # a readable explanation, not the bare code
 
 
+class ScopeForms(unittest.TestCase):
+    """BE-39: every form a scope entry comes in; bounty/tests/test_scope.py checks recon agrees."""
+    FORMS = [  # (type, value, [(host, port, path, allowed)])
+        ("url", "x.com/*", [("x.com", 443, "/", True), ("x.com", 443, "/a/b", True), ("a.x.com", 443, "/", False)]),
+        ("wildcard", "www.x.com/*", [("www.x.com", 443, "/a", True)]),
+        ("url", "x.com/api/*", [("x.com", 443, "/api/v1", True), ("x.com", 443, "/apix", False), ("x.com", 443, "/", False),
+                                ("x.com", 443, "/api/%2e%2e/admin", False)]),
+        ("wildcard", "s.x.com/api/*", [("s.x.com", 443, "/api/q", True), ("s.x.com", 443, "/admin", False)]),
+        ("url", "x.com/a/*/b", [("x.com", 443, "/a/1/b", False)]),     # a '*' inside the path matches nothing
+        ("url", "https://X.com./app", [("x.com", 443, "/app/1", True), ("x.com", 443, "/other", False)]),
+        ("domain", "x.com:8443", [("x.com", 8443, "/", True), ("x.com", 443, "/", False)]),
+        ("wildcard", "x.com:8443", [("x.com", 8443, "/", True), ("x.com", 443, "/", False)]),
+        ("url", "http://x.com:8080/path/*", [("x.com", 8080, "/path/a", True), ("x.com", 9090, "/path/a", False)]),
+        ("wildcard", "*.X.com.", [("a.b.x.com", 443, "/", True), ("x.com", 443, "/", False)]),
+        ("wildcard", "*.x.com/api/*", [("a.x.com", 443, "/api/1", True), ("a.x.com", 443, "/", False)]),
+    ]
+
+    def test_forms(self):
+        for typ, value, checks in self.FORMS:
+            p = pol(profile(ins=[{"type": typ, "value": value}], outs=[]))
+            for host, port, path, ok in checks:
+                d = decide(p, host, path, actor="tool:x", port=port, scheme="http" if port == 8080 else "https")
+                self.assertEqual(d.allowed, ok, "%s %s: %s:%s%s" % (typ, value, host, port, path))
+
+    def test_out_path_wildcard_excludes(self):
+        p = pol(profile(ins=[{"type": "domain", "value": "x.com"}], outs=[{"type": "url", "value": "x.com/admin/*"},
+                                                                          {"type": "url", "value": "x.com/a*/z"}]))
+        self.assertEqual(decide(p, "x.com", "/admin/u").reason, "out-of-scope")
+        self.assertEqual(decide(p, "x.com", "/a/q").reason, "out-of-scope")   # cut at the first "*"
+        self.assertTrue(decide(p, "x.com", "/shop").allowed)
+
+    def test_named_hosts(self):
+        bases, hosts = gp.named_hosts([{"type": "wildcard", "value": "*.x.com"}, {"type": "url", "value": "http://y.com:8080/p/*"},
+                                       {"type": "wildcard", "value": "z.com/*"}, {"type": "cidr", "value": "10.0.0.0/8"}])
+        self.assertEqual((bases, hosts), (["x.com"], [("y.com", "http://y.com:8080/p/"), ("z.com", None)]))
+
+
+class ScopeAdditions(unittest.TestCase):
+    """BE-39: approved additions ride in profile.browse["scope"]; scope.out wins."""
+
+    def prof(self, status="approved", entry=None):
+        p = profile(outs=[{"type": "domain", "value": "community.acme.com"}])
+        e = entry or {"type": "url", "value": "api.example.dev/v1/*"}
+        p["browse"] = {"scope": {gp.compile_entry(e, False).host: {"status": status, "entry": e}}}
+        return p
+
+    def test_approved_allowed_path_limited(self):
+        p = pol(self.prof())
+        self.assertTrue(decide(p, "api.example.dev", "/v1/x", actor="claude").allowed)
+        self.assertEqual(decide(p, "api.example.dev", "/v2", actor="claude").reason, "not-in-scope")
+
+    def test_rejected_and_unapproved_refused(self):
+        self.assertEqual(decide(pol(self.prof("rejected")), "api.example.dev", "/v1/x", actor="claude").reason, "not-in-scope")
+        self.assertEqual(decide(pol(profile()), "api.example.dev", "/v1/x", actor="claude").reason, "not-in-scope")
+
+    def test_scope_out_wins(self):
+        p = pol(self.prof(entry={"type": "domain", "value": "community.acme.com"}))
+        self.assertEqual(decide(p, "community.acme.com").reason, "out-of-scope")
+
+
 if __name__ == "__main__":
     unittest.main()
