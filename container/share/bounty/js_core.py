@@ -200,7 +200,7 @@ def safe_rel(source, root=""):
     (webpack://, file://) dropped, query dropped, no "..", ".", empty or drive components."""
     s = posixpath.join(root, source) if root and not re.match(r"[A-Za-z][\w+.-]*:", source) else source
     s = re.sub(r"^[A-Za-z][\w+.-]*:/*", "", s.replace("\\", "/"))
-    s = re.split(r"[?#]", s, 1)[0]
+    s = posixpath.normpath("/" + re.split(r"[?#]", s, maxsplit=1)[0])   # ".." resolved against a root it can't leave
     parts = [re.sub(r"[\x00-\x1f]", "_", p)[:200] for p in s.split("/") if p not in ("", ".", "..")]
     if parts and re.match(r"^[A-Za-z]:$", parts[0]):
         parts = parts[1:]
