@@ -31,7 +31,8 @@
       "mcp__burp__base64_encode"
     ],
     "ask": [
-      "Bash(docker exec kali-bounty bounty-run --actor claude -- :*)"
+      "Bash(docker exec kali-bounty bounty-run --actor claude -- :*)",
+      "Bash(../host/bounty recon js:*)"
     ],
     "deny": [
       "WebFetch",

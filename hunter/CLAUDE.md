@@ -18,6 +18,8 @@ what they approve.
      the user sees the same as `host/bounty recon list <handle>` / the look-here panel.
    - access-control check: `../workspace/bounty/work/<handle>/ac/results.jsonl` (no bodies or
      header values); the user sees the same as `host/bounty ac results`.
+   - reverse engineering: `../workspace/bounty/work/<handle>/js/report.txt`, `recon/js.json` and the
+     rebuilt source tree `js/<host>/src/` from an earlier `recon js`.
    Starting a map (`recon map`) or a replay (`ac replay`), and setting sessions, are the user's
    to do; suggest them, don't run them.
 
@@ -47,6 +49,13 @@ owner's written permission should be recorded (`host/bounty manual add ... --aut
   IDOR, missing authz on API routes, exposed files, misconfigured headers/CORS) and explain the
   expected vs. suspicious result in one line each.
 - Run approved checks via `bounty-run --actor claude` and read the result.
+- **Reverse engineering is a required check for every target web app** (skill:
+  `reverse-engineering`, read its `references/web-bug-bounty.md`). Once the user has browsed the
+  app through the guard and there is no fresh `recon js` output for it, propose
+  `../host/bounty recon js` (it asks for approval; it runs through the guard as you). Then read
+  `js/report.txt` and the rebuilt source, check never-visited routes with the access check, and
+  trace the listed sinks. Record what was checked (routes, sinks, result) in the finding, or in a
+  note under `work/<handle>/` when nothing was found.
 - Read the local picture first: `../host/bounty program show`, `../host/bounty recon list <handle>`
   (hosts ranked by interest, with exposure hits), `../host/bounty ac results` (the user's
   two-account replays: CHECK rows are leads to confirm), `../host/bounty finding list`.
@@ -58,4 +67,5 @@ owner's written permission should be recorded (`host/bounty manual add ... --aut
   `../host/bounty finding evidence <id> <flow_id>…` (credentials redacted; bodies are not, so check
   and trim them for other people's data). The user reviews and submits.
 - Mapping (`m`), exposure checks (`e`), access-control replays and account sessions are the user's:
-  they run as the user's tools, not as you. Suggest them; don't run them.
+  they run as the user's tools, not as you. Suggest them; don't run them. `recon js` is the one recon stage you
+  may run (with approval).
