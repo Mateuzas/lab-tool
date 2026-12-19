@@ -36,7 +36,25 @@ RJS = {
                                                                 "var x = 1"]}).encode(),
     "/rjs/static/js/12.a1.chunk.js": b'var a="/rjs/chunk-route";',
     "/rjs/static/js/8000.b2.chunk.js": b'var b="/rjs/big-chunk";',
+    # A Vite + Module Federation app (BE-40) on acme.test: its start page (VITE_HTML) has the module
+    # entry and a modulepreload link; the entry imports statically, dynamically, through Vite's preload
+    # deps and new URL(), and names two federation remotes (one in scope on app.acme.test, one not).
+    "/vite/assets/boot.js": b'console.log("boot")',
+    "/vite/assets/index-D1.js": b'const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/Dash-D1.js",'
+                                b'"assets/Chart-C1.js","assets/Dash-x.css"])))=>i.map(i=>d[i]);'
+                                b'import{a as e}from"./shared-S1.js";import*as R from"react";'
+                                b'const l=()=>import("./Lazy-L1.js"),d=()=>Y(()=>import("./Dash-D1.js"),__vite__mapDeps([0,1]));'
+                                b'new Worker(new URL("./worker-W1.js",import.meta.url),{type:"module"});'
+                                b'const remotesMap={"pay":{url:"https://app.acme.test/vite/remote/remoteEntry.js",format:"esm"},'
+                                b'"c":{url:"https://community.acme.test/remoteEntry.js",format:"esm"}};',
+    "/vite/remote/remoteEntry.js": b'const exposes={"./Button":()=>__federation_import("./__federation_expose_Button-k9.js")'
+                                   b'.then(m=>()=>m)};',
 }
+for _n in ("vendor-B1", "shared-S1", "Lazy-L1", "Dash-D1", "Chart-C1", "worker-W1"):
+    RJS["/vite/assets/%s.js" % _n] = b'var r="/vite/%s-route";' % _n.encode()
+RJS["/vite/remote/__federation_expose_Button-k9.js"] = b'var r="/vite/button-route";'
+VITE_HTML = (b'<!doctype html><html><head><script type="module" crossorigin src="/vite/assets/index-D1.js"></script>'
+             b'<link rel="modulepreload" crossorigin href="/vite/assets/vendor-B1.js"></head><body></body></html>')
 
 # Access-control endpoints for the BE-19 check (CONTRACTS §13): sid A = alice, sid B = bob.
 AC_A, AC_B = "a" * 20, "b" * 20
@@ -105,6 +123,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/conns":
             body = b"%d\n" % open_conns[0]
             ctype = "text/plain"
+        elif self.path == "/" and (self.headers.get("Host") or "").split(":")[0] == "acme.test":
+            body, ctype = VITE_HTML, "text/html"
         elif self.path in RJS:
             body = RJS[self.path]
             ctype = "application/javascript"

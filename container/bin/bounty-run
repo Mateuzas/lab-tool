@@ -26,6 +26,8 @@ While the command runs, bounty-run (still root, so it may read the guard's flow 
 stderr line per request of this run's actor the guard refused, and a count at the end:
   bounty-guard: REFUSED GET https://host/path — internal-address (this is the guard, not the target)
   bounty-guard: 1 request refused by the guard
+and the same for responses the guard made itself because the target wasn't reached (BE-40):
+  bounty-guard: ERROR GET https://host/path — dns (this is the guard, not the target)
 Matched by actor label and the run's time window, so another same-actor client in that window
 (e.g. Burp as human) shows up too. Not for login shells or bounty-* helpers (they report refusals
 themselves): those are exec'd directly as before.
@@ -136,7 +138,7 @@ class Refusals(object):
     """Follows the guard's flow log (CONTRACTS §5) from now on and prints this run's refusals."""
 
     def __init__(self, label):
-        self.label, self.count, self.offsets = label, 0, {}
+        self.label, self.count, self.errors, self.offsets = label, 0, 0, {}
         now = time.time()   # same format as the log's ts (UTC, ms), so strings compare in time order
         self.since = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)) + ".%03dZ" % (int(now * 1000) % 1000)
         day = time.strftime("%Y%m%d", time.gmtime(now))
@@ -178,18 +180,25 @@ class Refusals(object):
                     rec = json.loads(raw)
                 except ValueError:
                     continue
-                if (isinstance(rec, dict) and rec.get("decision") == "refused"
-                        and rec.get("actor") == self.label and str(rec.get("ts", "")) >= self.since):
+                if not (isinstance(rec, dict) and rec.get("actor") == self.label
+                        and str(rec.get("ts", "")) >= self.since):
+                    continue
+                if rec.get("decision") == "refused":
                     self.count += 1
-                    sys.stderr.write("bounty-guard: REFUSED %s %s \u2014 %s (this is the guard, not the target)\n"
-                                     % (_clean(rec.get("method"), 16), _clean(rec.get("url"), 300),
-                                        _clean(rec.get("reason"), 40)))
-                    sys.stderr.flush()
+                    kind, why = "REFUSED", rec.get("reason")
+                elif rec.get("guard_error"):
+                    self.errors += 1
+                    kind, why = "ERROR", rec.get("guard_error")
+                else:
+                    continue
+                sys.stderr.write("bounty-guard: %s %s %s \u2014 %s (this is the guard, not the target)\n"
+                                 % (kind, _clean(rec.get("method"), 16), _clean(rec.get("url"), 300), _clean(why, 40)))
+                sys.stderr.flush()
 
     def summary(self):
-        if self.count:
-            sys.stderr.write("bounty-guard: %d request%s refused by the guard\n"
-                             % (self.count, "" if self.count == 1 else "s"))
+        for n, what in ((self.count, "refused by the guard"), (self.errors, "answered by the guard (target not reached)")):
+            if n:
+                sys.stderr.write("bounty-guard: %d request%s %s\n" % (n, "" if n == 1 else "s", what))
 
 
 def _clean(v, n):

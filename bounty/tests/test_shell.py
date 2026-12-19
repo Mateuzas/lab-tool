@@ -4,6 +4,7 @@ handles and hosts are fake (.test), nothing contacts a real program."""
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -107,6 +108,28 @@ class BountyRun(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.br = load_bounty_run()
+
+    def test_guard_errors_printed_like_refusals(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        with mock.patch.object(self.br, "FLOWS", d), mock.patch.object(self.br, "SNAPSHOT", os.path.join(d, "none")):
+            w = self.br.Refusals("tool:x")
+            os.makedirs(os.path.join(d, "_none"))
+            recs = [{"ts": "9", "actor": "tool:x", "decision": "allowed", "guard_error": "dns", "method": "GET",
+                     "url": "https://gone.acme.test/"},
+                    {"ts": "9", "actor": "tool:x", "decision": "refused", "reason": "out-of-scope", "method": "GET",
+                     "url": "https://c.acme.test/"},
+                    {"ts": "9", "actor": "tool:x", "decision": "allowed", "status": 502, "method": "GET", "url": "u"}]
+            with open(w._paths()[0], "w") as f:
+                f.write("".join(json.dumps(r) + "\n" for r in recs))
+            with redirect_stderr(io.StringIO()) as err:
+                w.poll()
+                w.summary()
+        self.assertEqual(err.getvalue().splitlines(), [
+            "bounty-guard: ERROR GET https://gone.acme.test/ \u2014 dns (this is the guard, not the target)",
+            "bounty-guard: REFUSED GET https://c.acme.test/ \u2014 out-of-scope (this is the guard, not the target)",
+            "bounty-guard: 1 request refused by the guard",
+            "bounty-guard: 1 request answered by the guard (target not reached)"])
 
     def test_shell_handle_validated(self):
         for value, want in (("intigriti-acme", "intigriti-acme"), ("../x", None), ("", None), ("A", None)):

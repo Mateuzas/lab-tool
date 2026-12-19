@@ -4,6 +4,10 @@ Used by container/bin/bounty-js (in kali-bounty) and imported by path in bounty/
 
   chunk_urls(runtime_url, js)   webpack chunk URLs from a runtime/entry bundle's chunk-filename
                                 function (`X.u=…` in webpack 5, `return X.p+…` in webpack 4)
+  module_urls(url, js)          ES-module / Vite / Module Federation script URLs: import/export
+                                from, import("…"), new URL("…", import.meta.url), preload dep
+                                arrays, remoteEntry.js; relative to url, bare packages skipped
+  html_scripts(url, html)       <script src> and <link rel="modulepreload"> URLs in a page
   source_map_ref(js, url)       ("url", abs) | ("data", bytes) | None from //# sourceMappingURL
   safe_rel(source)              a source-map path made safe to write under src/ (no .., no root)
   rebuild(smap, dest)           write sourcesContent under dest; returns the relative paths
@@ -177,6 +181,61 @@ def chunk_urls(runtime_url, js):
         return []
     base = chunk_base(runtime_url, js, names[0])
     return [urllib.parse.urljoin(base, n) for n in names]
+
+
+_JS = re.compile(r"\.m?js$", re.I)
+_SPEC = r"[\"'`]([^\"'`\s$]+)[\"'`]"
+_MODULE_REFS = (
+    re.compile(r"(?<![\w$.])(?:import|export)\s*(?:[\w$\s{},*]*?\bfrom\s*)?" + _SPEC),   # static
+    re.compile(r"(?<![\w$.])(?:import|__federation_import)\s*\(\s*" + _SPEC + r"\s*\)"),  # dynamic
+    re.compile(r"\bnew\s+URL\s*\(\s*" + _SPEC + r"\s*,\s*import\.meta\.url"),
+    re.compile(r"[\"'`](?:[\w$-]+@)?([^\"'`\s@]*remoteEntry[\w.-]*\.m?js)[\"'`]"),       # federation remotes
+)
+# Vite preload deps (`__vitePreload(()=>import(…),["assets/a.js",…])`, `m.f=[…]` in __vite__mapDeps):
+# a literal array of path strings, relative to the app's base rather than to the importing file.
+_DEPS = re.compile(r"\[\s*(?:[\"'][\w@.~/-]+[\"']\s*,\s*)*[\"'][\w@.~/-]+[\"']\s*\]")
+_DEP_ITEM = re.compile(r"[\"']([\w@.~/-]+)[\"']")
+
+
+def _base_join(importer, dep):
+    """A Vite dep ("assets/x.js") joined to the base: the importer's path up to dep's first folder
+    (/app/assets/i.js + assets/x.js -> /app/assets/x.js), else the site root.
+    shortcut: guesses the base from the importer's URL, read Vite's assetsURL function if it misses."""
+    p = urllib.parse.urlsplit(importer)
+    i = p.path.find("/" + dep.split("/", 1)[0] + "/")
+    return urllib.parse.urljoin(urllib.parse.urlunsplit((p.scheme, p.netloc, p.path[:i + 1] if i >= 0 else "/", "", "")),
+                                dep)
+
+
+def module_urls(url, js):
+    """Script URLs an ES-module bundle (Vite, Rollup, Module Federation) loads, resolved against url.
+    Bare package specifiers ("react") are skipped: the bundler resolved them at build time."""
+    out = []
+    for rx in _MODULE_REFS:
+        for spec in rx.findall(js):
+            if spec.startswith(("./", "../", "/", "http://", "https://")) or "remoteEntry" in spec:
+                out.append(urllib.parse.urljoin(url, spec))
+    for arr in _DEPS.findall(js):
+        for dep in _DEP_ITEM.findall(arr):
+            if "/" in dep:
+                out.append(urllib.parse.urljoin(url, dep) if dep.startswith(("./", "../", "/")) else _base_join(url, dep))
+    return [u for u in dict.fromkeys(out)
+            if urllib.parse.urlsplit(u).scheme in ("http", "https") and _JS.search(urllib.parse.urlsplit(u).path)]
+
+
+_TAG = re.compile(r"<(?:script|link)\b[^>]*>", re.I)
+_ATTR = re.compile(r"""\b(src|href|rel)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.I)
+
+
+def html_scripts(url, html):
+    """<script src> (classic and type="module") and <link rel="modulepreload"> URLs in a page."""
+    out = []
+    for tag in _TAG.findall(html):
+        a = {m[0].lower(): m[1] or m[2] or m[3] for m in _ATTR.findall(tag)}
+        ref = a.get("src") if tag[1:7].lower() == "script" else (a.get("href") if a.get("rel", "").lower() == "modulepreload" else None)
+        if ref:
+            out.append(urllib.parse.urljoin(url, ref))
+    return [u for u in dict.fromkeys(out) if urllib.parse.urlsplit(u).scheme in ("http", "https")]
 
 
 def source_map_ref(js, url):
