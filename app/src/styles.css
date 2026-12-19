@@ -1226,3 +1226,23 @@ body.popout .guide { display: none; }
   .gd-index { display: none; }
   .gd-sub { display: none; }
 }
+
+/* Access check, BE-37: each chip carries an attached "Use latest" half (a split button), and a
+   session the replays say no longer works turns the chip red with "expired?". */
+.ac-acct { display: inline-flex; flex: 0 1 auto; min-width: 0; }
+.programs .ac-acct .ac-chip { flex: 0 1 auto; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.programs .ac-latest {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; height: 34px; padding: 0 8px;
+  border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0;
+  font-size: 0.88em; color: var(--ink-soft); background: var(--field); white-space: nowrap;
+}
+.programs .ac-latest:hover:not(:disabled) { color: var(--ink); }
+.programs .ac-latest[aria-busy] { color: var(--wait); }
+.programs .ac-chip[data-expired="true"] { border-color: var(--stop); }
+.ac-chip[data-expired="true"] .ac-who { background: var(--stop); }
+.ac-expired {
+  padding: 0 4px; border-radius: 3px; font: 700 0.9em / 1.4 var(--sans);
+  color: var(--stop); border: 1px solid color-mix(in srgb, var(--stop) 40%, var(--field));
+}
+.ac-var .ac-expired { margin-left: 6px; font-size: 0.78em; }
+@media (max-width: 1000px) { .ac-acct { flex: 1 1 0; } .programs .ac-acct .ac-chip { flex: 1 1 auto; } }

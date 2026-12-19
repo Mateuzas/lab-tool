@@ -747,6 +747,31 @@ pub struct AcSession {
     pub markers: u32,
     #[serde(default)]
     pub set_at: Option<String>,
+    /// B's newest replay since it was set came back 401 or as a login redirect (BE-37).
+    #[serde(default)]
+    pub expired: bool,
+}
+
+/// Where `ac session --from-flows` took a session from (BE-37): redacted URL, never a value.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AcSource {
+    #[serde(default)]
+    pub ts: Option<String>,
+    #[serde(default)]
+    pub method: String,
+    #[serde(default)]
+    pub url: String,
+}
+
+/// `ac session <who> --from-flows --json`: header names, marker count and the source request.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AcSetFromFlows {
+    #[serde(default)]
+    pub names: Vec<String>,
+    #[serde(default)]
+    pub markers: u32,
+    #[serde(default)]
+    pub from: Option<AcSource>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -798,6 +823,9 @@ pub struct AcVariant {
     /// Why the verdict is `inconclusive` (BE-29).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// B only: 401 or a login redirect where A's request worked, so B's session may have expired (BE-37).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expired: Option<bool>,
 }
 
 /// One line of `ac results --json` (CONTRACTS §13.3).
@@ -940,6 +968,28 @@ pub fn ac_set_session(who: &str, headers: String, markers: &[String]) -> Result<
     let res = ac_run(&args, Some(&text), "ac session");
     text.fill(0);
     res.map(|_| ())
+}
+
+/// `--identify=TEXT` for `ac session --from-flows`: trimmed, one line of 4 to 200 characters.
+pub fn ac_identify_arg(identify: &str) -> Result<String, String> {
+    let t = identify.trim();
+    let n = t.chars().count();
+    if !(4..=AC_MAX_MARKER).contains(&n) || t.chars().any(char::is_control) {
+        return Err(format!("The identifier is one line of 4 to {AC_MAX_MARKER} characters, like the account's email."));
+    }
+    Ok(format!("--identify={t}"))
+}
+
+/// `bounty_ac_session_from_flows`: the session of the newest request (through the guard) whose answer
+/// shows `identify`; names and the source come back, never a value (BE-37).
+pub fn ac_session_from_flows(who: &str, identify: &str) -> Result<AcSetFromFlows, String> {
+    if !ac_who_ok(who) {
+        return Err("The account is a or b.".into());
+    }
+    let args: Vec<String> = vec!["ac".into(), "session".into(), who.into(), "--from-flows".into(),
+                                 ac_identify_arg(identify)?, "--json".into()];
+    let out = ac_run(&args, None, "ac session --from-flows")?;
+    serde_json::from_slice(&out).map_err(|e| format!("ac session --from-flows: unexpected output ({e})"))
 }
 
 pub fn ac_clear_session(who: &str) -> Result<(), String> {
@@ -1423,6 +1473,8 @@ mod tests {
         assert!(ac_set_session("b", "Cookie: s=1".into(), &["a@x.test".into()]).is_err());
         assert!(ac_set_session("a", "x".repeat(AC_MAX_HEADERS + 1), &[]).is_err());
         assert!(ac_clear_session("ab").is_err());
+        assert!(ac_session_from_flows("c", "alice@a.test").is_err());
+        assert!(ac_session_from_flows("a", " ab ").is_err());
         assert!(ac_candidates(0.0).is_err());
         assert!(ac_candidates(f64::NAN).is_err());
     }
@@ -1443,6 +1495,21 @@ mod tests {
         assert_eq!(ac_failure(Some(1), &["bounty: ac: docker exec failed".into()], "ac replay", st),
                    ("ac".into(), "docker exec failed".into()));
         assert_eq!(ac_failure(None, &none, "ac replay", st).0, "failed");
+    }
+
+    #[test]
+    fn ac_identify_one_line() {
+        assert_eq!(ac_identify_arg(" alice@a.test ").unwrap(), "--identify=alice@a.test");
+        assert_eq!(ac_identify_arg("-1234567").unwrap(), "--identify=-1234567");
+        for bad in ["", "abc", "a\nb@x.test", &"x".repeat(201)] {
+            assert!(ac_identify_arg(bad).is_err(), "{bad:?}");
+        }
+        let st: AcStatus = serde_json::from_str(r#"{"handle":"h","a":{"names":["Cookie"],"markers":1,"set_at":"t"},
+            "b":{"names":["Cookie"],"markers":0,"set_at":"t","expired":true}}"#).unwrap();
+        assert!(!st.a.unwrap().expired && st.b.unwrap().expired);
+        let f: AcSetFromFlows = serde_json::from_str(r#"{"who":"a","names":["Cookie"],"markers":1,"handle":"h",
+            "from":{"ts":"2026-12-19T10:00:00Z","method":"GET","url":"https://x.test/me"}}"#).unwrap();
+        assert_eq!(f.from.unwrap().url, "https://x.test/me");
     }
 
     #[test]

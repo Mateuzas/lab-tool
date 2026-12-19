@@ -215,11 +215,12 @@ if (new URLSearchParams(location.search).get("recon") === "1") {
   }, 2000);
 }
 // ---- Access check (CONTRACTS §13): ?ac=set (default) | empty (no sessions, nothing yet) | running
-// (a replay stays mid-progress). Header values never reach the mock's state: only names are kept.
+// (a replay stays mid-progress) | expired (B's replays got 401: B is expired?). Header values never
+// reach the mock's state: only names are kept.
 const acMode = new URLSearchParams(location.search).get("ac") ?? "set";
-let acSessions: Record<string, { names: string[]; markers: number; set_at: string } | null> = acMode === "empty" ? { a: null, b: null } : {
+let acSessions: Record<string, { names: string[]; markers: number; set_at: string; expired?: boolean } | null> = acMode === "empty" ? { a: null, b: null } : {
   a: { names: ["Cookie", "X-Csrf-Token"], markers: 1, set_at: iso(42) },
-  b: { names: ["Cookie", "X-Csrf-Token"], markers: 0, set_at: iso(38) },
+  b: { names: ["Cookie", "X-Csrf-Token"], markers: 0, set_at: iso(38), expired: acMode === "expired" },
 };
 const AC_CANDS = acMode === "empty" ? [] : [
   { flow_id: "3f2a9c1e-77b0-4d1e-9a6f-0c2b8e5d4a10", ts: iso(6), method: "GET", url: "https://www.dropbox.com/2/users/get_current_account", status: 200, length: 1843, safe: true },
@@ -242,6 +243,9 @@ let acResults = acMode === "empty" ? [] : [
   { ts: iso(53), flow_id: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d", method: "GET", url: "https://www.dropbox.com/2/team/members/get_info_v2", a: { status: 200, length: 4402 },
     b: v(403, 120, 0.05, "blocked"), none: v(null, 0, 0, "refused", { refused: "rate limit (5 req/s)" }), hint: "none" },
 ];
+if (acMode === "expired") acResults = [{ ts: iso(1), flow_id: "8b1d02f4-3c55-4a8e-b0d2-61f7a9c3e215", method: "GET",
+  url: "https://www.dropbox.com/2/files/list_folder?path=%2FTeam%20Docs&token=***", a: { status: 200, length: 12764 },
+  b: v(401, 64, 0.01, "blocked", { expired: true }), none: v(401, 64, 0.01, "blocked"), hint: "none" }, ...acResults];
 async function acReplay(args: { ids: string[]; unsafeIds: string[]; onEvent: { id: number } }) {
   const cb = callbacks.get(args.onEvent.id)!;
   let index = 0;
@@ -347,6 +351,14 @@ async function bountyRefresh(channel: { id: number }) {
       if (!names.length) throw "no Name: value header line on stdin";
       acSessions = { ...acSessions, [a.who]: { names, markers: a.markers.length, set_at: iso(0) } };
       return null;
+    }
+    if (cmd === "bounty_ac_session_from_flows") {
+      const a = args as unknown as { who: string; identify: string };
+      await sleep(300);
+      if (/nobody/.test(a.identify)) throw `no request of yours in the last 24 h shows '${a.identify}' in its answer and carries a session: log in as account ${a.who.toUpperCase()} and open a page that shows it, through the guard`;
+      const names = ["Cookie", "X-Csrf-Token"];
+      acSessions = { ...acSessions, [a.who]: { names, markers: a.who === "a" ? 1 : 0, set_at: iso(0) } };
+      return { names, markers: a.who === "a" ? 1 : 0, from: { ts: iso(1), method: "GET", url: "https://www.dropbox.com/2/users/get_current_account" } };
     }
     if (cmd === "bounty_ac_clear_session") { acSessions = { ...acSessions, [args.who]: null }; return null; }
     if (cmd === "bounty_ac_replay") return acReplay(args as unknown as { ids: string[]; unsafeIds: string[]; onEvent: { id: number } });
