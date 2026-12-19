@@ -152,6 +152,7 @@ connect.
 | `recon passive H [--domain D]` | crt.sh + one DNS lookup per name, from the Mac; nothing to the program. Exit 3 = crt.sh failed, partial results kept |
 | `recon map [--limit N]` | httpx-toolkit + katana on the active program's in-scope hosts, through the guard, at the program's rate. Exit 3 guard not running, 5 no active program, 6 the program forbids automation |
 | `recon exposures [--limit N]` | the 13 curated exposure checks on the active program's live hosts (map first), through the guard as `tool:nuclei`; no response bodies kept. Same exit codes as `recon map` |
+| `recon js [--limit N]` | JavaScript reverse engineering of the active program: the in-scope scripts your browsing put in the flows, every webpack chunk, source maps (rebuilt into `work/<h>/js/<host>/src/`), routes no visited path matches, known sinks. Through the guard at the program's rate as `tool:bounty-js` (as `claude` when the copilot runs it, with your approval); refusals print as `bounty-guard: REFUSED …`. Read `work/<h>/js/report.txt`. Exit 1 no scripts in the flows yet (browse first); 3/5/6 as `recon map`; `recon stop` stops it |
 | `recon list H [--json]` | the look-here list |
 | `program browse [--handle H]` | hosts of the program's own organisation your browsing hit that aren't in scope (e.g. `cdn.acme.com` when only `app.acme.com` is in scope), and the ones you approved |
 | `program browse allow HOST… [--any-method]` / `remove HOST…` | approve a host for **your own** browsing only (GET/HEAD/OPTIONS; `--any-method` for login hosts that need POST). Tools, maps, replays and Claude stay refused; out-of-scope hosts can't be approved. Applies within seconds. A page's scripts, CSS, fonts and images load on their own (CONTRACTS §3.6), and so does anything on an unrelated third party (Google sign-in, captcha providers, analytics: CONTRACTS §3.7, your browser only, kept out of `flows`). So approval is mostly for same-organisation hosts that aren't in scope. Careful: what you send from Burp to a third party is not stopped, only logged |
@@ -164,7 +165,7 @@ connect.
 | `payouts sync` | your own Intigriti payouts into `payouts.json` (also done by every full `programs sync`, so the app keeps it current) |
 
 Files: `workspace/bounty/work/<h>/recon/` (`hosts.jsonl`, `live.jsonl`, `urls.jsonl`,
-`mapped.json`, `state.json`).
+`mapped.json`, `state.json`, `js.json`) and `work/<h>/js/` (`recon js`).
 
 ### Access-control check (two test accounts)
 
@@ -325,7 +326,7 @@ metadata address, which is refused unless the profile lists it.
 threads) to the program's rate (`guard status`). A program with no stated rate gets 2 req/s.
 
 **`reason=automation-forbidden`.** The program's rate is 0: only your own Burp and shell traffic is
-allowed; tools, `recon map`, `recon exposures`, `ac replay` and Claude's active tools are refused.
+allowed; tools, `recon map`, `recon exposures`, `recon js`, `ac replay` and Claude's active tools are refused.
 
 **The guard refuses after `program use` with a template error.** The program's required header or
 User-Agent template has an unknown placeholder, or `INTIGRITI_USERNAME` is missing: run it through

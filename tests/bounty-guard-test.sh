@@ -682,6 +682,42 @@ expect "$n" "True" "every exposure request in the flow log as tool:nuclei"
 got=$(host/bounty recon list test-acme --json | jget '[(r["exposures"], "exposed" in r["signals"]) for r in d if r["host"]=="app.acme.test"]')
 expect "$got" "[(['kl-env-file', 'kl-git-config'], True)]" "recon list shows the exposures"
 
+echo "== (r2) recon js: chunks, source maps, never-visited routes, through the guard (CONTRACTS §10.7)"
+use test-acme
+for pth in static/js/runtime.js static/js/main.js visited; do
+  docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null "https://app.acme.test/rjs/$pth"
+done
+sleep 1
+before=$(flows test-acme | wc -l)
+env -u CLAUDECODE host/bounty recon js >"$WS/js.out" 2>"$WS/js.err"; rc=$?
+expect "$rc" 0 "recon js exits 0"
+J="$WS/work/test-acme/js/app.acme.test"
+[ -s "$J/rjs/static/js/8000.b2.chunk.js" ] && [ -s "$J/rjs/static/js/12.a1.chunk.js" ] \
+  && check ok "both chunks fetched (8e3 key = chunk 8000)" || check bad "both chunks fetched (8e3 key = chunk 8000) ($(ls -R "$J" 2>&1 | head -20))"
+[ -s "$J/src/app/src/App.jsx" ] && [ -s "$J/src/escape.js" ] && [ ! -e "$WS/work/test-acme/escape.js" ] \
+  && check ok "source tree rebuilt from sourcesContent, paths kept inside src/" || check bad "source tree rebuilt from sourcesContent, paths kept inside src/"
+grep -q "bounty-guard: REFUSED GET https://other.test/maps/runtime.js.map" "$WS/js.err" \
+  && check ok "a refused fetch is reported as the guard's" || check bad "a refused fetch is reported as the guard's ($(tail -3 "$WS/js.err"))"
+got=$(python3 -c 'import json,sys; hs=json.load(open(sys.argv[1]))["hosts"]; nv=hs["app.acme.test"]["never_visited"]; print(all(r in nv for r in ("/api/v1/secret-admin","/api/v1/hidden","/rjs/chunk-route","/rjs/big-chunk")), "/rjs/visited" in nv, [r["reason"] for h in hs.values() for r in h["refused"]])' "$WS/work/test-acme/recon/js.json" 2>&1)
+expect "$got" "True False ['not-in-scope']" "never-visited routes from chunks and sources; visited ones left out; refusal recorded"
+grep -q "innerHTML" "$WS/work/test-acme/js/report.txt" && check ok "sinks grepped in the rebuilt source (report.txt)" || check bad "sinks grepped in the rebuilt source (report.txt)"
+got=$(host/bounty recon list test-acme --json | jget '[r["js_never_visited"] > 0 for r in d if r["host"]=="app.acme.test"]')
+expect "$got" "[True]" "recon list carries the never-visited count"
+sleep 1
+new=$(flows test-acme | tail -n +"$((before + 1))")
+got=$(echo "$new" | python3 -c '
+import json, sys, datetime
+rs = [json.loads(l) for l in sys.stdin if l.strip()]
+t = sorted(datetime.datetime.strptime(r["ts"], "%Y-%m-%dT%H:%M:%S.%fZ") for r in rs if r["decision"] == "allowed")
+gaps = [(b - a).total_seconds() for a, b in zip(t, t[1:])]
+print(len(rs) >= 6, sorted({r["actor"] for r in rs}), min(gaps) >= 0.4 if gaps else None)')
+expect "$got" "True ['tool:bounty-js'] True" "every recon js request in the flow log as tool:bounty-js, paced at the program rate (2 rps)"
+before=$(flows test-acme | wc -l)
+CLAUDECODE=1 host/bounty recon js >/dev/null 2>&1; rc=$?
+sleep 1
+got=$(flows test-acme | tail -n +"$((before + 1))" | python3 -c 'import json,sys; print(sorted({json.loads(l)["actor"] for l in sys.stdin if l.strip()}))')
+expect "$rc $got" "0 ['claude']" "recon js started by the copilot is labelled claude"
+
 echo "== (s) browse-only hosts you approve (CONTRACTS §3.5)"
 use test-acme
 expect "$(req human https://shop.other.test/brw-0)" "403 not-in-scope" "before approval: a host outside the scope is refused"
@@ -753,6 +789,8 @@ host/bounty ac replay "$wid" >/dev/null 2>&1; rc=$?
 expect "$rc" 6 "ac replay refused when the program forbids automation"
 host/bounty recon exposures >/dev/null 2>&1; rc=$?
 expect "$rc" 6 "recon exposures refused when the program forbids automation"
+host/bounty recon js >/dev/null 2>&1; rc=$?
+expect "$rc" 6 "recon js refused when the program forbids automation"
 
 echo "== (m) a profile that breaks while active: refuse all and say why"
 echo test-broken > "$WS/active"

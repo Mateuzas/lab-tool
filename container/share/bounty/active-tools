@@ -27,3 +27,6 @@ commix
 whatweb
 testssl.sh
 sslscan
+# kali-lab's own: recon js (CONTRACTS §10.7), so it is labelled tool:bounty-js and refused for claude
+# when the program forbids automation
+bounty-js

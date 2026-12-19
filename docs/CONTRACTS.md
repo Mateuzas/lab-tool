@@ -527,7 +527,7 @@ map or exposure check, which saves what it has and exits 130. `recon map` exit: 
 `host/bounty recon list <handle> [--json]` merges hosts, live and urls into one row per host, sorted
 by `interest` (0..1) then `first_seen` desc:
 `{"host","scope","new":bool (first_seen < 7 days),"live":bool|null,"status","title","tech","urls":int,
-"signals":["login","api","admin","upload","graphql","swagger","debug","js-heavy","redirect-offsite"],"interest"}`.
+"js_never_visited":int (§10.7),"signals":["login","api","admin","upload","graphql","swagger","debug","js-heavy","redirect-offsite"],"interest"}`.
 `interest` = new 0.35 + live 0.15 + 0.1 per signal (cap 1). Signals come from paths/titles/tech by
 simple keyword rules in one table in the code (`SIGNALS` in bounty/recon.py); host names count only
 by their subdomain labels (the program's own domain is never a signal). `live`: true = answered,
@@ -562,6 +562,45 @@ kept: `recon/exposures.json` `{"checked": {host: ts}, "hits": [{"host","url","ch
 In the list (§10.3) a host with hits gets `"exposures": [check ids]`, the signal `exposed` and
 **+0.3** interest (the `exposed` signal itself doesn't add the usual 0.1). Every hit is a lead to
 confirm by hand before reporting.
+
+### 10.7 JavaScript reverse engineering: `recon js` (BE-38)
+`host/bounty recon js [--limit N]`: same gates as the map (guard's **active** program, exit 3/5/6,
+refused up front when the profile forbids automation), on an explicit command only. The Mac side
+reads the program's flow log (`guard.flow_records`) and writes `work/<h>/js/seeds.json`
+`{"scripts": [in-scope GET .js/.mjs URLs that answered 200], "skipped": [out-of-scope ones],
+"visited": [every requested target path]}`; exit 1 when there are no scripts (browse first). Then
+`docker exec … bounty-run --actor human|claude -- bounty-js`: `claude` when started from the
+copilot (`CLAUDECODE=1`; refused, exit 6, when `ai_use` is forbidden), else `human`. `bounty-js` is
+on the active-tools list, so the guard labels it **`tool:bounty-js`** (on the claude port:
+`claude`).
+`bounty-js` (container, hunter, `container/share/bounty/js_core.py` for the logic): one request at a
+time at the program's rps (2 when unset), through bounty-run's proxy, no redirects followed, ≤ 20 MB
+per file, ≤ 3000 files (`--limit`). Hosts are re-checked with the guard's matcher; others are listed,
+never sent. It fetches the seed scripts, parses each for a webpack chunk-filename function
+(`X.u=…` webpack 5, `return X.p+…` webpack 4; string/template concatenation of the id, `{map}[id]`
+and `({map}[id]||id)`; keys quoted or unquoted, numeric keys normalised: `8e3` = `8000`), joins the
+chunk names to the public path (`X.p`, or the runtime's folder for an automatic one) and fetches
+every chunk. Source maps: `//# sourceMappingURL` (URL or inline `data:`), else `<script>.map` when an
+entry script has one; `sourcesContent` is written under `js/<host>/src/` with sanitised paths
+(scheme and query dropped, `..` resolved against the tree root, no absolute or drive paths, never
+through a symlink). Scripts and maps are saved as `js/<host>/<url path>` (a site path under `src/`
+goes to `_site/src/`). Routes: path literals in the rebuilt sources plus the scripts no source map covers,
+static files left out; **never visited** = no visited path matches (`:id`, `{id}`, `${…}` match one segment; a route
+ending in `/` is a prefix). Sinks (same files; ≤ 20 per kind per file):
+`dangerouslySetInnerHTML`, `innerHTML`/`outerHTML =`/`insertAdjacentHTML`/`document.write`,
+`postMessage(…, '*')`, origin checks with `indexOf`/`includes`/`startsWith`/`endsWith`/`match`,
+`eval(`/`new Function(`, `location =` from search/hash/param/redirect-like input; generated/internal
+API client folders (`*-internal-client`, `*api*-client`, `generated/`, `openapi/`, `swagger/`).
+A refusal prints `bounty-guard: REFUSED GET <url> — <reason> (this is the guard, not the target)`
+and is recorded; `automation-forbidden` stops the run (exit 6).
+Outputs: `recon/js.json` `{"ts","program","hosts":{host:{"scripts","chunks","fetched","maps","sources",
+"routes","never_visited":[…],"refused":[{"url","reason"}],"failed":[{"url","status"}]}},
+"skipped":[…],"sinks":[{"host","sink","file","line","snippet"}],"clients":[{"host","path"}]}` and
+`js/report.txt`. Exit: 0; 1 nothing fetched; 6; 64; 130 (`recon stop`, partial results kept).
+In the list (§10.3) every row has `"js_never_visited": int` (0 without a `recon js`); the app does
+not show it yet (Frontender). The copilot may run `recon js` with a per-run approval
+(hunter/.claude/settings.json `ask`) and uses the vendored `reverse-engineering` skill
+(`hunter/.claude/skills/reverse-engineering/`, sources in its VENDORED.md).
 
 ### 10.5 Change kind `program-closed`
 `programs changes` adds `program-closed` when `status` goes from open to suspended/closed (and

@@ -173,19 +173,19 @@ def _flow_handle(cfg, handle):
     return h
 
 
-def flows(handle=None, tail=50, as_json=False, out=sys.stdout):
-    """The guard's flow log of one program (CONTRACTS §5), read with docker exec."""
+def flow_records(handle=None, tail=None):
+    """(handle, records) of one program's flow log (CONTRACTS §5), read with docker exec, without
+    your browser's third-party traffic (§3.7: it stays in the raw log and `flows export`)."""
     cfg = _cfg()
     if not running(cfg["container"]):
         raise BountyError("guard", "%s is not running (host/bounty guard start)" % cfg["container"], 5)
     h = _flow_handle(cfg, handle)
     if tail is not None and tail < 1:
         raise BountyError("usage", "--tail must be >= 1", 64)
-    # Your browser's third-party traffic (§3.7) stays in the raw log and `flows export`, not here;
-    # dropped before tail so --tail counts hunting flows. The Python check below is the real filter.
+    # dropped before tail so --tail counts hunting flows; the Python check below is the real filter
     script = ('cat "$1"/*.jsonl 2>/dev/null | grep -vF \'"category": "third-party"\''
               + (' | tail -n %d' % tail if tail else ""))
-    code, text, err = _docker(["exec", cfg["container"], "sh", "-c", script, "sh", "%s/flows/%s" % (VAR, h)])
+    _code, text, _err = _docker(["exec", cfg["container"], "sh", "-c", script, "sh", "%s/flows/%s" % (VAR, h)])
     recs = []
     for line in text.splitlines():
         try:
@@ -194,6 +194,12 @@ def flows(handle=None, tail=50, as_json=False, out=sys.stdout):
             continue
         if isinstance(r, dict) and r.get("category") != "third-party":
             recs.append(r)
+    return h, recs
+
+
+def flows(handle=None, tail=50, as_json=False, out=sys.stdout):
+    """The guard's flow log of one program (CONTRACTS §5)."""
+    h, recs = flow_records(handle, tail)
     if as_json:
         out.write(json.dumps(recs, indent=1, ensure_ascii=False) + "\n")
         return 0
