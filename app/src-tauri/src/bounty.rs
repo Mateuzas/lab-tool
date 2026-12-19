@@ -1325,9 +1325,54 @@ pub fn time_report(since_days: f64) -> Result<TimeReport, String> {
     bounty_json(&time_report_args(since_days)?, "time report")
 }
 
+/// A host name for `program scope approve|reject` (BE-39): lower-case labels, checked before anything
+/// is spawned, so nothing that looks like a flag or a path reaches the CLI.
+pub fn scope_host_ok(h: &str) -> bool {
+    (3..=253).contains(&h.len())
+        && h.contains('.')
+        && h.split('.').all(|l| (1..=63).contains(&l.len()) && !l.starts_with('-') && !l.ends_with('-')
+            && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+}
+
+/// `program scope --json` (CONTRACTS §2.2): suggestions with their quote/evidence, approvals with review flags.
+pub fn scope_suggestions(handle: &str) -> Result<Value, String> {
+    if !handle_ok(handle) {
+        return Err("Not a program handle.".into());
+    }
+    let repo = repo_dir()?;
+    run_json(&repo, &["program", "scope", "suggestions", "--handle", handle, "--json"], &[0]).map_err(err_text)
+}
+
+/// `program scope approve|reject HOST`: a key press in the app is the human's decision (the copilot
+/// can't press app keys), so the copilot marker is dropped from the child's environment.
+pub fn scope_decide(handle: &str, host: &str, approve: bool) -> Result<(), String> {
+    if !handle_ok(handle) || !scope_host_ok(host) {
+        return Err("Not a program handle or host name.".into());
+    }
+    let repo = repo_dir()?;
+    let verb = if approve { "approve" } else { "reject" };
+    let out = cli(&repo, "host/bounty", &["program", "scope", verb, host, "--handle", handle])
+        .env_remove("CLAUDECODE")
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let lines: Vec<String> = String::from_utf8_lossy(&out.stderr).lines().map(str::to_string).collect();
+    Err(usage_failure(out.status.code(), &lines, "program scope", out.status).1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scope_hosts_checked() {
+        assert!(scope_host_ok("search-bff.engel.example") && scope_host_ok("www.x.com"));
+        for bad in ["--handle", "x", "-a.x.com", "A.x.com", "x.com/path", "x..com", "x.com:8443", ""] {
+            assert!(!scope_host_ok(bad), "{bad:?}");
+        }
+    }
 
     fn change(handle: &str, kind: &str, detail: Value) -> ChangeEvent {
         ChangeEvent { ts: String::new(), handle: handle.into(), kind: kind.into(), detail: detail.as_object().unwrap().clone() }
