@@ -635,7 +635,7 @@ on the active-tools list, so the guard labels it **`tool:bounty-js`** (on the cl
 `claude`).
 `bounty-js` (container, hunter, `container/share/bounty/js_core.py` for the logic): one request at a
 time at the program's rps (2 when unset), through bounty-run's proxy, no redirects followed, ≤ 20 MB
-per file, ≤ 3000 files (`--limit`). Hosts are re-checked with the guard's matcher; others are listed,
+per file, ≤ 3000 files (`--limit`). Hosts are re-checked with the guard's matcher (approved scope additions included, `gp.read_profile`); others are listed,
 never sent. It fetches the seed scripts, parses each for a webpack chunk-filename function
 (`X.u=…` webpack 5, `return X.p+…` webpack 4; string/template concatenation of the id, `{map}[id]`
 and `({map}[id]||id)`; keys quoted or unquoted, numeric keys normalised: `8e3` = `8000`), joins the
