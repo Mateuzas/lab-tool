@@ -737,7 +737,8 @@ def refusal_body(reason, detail=""):
         "browse-human-only": "this host is approved for your own browsing only, not for tools or Claude",
         "browse-read-only": "this host is approved for browsing (GET/HEAD/OPTIONS) only",
     }.get(reason, reason)
-    return "bounty-guard refused: %s%s\n" % (text, (" (" + detail + ")") if detail else "")
+    return ("bounty-guard REFUSED (%s): this response is from the scope guard, not the target\n%s%s\n"
+            % (reason, text, (" (" + detail + ")") if detail else ""))
 
 
 # ---------------------------------------------------------------- rate limit

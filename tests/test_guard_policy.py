@@ -528,9 +528,11 @@ class RateLimit(unittest.TestCase):
 class Refusals(unittest.TestCase):
     def test_every_reason_has_text(self):
         for r in gp.REASONS:
-            body = gp.refusal_body(r)
-            self.assertTrue(body.startswith("bounty-guard refused: ") and body.endswith("\n"))
-            self.assertNotIn(r + ")", body)
+            first, text = gp.refusal_body(r).split("\n", 1)
+            self.assertEqual(first, "bounty-guard REFUSED (%s): this response is from the scope guard, "
+                                    "not the target" % r)
+            self.assertTrue(text.endswith("\n") and text.count("\n") == 1)
+            self.assertNotIn(r, text)          # a readable explanation, not the bare code
 
 
 if __name__ == "__main__":
