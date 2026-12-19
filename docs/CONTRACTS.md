@@ -160,7 +160,9 @@ connections close with their client connection, when the server closes them, or 
 without traffic (mitmproxy `tcp_timeout`). HTTP/1.1 only towards clients and servers (HTTP/2 off).
 
 ### 3.2 Refusal response
-`HTTP/1.1 403 Forbidden`, header `X-Bounty-Guard: refused; reason=<code>`, body one line of text.
+`HTTP/1.1 403 Forbidden`, header `X-Bounty-Guard: refused; reason=<code>`, body two lines of text:
+`bounty-guard REFUSED (<code>): this response is from the scope guard, not the target`, then the
+explanation (BE-36). The status stays 403 (browsers and Burp rely on it).
 Reason codes: `no-profile`, `host-mismatch`, `out-of-scope`, `not-in-scope`, `internal-address`,
 `rate-limited`, `automation-forbidden`.
 
@@ -325,6 +327,13 @@ with the proxy env and `X-Bounty-Actor` set (curl/httpx/katana/ffuf/nuclei get i
 header flags or `HTTP_PROXY` with a per-actor guard port if a tool can't add headers; Backender
 decides, documents it in the PR). With `--actor claude` and `automation: forbidden`, active tools
 (the list in `container/share/bounty/active-tools`) are refused with exit 6.
+While the command runs, `bounty-run` prints one stderr line per request of that run's actor the
+guard refused (read from the flow log, §5, by actor and the run's time window), and a count at the
+end if there were any (BE-36):
+`bounty-guard: REFUSED <METHOD> <url> — <reason> (this is the guard, not the target)` ·
+`bounty-guard: <N> request(s) refused by the guard`. Another client with the same actor in that
+window (e.g. Burp as `human`) is listed too. Not for login shells (`bash -l`) or the `bounty-*`
+helpers, which report refusals themselves. Exit code: the command's own.
 
 ## 7. Finding: `findings/<id>/finding.md` (draft)
 
