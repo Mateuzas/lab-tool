@@ -35,7 +35,7 @@ test: lint ## lint + all tests that need no target machine (lab must be connecte
 
 test-bounty: ## Bug bounty: unit tests + scope guard suite (local Docker only, as in CI)
 	python3 -B -m unittest discover -s bounty/tests -t .
-	python3 -B -m unittest tests/test_guard_policy.py
+	python3 -B -m unittest tests/test_guard_policy.py tests/test_burp_redact.py
 	tests/bounty-guard-test.sh
 
 test-target: ## kill switch + proxy tests against a spawned machine: make test-target TARGET=10.129.x.x

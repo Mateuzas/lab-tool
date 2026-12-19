@@ -599,6 +599,11 @@ A Claude Code project like `tutor/`, written by the Architect (CLAUDE.md, settin
 Claude reads the active profile, flows and work dir, drafts findings, and runs **target traffic
 only as** `docker exec kali-bounty bounty-run --actor claude -- <cmd>`, each command approved by
 the user. WebFetch/WebSearch, curl/wget/nc on the Mac, and Burp's send tools are denied.
+Burp's MCP is reached only through `host/burp_redact_mcp.py` (BE-35, stdio, stdlib): it relays to
+Burp's legacy SSE endpoint (`http://127.0.0.1:9876`, `BURP_MCP_URL` overrides), drops the send/config
+tools from `tools/list` and refuses calls to them, and redacts every `tools/call` text result
+(credential headers → `Name: [redacted]`, token-ish query/form/JSON values → `[redacted]`, JWTs →
+`[redacted-jwt]`). Non-text content, unexpected shapes and other result types are withheld as errors.
 Local, traffic-free commands the copilot may run without asking: `program show`, `recon list`,
 `ac status|candidates|results`, `finding list|new|evidence`, `time status`, `guard status`,
 `flows`, `programs list`. Denied: `recon map|exposures|passive`, `ac session|replay`,
