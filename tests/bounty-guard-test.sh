@@ -197,7 +197,7 @@ while True:
     data += c
 head = data.split(b"\r\n\r\n")[0].decode()
 print(head.split()[1], [l.split("reason=")[1] for l in head.split("\r\n") if "reason=" in l][0] if "reason=" in head else "")
-' 2>&1 | tail -1)
+' 2>&1 | grep -v '^bounty-guard: ' | tail -1)
 expect "$sni" "403 host-mismatch" "CONNECT target differs from SNI+Host"
 
 echo "== (f) internal addresses"
@@ -207,6 +207,22 @@ use test-acme-int
 expect "$(req human https://intranet.acme.test/f3)" "200 " "allowed once the profile lists 10.99.0.0/24"
 expect "$(req human https://10.99.0.10/f4)" "200 " "listed CIDR also allows the IP literal"
 use test-acme
+
+echo "== (f2) a refusal is identifiable from curl's output alone (BE-36)"
+first=$(body human https://intranet.acme.test/f5 | head -1)
+expect "$first" "bounty-guard REFUSED (internal-address): this response is from the scope guard, not the target" \
+  "refusal body: first line names the guard and the reason"
+err=$(docker exec "$C" bounty-run --actor human -- curl -sf -o /dev/null https://intranet.acme.test/f6 2>&1 >/dev/null); rc=$?
+case "$err" in
+  *"bounty-guard: REFUSED GET https://intranet.acme.test/f6 — internal-address (this is the guard, not the target)"*"bounty-guard: 1 request refused by the guard"*)
+    check ok "bounty-run prints a stderr line per refusal and a count";;
+  *) check bad "bounty-run prints a stderr line per refusal and a count (got: $err)";; esac
+expect "$rc" 22 "bounty-run keeps the command's exit code (curl -f on 403)"
+err=$(docker exec "$C" bounty-run --actor claude -- curl -s -o /dev/null https://intranet.acme.test/f7 2>&1 >/dev/null)
+case "$err" in *"REFUSED GET https://intranet.acme.test/f7 — internal-address"*) check ok "stderr refusal line for --actor claude";;
+  *) check bad "stderr refusal line for --actor claude (got: $err)";; esac
+err=$(docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null https://app.acme.test/f8 2>&1 >/dev/null)
+expect "$err" "" "no bounty-guard line for an allowed request"
 
 echo "== (g) nothing leaves except through the guard"
 out=$(docker exec "$C" bounty-run --actor human -- curl -s -m 5 --noproxy '*' -o /dev/null -w '%{http_code}' http://203.0.113.10/g1 2>&1)
@@ -323,7 +339,7 @@ for _ in range(60):
     if os.path.exists("/tmp/be33-go"):
         break
     time.sleep(0.5)
-get("/r5")' > "$WS/rebind.out" 2>&1 &
+get("/r5")' > "$WS/rebind.out" 2>"$WS/rebind.err" &
 pyp=$!
 for _ in $(seq 1 30); do [ -s "$WS/rebind.out" ] && break; sleep 0.5; done
 rebind_to "$NET"

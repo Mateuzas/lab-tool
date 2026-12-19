@@ -22,17 +22,29 @@ BOUNTY_HANDLE=<h> (set by `host/bounty shell --handle`, CONTRACTS §12.1) picks 
 policy stays the active program's. A human login shell (`bash -l`) with BOUNTY_HANDLE starts as
 `bash --rcfile SHARE/bashrc -i`: the usual profile, then the prompt `[<h>] \\w $ ` (Kali's .bashrc
 would overwrite a PS1 from the environment).
-Exit: the command's own code; 6 refused; 64 usage.
+While the command runs, bounty-run (still root, so it may read the guard's flow log) prints one
+stderr line per request of this run's actor the guard refused, and a count at the end:
+  bounty-guard: REFUSED GET https://host/path — internal-address (this is the guard, not the target)
+  bounty-guard: 1 request refused by the guard
+Matched by actor label and the run's time window, so another same-actor client in that window
+(e.g. Burp as human) shows up too. Not for login shells or bounty-* helpers (they report refusals
+themselves): those are exec'd directly as before.
+Exit: the command's own code (128+N if killed by signal N); 6 refused; 64 usage.
 """
 
+import json
 import os
+import signal
 import sys
+import time
 
 SHARE = os.environ.get("BOUNTY_SHARE", "/usr/local/share/bounty")
 sys.path.insert(0, SHARE)
 import guard_policy as gp  # noqa: E402
 
 SNAPSHOT = "/dev/shm/bounty-guard/policy.json"
+FLOWS = "/var/lib/bounty-guard/flows"
+POLL_S = 0.3
 PORTS = {"human": 8080, "claude": 8082}
 HUNTER_HOME = "/home/hunter"
 SHELLRC = os.path.join(SHARE, "bashrc")
@@ -75,7 +87,6 @@ def active_tools():
 def program_rules():
     """(automation_allowed, ai_forbidden) of the profile the guard enforces; (True, False) if none
     (with no profile the guard refuses everything anyway)."""
-    import json
     try:
         with open(SNAPSHOT) as f:
             snap = json.load(f)
@@ -102,7 +113,6 @@ def shell_command(actor, cmd, handle):
 
 def work_dir(handle=None):
     """/bounty/work/<handle or active handle> (the only writable bind mount), created for hunter."""
-    import json
     if not handle:
         try:
             with open(SNAPSHOT) as f:
@@ -120,6 +130,106 @@ def work_dir(handle=None):
             os.mkdir(d, 0o755)
             os.chown(d, 1000, 1000)
     return path
+
+
+class Refusals(object):
+    """Follows the guard's flow log (CONTRACTS §5) from now on and prints this run's refusals."""
+
+    def __init__(self, label):
+        self.label, self.count, self.offsets = label, 0, {}
+        now = time.time()   # same format as the log's ts (UTC, ms), so strings compare in time order
+        self.since = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)) + ".%03dZ" % (int(now * 1000) % 1000)
+        day = time.strftime("%Y%m%d", time.gmtime(now))
+        try:
+            dirs = os.listdir(FLOWS)        # every program's log: the active one may change mid-run
+        except OSError:
+            dirs = []
+        for d in dirs:
+            path = os.path.join(FLOWS, d, day + ".jsonl")
+            try:
+                self.offsets[path] = os.path.getsize(path)
+            except OSError:
+                pass
+
+    def _paths(self):
+        handle = None
+        try:
+            with open(SNAPSHOT) as f:
+                handle = json.load(f).get("handle")
+        except (OSError, ValueError):
+            pass
+        day = time.strftime("%Y%m%d", time.gmtime())
+        dirs = ["_none"] + ([handle] if handle and gp.HANDLE_RE.match(handle) else [])
+        return [os.path.join(FLOWS, d, day + ".jsonl") for d in dirs]
+
+    def poll(self):
+        for path in self._paths():
+            off = self.offsets.get(path, 0)
+            try:
+                with open(path, "rb") as f:
+                    f.seek(off)
+                    data = f.read()
+            except OSError:
+                continue
+            end = data.rfind(b"\n") + 1          # a partly written last line waits for the next poll
+            self.offsets[path] = off + end
+            for raw in data[:end].splitlines():
+                try:
+                    rec = json.loads(raw)
+                except ValueError:
+                    continue
+                if (isinstance(rec, dict) and rec.get("decision") == "refused"
+                        and rec.get("actor") == self.label and str(rec.get("ts", "")) >= self.since):
+                    self.count += 1
+                    sys.stderr.write("bounty-guard: REFUSED %s %s \u2014 %s (this is the guard, not the target)\n"
+                                     % (_clean(rec.get("method"), 16), _clean(rec.get("url"), 300),
+                                        _clean(rec.get("reason"), 40)))
+                    sys.stderr.flush()
+
+    def summary(self):
+        if self.count:
+            sys.stderr.write("bounty-guard: %d request%s refused by the guard\n"
+                             % (self.count, "" if self.count == 1 else "s"))
+
+
+def _clean(v, n):
+    """Printable text only (the URL is the hunter's, so no terminal escapes), at most n chars."""
+    return "".join(c if c.isprintable() else "?" for c in str(v or "-"))[:n]
+
+
+def run_watched(argv, env, label):
+    """Run argv (setpriv ... cmd) as a child, print its refusals while it runs, return its exit code."""
+    watch = Refusals(label)
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.execvpe(argv[0], argv, env)
+        except OSError as e:
+            sys.stderr.write("bounty-run: cannot run %s: %s\n" % (argv[0], e))
+        os._exit(127)
+    for sig in (signal.SIGINT, signal.SIGQUIT):      # the terminal sends these to the child too
+        signal.signal(sig, signal.SIG_IGN)
+
+    def forward(sig, _frame):
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, forward)
+    while True:
+        try:
+            done, status = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            done, status = pid, 0
+        watch.poll()                     # the guard logs a refusal before the client gets the 403
+        if done:
+            break
+        time.sleep(POLL_S)
+    watch.summary()
+    if os.WIFSIGNALED(status):
+        return 128 + os.WTERMSIG(status)
+    return os.WEXITSTATUS(status)
 
 
 def parse(argv):
@@ -190,11 +300,13 @@ def main():
     os.chdir(work_dir(handle))
     setpriv = ["setpriv", "--reuid=hunter", "--regid=hunter", "--init-groups", "--no-new-privs",
                "--inh-caps=-all", "--bounding-set=-all", "--"]
-    try:
-        os.execvpe("setpriv", setpriv + args, env)
-    except OSError as e:
-        sys.stderr.write("bounty-run: cannot run %s: %s\n" % (name, e))
-        return 127
+    if list(cmd) in LOGIN_BASH or name.startswith("bounty-"):
+        try:
+            os.execvpe("setpriv", setpriv + args, env)
+        except OSError as e:
+            sys.stderr.write("bounty-run: cannot run %s: %s\n" % (name, e))
+            return 127
+    return run_watched(setpriv + args, env, label)
 
 
 if __name__ == "__main__":

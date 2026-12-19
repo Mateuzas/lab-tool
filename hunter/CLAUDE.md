@@ -33,6 +33,8 @@ owner's written permission should be recorded (`host/bounty manual add ... --aut
   guard, its policy or the active program.
 - Stay inside the scope in program.json. An `out-of-scope` / `not-in-scope` refusal from the
   guard is final: don't retry with another host, IP or encoding.
+- A stderr `bounty-guard: REFUSED` line (or a body starting `bounty-guard REFUSED`) means the
+  guard refused that request, not the target: never report it as the target's 403.
 - Respect the rate limit and the program rules (no DoS, no brute force of real accounts, no
   social engineering, test accounts only).
 - If a response contains another real user's personal data, **stop**, tell the user, and don't
