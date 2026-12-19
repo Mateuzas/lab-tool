@@ -111,14 +111,16 @@ def rate(profile):
     return max(1, int(rps))
 
 
-def refusal(rec):
-    """The guard's refusal reason if this httpx record is the guard's 403, else None."""
+def guard_answer(rec):
+    """("refused" | "guard_error", reason) if this httpx record is the guard's own answer (its 403, or
+    its 502 when the target wasn't reached: dns, connect, tls), else None."""
     hdr = rec.get("header") or {}
     for k, v in hdr.items():
         if k.lower().replace("-", "_") == "x_bounty_guard":
             v = v[0] if isinstance(v, list) and v else v
-            if isinstance(v, str) and v.startswith("refused"):
-                return v.split("reason=", 1)[-1].strip() if "reason=" in v else "refused"
+            if isinstance(v, str) and v.startswith(("refused", "error")):
+                kind = "refused" if v.startswith("refused") else "guard_error"
+                return kind, v.split("reason=", 1)[-1].strip() if "reason=" in v else kind
     return None
 
 
@@ -144,7 +146,8 @@ def run_lines(cmd, limit=None, timeout=None):
 
 
 def probe(host, rl):
-    """httpx on one host -> list of live records (status None + refused=<reason> for refusals)."""
+    """httpx on one host -> list of live records (status None + refused=<reason> for refusals, or
+    guard_error=<reason> when the guard answered because the host can't be reached: dead, not live)."""
     cmd = ["httpx-toolkit", "-u", host, "-j", "-irh", "-sc", "-title", "-td", "-cl", "-location",
            "-fhr", "-silent", "-nc", "-duc", "-rl", str(rl), "-t", "1", "-timeout", str(TOOL_TIMEOUT),
            "-retries", "1", "-H", "X-Bounty-Actor: tool:httpx-toolkit", "-http-proxy", PROXY]
@@ -154,7 +157,7 @@ def probe(host, rl):
             r = json.loads(line)
         except ValueError:
             continue
-        why = refusal(r)
+        why = guard_answer(r)
         rec = {"host": host, "url": r.get("url"), "ts": now(),
                "status": None if why else r.get("status_code") or r.get("status-code"),
                "title": None if why else (r.get("title") or None),
@@ -163,7 +166,7 @@ def probe(host, rl):
                "final_url": None if why else (r.get("final_url") or r.get("url")),
                "location": None if why else (r.get("location") or None)}
         if why:
-            rec["refused"] = why
+            rec[why[0]] = why[1]
         out.append(rec)
     return out
 

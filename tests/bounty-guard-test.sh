@@ -126,7 +126,7 @@ BOUNTY_GUARD_ADD_HOSTS=""
 for n in app.acme.test deep.app.acme.test acme.test community.acme.test legacy.acme.test other.test shop.other.test unrelated.test whoami.recon.test; do
   BOUNTY_GUARD_ADD_HOSTS="$BOUNTY_GUARD_ADD_HOSTS $n:203.0.113.10"
 done
-export BOUNTY_GUARD_ADD_HOSTS="$BOUNTY_GUARD_ADD_HOSTS intranet.acme.test:10.99.0.10 meta.acme.test:169.254.169.254 intranet.unrelated.test:10.99.0.10"
+export BOUNTY_GUARD_ADD_HOSTS="$BOUNTY_GUARD_ADD_HOSTS notls.acme.test:203.0.113.10 intranet.acme.test:10.99.0.10 meta.acme.test:169.254.169.254 intranet.unrelated.test:10.99.0.10"
 host/bounty guard start || { echo "guard start failed"; docker logs "$C" | tail; exit 1; }
 docker network connect --ip 203.0.113.2 "$NET" "$C"
 docker network connect --ip 10.99.0.2 "$NETI" "$C"
@@ -223,6 +223,21 @@ case "$err" in *"REFUSED GET https://intranet.acme.test/f7 — internal-address"
   *) check bad "stderr refusal line for --actor claude (got: $err)";; esac
 err=$(docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null https://app.acme.test/f8 2>&1 >/dev/null)
 expect "$err" "" "no bounty-guard line for an allowed request"
+
+echo "== (f3) responses the guard makes itself carry its marker and are logged (BE-40, BE-28)"
+# gone.acme.test has no address; app.acme.test:81 has no listener; notls.acme.test is not on the certificate.
+for c in "https://gone.acme.test/f9 dns" "http://app.acme.test:81/f10 connect" "https://notls.acme.test/f11 tls"; do
+  read -r u why <<<"$c"
+  out=$(docker exec "$C" bounty-run --actor human -- curl -s -m 20 -w '\n%{http_code} %header{x-bounty-guard}' "$u" 2>"$WS/ge.err")
+  expect "$(echo "$out" | head -1) | $(echo "$out" | tail -1)" \
+    "bounty-guard ERROR ($why): this response is from the scope guard, not the target | 502 error; reason=$why" \
+    "$why: 502 with X-Bounty-Guard: error and the body line"
+  grep -q "bounty-guard: ERROR GET $u — $why (this is the guard, not the target)" "$WS/ge.err" \
+    && check ok "$why: bounty-run prints the guard's error line" || check bad "$why: bounty-run prints the guard's error line ($(cat "$WS/ge.err"))"
+  sleep 0.5
+  got=$(flows test-acme | python3 -c 'import json,sys; print([(r["decision"], r.get("guard_error"), bool(r.get("error"))) for r in map(json.loads, filter(str.strip, sys.stdin)) if r["url"]==sys.argv[1]])' "$u")
+  expect "$got" "[('allowed', '$why', True)]" "$why: flow-log record with guard_error and the error text"
+done
 
 echo "== (g) nothing leaves except through the guard"
 out=$(docker exec "$C" bounty-run --actor human -- curl -s -m 5 --noproxy '*' -o /dev/null -w '%{http_code}' http://203.0.113.10/g1 2>&1)
@@ -541,13 +556,15 @@ cat > "$WS/work/test-acme/recon/hosts.jsonl" <<'EOF'
 {"host": "app.acme.test", "scope": "in-scope", "resolves": true, "first_seen": "2026-11-01T00:00:00Z"}
 {"host": "community.acme.test", "scope": "out-of-scope", "resolves": true, "first_seen": "2026-11-01T00:00:00Z"}
 {"host": "unrelated.test", "scope": "in-scope", "resolves": true, "first_seen": "2026-11-01T00:00:00Z"}
+{"host": "gone.acme.test", "scope": "in-scope", "resolves": true, "first_seen": "2026-11-01T00:00:00Z"}
 EOF
 before=$(flows test-acme | wc -l)
 host/bounty recon map >"$WS/map.out" 2>"$WS/map.err"; rc=$?
 expect "$rc" 0 "recon map exits 0"
-grep -q "bounty: progress: 3/3 done" "$WS/map.err" && check ok "recon map streams progress" || check bad "recon map streams progress ($(tail -2 "$WS/map.err"))"
-got=$(python3 -c 'import json,sys; print(sorted({json.loads(l)["host"] for l in open(sys.argv[1]) if l.strip()}))' "$WS/work/test-acme/recon/live.jsonl" 2>/dev/null)
-expect "$got" "['acme.test', 'app.acme.test', 'other.test']" "mapped: scope entries + in-scope resolving hosts; never out-of-scope or guard-refused names"
+grep -q "bounty: progress: 4/4 done" "$WS/map.err" && check ok "recon map streams progress" || check bad "recon map streams progress ($(tail -2 "$WS/map.err"))"
+got=$(python3 -c 'import json,sys; print(sorted({(r["host"], r.get("guard_error")) for r in map(json.loads, open(sys.argv[1])) if r}))' "$WS/work/test-acme/recon/live.jsonl" 2>/dev/null)
+expect "$got" "[('acme.test', None), ('app.acme.test', None), ('gone.acme.test', 'dns'), ('other.test', None)]" \
+  "mapped: scope entries + in-scope resolving hosts (gone.acme.test only answered by the guard: guard_error dns); never out-of-scope or guard-refused names"
 got=$(python3 -c 'import json,sys; print(sorted({r["status"] for r in map(json.loads, open(sys.argv[1])) if r["host"]=="app.acme.test"}))' "$WS/work/test-acme/recon/live.jsonl" 2>/dev/null)
 expect "$got" "[200]" "httpx result recorded for app.acme.test"
 [ -s "$WS/work/test-acme/recon/urls.jsonl" ] && check ok "katana URLs recorded" || check bad "katana URLs recorded"
@@ -561,6 +578,8 @@ n=$(echo "$new" | python3 -c 'import json,sys; print(sum(1 for l in sys.stdin if
 expect "$n" 0 "map sent nothing towards out-of-scope / not-in-scope names"
 got=$(host/bounty recon list test-acme --json | jget '[(r["host"], r["live"]) for r in d if r["host"]=="app.acme.test"]')
 expect "$got" "[('app.acme.test', True)]" "recon list shows the mapped host as live"
+got=$(host/bounty recon list test-acme --json | jget '[(r["live"], r["status"]) for r in d if r["host"]=="gone.acme.test"]')
+expect "$got" "[(False, None)]" "a host only the guard answered for (dns error 502) is dead, not live (BE-40)"
 host/bounty recon map >"$WS/map2.out" 2>&1; rc=$?
 grep -q "nothing new to map" "$WS/map2.out" && [ "$rc" = 0 ] && check ok "a second map skips hosts mapped in the last 7 days (resume)" || check bad "a second map skips hosts mapped in the last 7 days (rc $rc: $(tail -1 "$WS/map2.out"))"
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["hosts"] else 1)' "$WS/work/test-acme/recon/map-order.json" \
@@ -687,6 +706,7 @@ use test-acme
 for pth in static/js/runtime.js static/js/main.js visited; do
   docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null "https://app.acme.test/rjs/$pth"
 done
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null "https://acme.test/vite/assets/boot.js"
 sleep 1
 before=$(flows test-acme | wc -l)
 env -u CLAUDECODE host/bounty recon js >"$WS/js.out" 2>"$WS/js.err"; rc=$?
@@ -696,6 +716,12 @@ J="$WS/work/test-acme/js/app.acme.test"
   && check ok "both chunks fetched (8e3 key = chunk 8000)" || check bad "both chunks fetched (8e3 key = chunk 8000) ($(ls -R "$J" 2>&1 | head -20))"
 [ -s "$J/src/app/src/App.jsx" ] && [ -s "$J/src/escape.js" ] && [ ! -e "$WS/work/test-acme/escape.js" ] \
   && check ok "source tree rebuilt from sourcesContent, paths kept inside src/" || check bad "source tree rebuilt from sourcesContent, paths kept inside src/"
+V="$WS/work/test-acme/js/acme.test/vite/assets"
+missing=$(for f in index-D1 vendor-B1 shared-S1 Lazy-L1 Dash-D1 Chart-C1 worker-W1; do [ -s "$V/$f.js" ] || echo "$f"; done
+  for f in remoteEntry __federation_expose_Button-k9; do [ -s "$J/vite/remote/$f.js" ] || echo "$f"; done)
+expect "$missing" "" "Vite app followed: module entry + modulepreload from the page, import/export, import(), preload deps, new URL(), federation remote + its exposed module"
+got=$(python3 -c 'import json,sys; print("https://community.acme.test/remoteEntry.js" in json.load(open(sys.argv[1]))["skipped"])' "$WS/work/test-acme/recon/js.json" 2>&1)
+expect "$got" "True" "an out-of-scope federation remote is listed as skipped, never fetched"
 grep -q "bounty-guard: REFUSED GET https://other.test/maps/runtime.js.map" "$WS/js.err" \
   && check ok "a refused fetch is reported as the guard's" || check bad "a refused fetch is reported as the guard's ($(tail -3 "$WS/js.err"))"
 got=$(python3 -c 'import json,sys; hs=json.load(open(sys.argv[1]))["hosts"]; nv=hs["app.acme.test"]["never_visited"]; print(all(r in nv for r in ("/api/v1/secret-admin","/api/v1/hidden","/rjs/chunk-route","/rjs/big-chunk")), "/rjs/visited" in nv, [r["reason"] for h in hs.values() for r in h["refused"]])' "$WS/work/test-acme/recon/js.json" 2>&1)

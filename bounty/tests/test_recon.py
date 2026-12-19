@@ -247,6 +247,20 @@ def _bounty_map():
     return m
 
 
+class GuardAnswers(Base):
+    def test_guard_error_is_dead_not_live(self):
+        bm = _bounty_map()
+        hdr = lambda v: {"header": {"x_bounty_guard": v}, "status_code": 502}  # noqa: E731
+        self.assertEqual(bm.guard_answer(hdr("error; reason=dns")), ("guard_error", "dns"))
+        self.assertEqual(bm.guard_answer(hdr(["refused; reason=out-of-scope"])), ("refused", "out-of-scope"))
+        self.assertIsNone(bm.guard_answer({"header": {"server": "nginx"}, "status_code": 502}))
+        self.put("hosts.jsonl", [{"host": "gone.acme.test", "scope": "in-scope", "resolves": True}])
+        self.put("live.jsonl", [{"host": "gone.acme.test", "url": "https://gone.acme.test", "status": None,
+                                 "guard_error": "dns"}])
+        self.put("mapped.json", {"hosts": {"gone.acme.test": "x"}})
+        self.assertEqual([(r["live"], r["status"]) for r in recon.rows(self.ws, "test-acme")], [(False, None)])
+
+
 class MapOrder(unittest.TestCase):
     def test_interest_order_then_skip_fresh(self):
         bm = _bounty_map()

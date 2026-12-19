@@ -595,5 +595,19 @@ class ScopeAdditions(unittest.TestCase):
         self.assertEqual(decide(p, "community.acme.com").reason, "out-of-scope")
 
 
+class GuardErrors(unittest.TestCase):
+    def test_body_and_reason(self):
+        self.assertEqual(gp.error_body("dns", "cannot resolve x.acme.com").split("\n")[0],
+                         "bounty-guard ERROR (dns): this response is from the scope guard, not the target")
+        for msg, want in (("bounty-guard refused upstream connection: dns", "dns"),
+                          ("bounty-guard refused upstream connection: out-of-scope", "connect"),
+                          ("[Errno 111] Connect call failed ('203.0.113.10', 81)", "connect"),
+                          ("TLS verification failed: hostname mismatch", "tls"),
+                          ("certificate verify failed", "tls"),
+                          ("Server disconnected.", "upstream"),
+                          ("Client disconnected.", None), ("Connection killed.", None)):
+            self.assertEqual(gp.guard_error_reason(msg), want, msg)
+
+
 if __name__ == "__main__":
     unittest.main()

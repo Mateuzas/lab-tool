@@ -813,6 +813,27 @@ def refusal_body(reason, detail=""):
             % (reason, text, (" (" + detail + ")") if detail else ""))
 
 
+
+def error_body(reason, detail=""):
+    """Body of a response the guard itself makes because the target could not be reached (§3.2)."""
+    return ("bounty-guard ERROR (%s): this response is from the scope guard, not the target\n%s\n"
+            % (reason, detail or "the target was not reached"))
+
+
+def guard_error_reason(msg):
+    """dns | tls | connect | upstream for a mitmproxy flow error the client gets a guard-made answer
+    for; None for client-side ends (the client went away, nothing is sent to it)."""
+    m = str(msg or "").lower()
+    if "client disconnected" in m or "killed" in m:
+        return None
+    if "connection: dns" in m or "no checked address" in m or "name or service" in m or "getaddrinfo" in m:
+        return "dns"
+    if re.search(r"tls|ssl|certificate", m):
+        return "tls"
+    if re.search(r"\bconnect|refused|unreachable|timed out|timeout|no route|errno", m):
+        return "connect"
+    return "upstream"
+
 # ---------------------------------------------------------------- rate limit
 
 class RateLimiter(object):

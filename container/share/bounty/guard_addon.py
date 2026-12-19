@@ -31,6 +31,8 @@ import guard_policy as gp  # noqa: E402
 
 from mitmproxy import http  # noqa: E402
 from mitmproxy import io as mio  # noqa: E402
+from mitmproxy.net.http import http1  # noqa: E402
+from mitmproxy.proxy.layers.http import _http1  # noqa: E402
 
 SNAPSHOT = os.environ.get("BOUNTY_SNAPSHOT", "/dev/shm/bounty-guard/policy.json")
 RUN_DIR = os.environ.get("BOUNTY_RUN_DIR", "/dev/shm/bounty-guard-run")
@@ -56,6 +58,23 @@ def write_json_atomic(path, obj):
     os.replace(tmp, path)
 
 
+def _error_response(status, reason, detail=""):
+    return http.Response.make(status, gp.error_body(reason, detail).encode(),
+                              {"X-Bounty-Guard": "error; reason=%s" % reason,
+                               "Content-Type": "text/plain; charset=utf-8", "Connection": "close"})
+
+
+def _mitm_error_response(status_code, message=""):
+    """mitmproxy's own error answers (upstream connect/TLS failure, server_connect refusal) carry the
+    guard's marker, so no tool reads them as the target's 502 (CONTRACTS §3.2).
+    shortcut: replaces a private mitmproxy helper (12.x); re-check on a mitmproxy upgrade (guard suite)."""
+    reason = "request" if status_code < 500 else (gp.guard_error_reason(message) or "upstream")
+    return http1.assemble_response(_error_response(status_code, reason, message))
+
+
+_http1.make_error_response = _mitm_error_response
+
+
 def _hdr_bytes(headers):
     return sum(len(k) + len(v) + 4 for k, v in headers.items(multi=True))
 
@@ -70,7 +89,7 @@ class Tunnel(object):
 class BountyGuard(object):
     def __init__(self):
         self.policy = None
-        self.error = None
+        self.policy_error = None   # not self.error: that would hide the `error` hook from mitmproxy (BE-28)
         self.handle = None
         self.generation = None
         self.snap_sig = None
@@ -123,7 +142,7 @@ class BountyGuard(object):
                 error = e.message
             except Exception as e:  # unreadable snapshot: refuse everything, say why
                 error = "cannot read policy snapshot: %s: %s" % (type(e).__name__, e)
-        self.policy, self.error, self.handle, self.generation = policy, error, handle, gen
+        self.policy, self.policy_error, self.handle, self.generation = policy, error, handle, gen
         if policy is not None:
             self.target_bucket = gp.RateLimiter(policy.rps)
             self.human_bucket = gp.RateLimiter(policy.rps, burst=gp.HUMAN_BURST)
@@ -159,8 +178,8 @@ class BountyGuard(object):
         st = {
             "pid": os.getpid(), "started_at": self.started_at, "updated_at": now_iso(False),
             "generation": self.generation, "program": self.handle,
-            "status": "active" if self.policy else ("error" if self.error else "no-profile"),
-            "error": self.error, "log_error": self.log_error, "egress_ip": self.egress_ip, "egress_error": self.egress_error,
+            "status": "active" if self.policy else ("error" if self.policy_error else "no-profile"),
+            "error": self.policy_error, "log_error": self.log_error, "egress_ip": self.egress_ip, "egress_error": self.egress_error,
             "counts": dict(self.counts), "last_refusals": list(self.last_refusals),
             "policy": self.policy.describe() if self.policy else None,
         }
@@ -274,14 +293,12 @@ class BountyGuard(object):
         if d.allowed and (gp.norm_host(req.host) != d.host or (tunnel is not None and tunnel.port != req.port)):
             d = gp.Decision(False, "host-mismatch", d.category, d.host)
         if not d.allowed:
-            detail = self.error if (d.reason == "no-profile" and self.error) else ""
+            detail = self.policy_error if (d.reason == "no-profile" and self.policy_error) else ""
             return self._refuse(flow, meta, d.reason, detail)
         ips = await self._resolve(d.host, req.port)
         if ips is None:
-            meta["decision"], meta["reason"] = "allowed", None
-            meta["error"] = "dns"
-            flow.response = http.Response.make(502, b"bounty-guard: cannot resolve host\n",
-                                               {"Content-Type": "text/plain"})
+            meta["error"] = meta["guard_error"] = "dns"
+            flow.response = _error_response(502, "dns", "cannot resolve %s" % d.host)
             return
         # A reused connection may be pinned to an address checked under an earlier policy: check those too.
         live = [ip for h, ip in self.live.values() if h == d.host and ip not in ips]
@@ -352,6 +369,10 @@ class BountyGuard(object):
         self._log(flow)
 
     def error(self, flow):
+        meta = flow.metadata.get("bounty")
+        if meta is not None and flow.response is None and flow.error:
+            # mitmproxy answers the client itself (_mitm_error_response); log it as the guard's.
+            meta["guard_error"] = gp.guard_error_reason(flow.error.msg)
         self._log(flow)
 
     # ------------------------------------------------------------------ flow log (CONTRACTS §5)
@@ -388,6 +409,8 @@ class BountyGuard(object):
             rec["error"] = str(flow.error.msg)[:200]
         elif meta.get("error"):
             rec["error"] = meta["error"]
+        if meta.get("guard_error"):
+            rec["guard_error"] = meta["guard_error"]
         if rec["decision"] == "refused":
             self.counts["refused"] += 1
             self.last_refusals.append({"ts": rec["ts"], "reason": rec["reason"], "actor": rec["actor"],
