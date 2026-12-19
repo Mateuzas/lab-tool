@@ -170,9 +170,13 @@ On demand only; works for the active program. Sessions live in the container's m
 and are gone after a restart.
 
 ```
-# 1. Paste each account's session headers (from Burp) on stdin; never as arguments.
+# 1. Log in as A and as B through the guard (Burp's browser and its incognito window), open one
+#    page each that shows the account, then take each session from what the guard saw:
+host/bounty ac session a --from-flows --identify alice@example.com   # also becomes A's marker
+host/bounty ac session b --from-flows --identify bob@example.com
+#    or paste one on stdin (never as arguments): header lines, a "Copy as cURL" or a raw request.
+#    Only Cookie, Authorization and X-…-Token headers are kept; the rest is dropped.
 pbpaste | host/bounty ac session a --marker alice@example.com --marker 100234
-pbpaste | host/bounty ac session b
 host/bounty ac status                 # header names and marker counts only, never values
 
 # 2. Browse as A through the guard (Burp). Then list what can be replayed:
@@ -188,7 +192,8 @@ host/bounty ac results
 
 | Command | Does |
 |---|---|
-| `ac session a\|b [--marker TEXT]... [--clear]` | set or forget an account's session; markers are text only A's data contains |
+| `ac session a\|b [--marker TEXT]... [--clear]` | set (from stdin) or forget an account's session; markers are text only A's data contains |
+| `ac session a\|b --from-flows --identify TEXT` | take the session from your newest request (last 24 h) whose answer shows TEXT; never another account's session |
 | `ac status [--json]` | which sessions are set |
 | `ac candidates [--since HOURS] [--limit N] [--json]` | A's 2xx in-scope requests (static files skipped); `safe` = GET/HEAD/OPTIONS |
 | `ac replay ID... [--unsafe ID]...` | replay through the guard as `tool:ac-check`; non-safe methods refused unless `--unsafe` |
@@ -198,6 +203,12 @@ Verdicts per variant: `blocked`, `leak` (a marker appeared), `same-as-a` (≥ 0.
 `a-data` (A's ids or emails appear), `differs`, `refused`, `error`. A row marked **CHECK**
 (`likely-broken-access`) means B got A's data and no-session didn't; `public` means both did.
 Every CHECK is a hint: repeat it as B in Burp and compare the data before you report anything.
+`expired?` after B's verdict (and on `ac status`) means B got 401 or a login page where A's request
+worked: B's session has probably run out, so take it again (`b` in the app, or `--from-flows`).
+
+In the app (`v`): **`a`** / **`b`** take A's / B's latest session (the email is asked once per
+program; Shift-`A`/`B` changes it), **`1`** / **`2`** paste one. After logging in both accounts,
+`a` then `b` is all the setup.
 Results (`work/<h>/ac/results.jsonl`) contain no bodies or header values.
 
 ### Manual targets
@@ -284,7 +295,8 @@ memory-only state does not survive:
 
 - **The guard comes back with no program**: everything is refused (`no-profile`), and the header
   shows that. Press **`u`** on the program again (or `program use` from the CLI).
-- **Access-control sessions are gone**: run `ac session a` / `ac session b` again.
+- **Access-control sessions are gone**: log in again and press `a` / `b` in the access check
+  (or `ac session a --from-flows --identify …`).
 - Flows, the guard CA, hunter's home and everything under `workspace/` are kept.
 
 After `make build` or pulling changes to `container/`: `guard start` (or `u`) recreates
