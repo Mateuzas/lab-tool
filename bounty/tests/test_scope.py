@@ -71,7 +71,7 @@ class Suggestions(unittest.TestCase):
         os.makedirs(os.path.join(self.ws, "programs", "test-acme"))
         self.write(prof(
             [{"type": "wildcard", "value": "*.shop.x.com", "description":
-              "The API endpoints under search-bff.x.com/api/* are in scope too. Mail security@mail.x.com."},
+              "The API endpoints under `search-bff.x.com/api/*` are in scope too. Mail security@mail.x.com."},
              {"type": "domain", "value": "x.com", "description": "See www.intigriti.com, app.js and 10.0.0.1."}],
             [{"type": "domain", "value": "legacy.x.com"}],
             text="Do not test legacy.x.com. Our login is at https://login.x.com/ and docs at a.shop.x.com."))

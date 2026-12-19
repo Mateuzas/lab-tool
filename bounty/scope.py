@@ -40,7 +40,7 @@ FILE_EXTS = frozenset(("js", "mjs", "json", "html", "htm", "php", "asp", "aspx",
                        "env", "git", "sql", "py", "rb", "sh", "exe", "mov", "csv", "log", "ini", "conf"))
 # A host (optionally :port and a path) not preceded by '@' (email) or part of a longer word.
 _MENTION = re.compile(r"(?<![\w@.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})(?![\w@-])"
-                      r"(:\d{1,5})?(/[^\s)\]\"'<>,;]*)?", re.I)
+                      r"(:\d{1,5})?(/[^\s)\]\"'`<>,;]*)?", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 REDIRECTS = (301, 302, 303, 307, 308)
 
