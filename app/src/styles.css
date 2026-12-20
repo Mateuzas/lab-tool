@@ -709,7 +709,7 @@ tr.join .total .tbar {
 .programs .pg-work[aria-disabled="true"]:active { transform: none; }
 .pg-guard {
   display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-width: 0;
-  color: var(--ink-soft); font-variant-numeric: tabular-nums;
+  color: var(--ink-soft); font-variant-numeric: tabular-nums; overflow: hidden;
 }
 .pg-guard .g-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .pg-guard .g-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--rule); }
@@ -723,12 +723,15 @@ tr.join .total .tbar {
 .pg-guard[data-state="error"] .g-dot { background: var(--stop); }
 @keyframes g-pulse { 50% { opacity: 0.3; } }
 @media (prefers-reduced-motion: reduce) { .pg-guard .g-dot { animation: none !important; } }
-.pg-guard .g-ref {
-  flex: none; padding: 1px 7px; border-radius: 999px; font-size: 0.82em; font-weight: 700;
+.pg-guard .g-ref, .pg-guard .g-drop {   /* shrink, never spill onto the next button in a narrow window */
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 7px; border-radius: 999px; font-size: 0.82em; font-weight: 700;
   color: var(--stop); border: 1px solid color-mix(in srgb, var(--stop) 45%, transparent);
 }
-.pg-guard .g-ref[hidden] { display: none; }
+.pg-guard .g-ref[hidden], .pg-guard .g-drop[hidden] { display: none; }
 .pg-guard .g-ref.fresh { background: var(--stop); color: #fff; border-color: var(--stop); }
+/* BE-41: your requests the guard dropped (rate limit, its own errors): amber, not red; nothing was out of scope. */
+.pg-guard .g-drop { color: var(--wait); border-color: color-mix(in srgb, var(--wait) 50%, transparent); }
+.pg-guard .g-drop.fresh { background: var(--wait); color: #fff; border-color: var(--wait); }
 .pg-refusals {
   position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: min(560px, 90vw);
   border: 1px solid var(--hair); border-radius: 8px; background: var(--field);
@@ -746,7 +749,7 @@ tr.join .total .tbar {
 .pg-refusals .why { color: var(--stop); white-space: nowrap; }
 .pg-guard-line { margin: -4px 0 0; color: var(--ink); }
 .pg-guard-line[hidden] { display: none; }
-.pg-guard-line[data-kind="confirm"] { padding: 6px 10px; border-left: 3px solid var(--wait); background: color-mix(in srgb, var(--wait) 8%, var(--field)); border-radius: 4px; }
+.pg-guard-line[data-kind="confirm"], .pg-guard-line[data-kind="drop"] { padding: 6px 10px; border-left: 3px solid var(--wait); background: color-mix(in srgb, var(--wait) 8%, var(--field)); border-radius: 4px; }
 .pg-guard-line[data-kind="error"] { color: var(--stop); }
 .pg-table tr.active > td:first-child { box-shadow: inset 4px 0 0 var(--go); }
 .pg-live {
@@ -888,8 +891,12 @@ tr.join .total .tbar {
 .lh-gaps .g-why q { color: var(--ink); font-style: italic; }
 .lh-gaps .g-src { justify-self: end; }
 .lh-gaps .g-src.review { color: var(--stop); border-color: color-mix(in srgb, var(--stop) 40%, var(--field)); font-weight: 700; }
-.lh-gaps-line { margin: 6px 0 0; color: var(--ink-soft); }
+.lh-gaps-line { position: sticky; bottom: -8px; margin: 6px 0 0; color: var(--ink-soft); background: var(--field); }   /* stays in view while the list scrolls */
 .lh-gaps-line[data-kind="error"] { color: var(--stop); }
+/* BE-41: which host a / d just changed, unmistakably: the host in bold, a coloured bar for added/dismissed. */
+.lh-gaps-line strong { font: 700 1.05em var(--mono); color: var(--ink); }
+.lh-gaps-line[data-kind="added"], .lh-gaps-line[data-kind="dismissed"] { padding: 5px 10px; border-radius: 4px; color: var(--ink); border-left: 3px solid var(--go); background: color-mix(in srgb, var(--go) 8%, var(--field)); }
+.lh-gaps-line[data-kind="dismissed"] { border-left-color: var(--rule); background: var(--paper); }
 .lh-foot { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 2px 0 10px; color: var(--ink-soft); font-size: 0.9em; }
 .lh-foot kbd + kbd { margin-left: 2px; }
 @media (max-width: 900px) {

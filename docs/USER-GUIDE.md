@@ -114,7 +114,10 @@ Scope gaps come first in the `j`/`k` order: hosts the program names outside its 
 where it was found: the sentence from a scope note or the rules (`the API under search-bff.x.com/api/*`),
 an in-scope host's redirect to a sibling (`x.com` answered 301 → `www.x.com`), a call your in-scope page
 made to a same-organisation host the guard refused, or a host in an app config script `recon js` saved
-(`env-prod.js`, line 4). Nothing is added until you press `a`; an added host is in scope for the guard,
+(`env-prod.js`, line 4). A host the program names by a word ("the backend is provided through Clerk"
+for `clerk.x.com`) shows that sentence too, chip `names clerk`. Strongest first: redirects, quoted
+hosts, page calls, config scripts. After `a`/`d` the line under the list names the host in bold and
+the selection moves to the next gap. Nothing is added until you press `a`; an added host is in scope for the guard,
 maps and the copilot, limited to the path the sentence names. The program's own out-of-scope list always wins.
 
 New hosts are highlighted. `m` and `e` (one run at a time between them) explain why they can't run when the guard is off or another program
@@ -332,7 +335,9 @@ domain fronting). Send the request to the host you mean.
 **`reason=internal-address`.** The name resolves to a private, loopback, link-local, CGNAT or
 metadata address, which is refused unless the profile lists it.
 
-**`reason=rate-limited`.** The guard waited up to 10 s for a slot. Slow the tool (`-rl`, `-rate`,
+**`reason=rate-limited`.** The guard waited up to 10 s for a slot (your own browser and Burp: up to
+60 s, so a page that fires dozens of requests loads slowly at the program's rate instead of breaking;
+the app shows `N dropped` on the guard indicator when any of yours were still refused). Slow the tool (`-rl`, `-rate`,
 threads) to the program's rate (`guard status`). A program with no stated rate gets 2 req/s.
 
 **`reason=automation-forbidden`.** The program's rate is 0: only your own Burp and shell traffic is

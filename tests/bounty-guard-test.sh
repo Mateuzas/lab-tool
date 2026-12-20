@@ -445,6 +445,26 @@ secs=$(python3 -c "import time; print(round(time.time()-$start, 1))")
 echo "  10 parallel human requests: ${secs}s"
 expect "$(echo "$res" | grep -c '^200')" 10 "human burst of 10: all allowed"
 python3 -c "import sys; sys.exit(0 if $secs < 3.5 else 1)" && check ok "human burst not spaced (< 3.5 s)" || check bad "human burst not spaced (${secs}s)"
+# BE-41: your browser queues instead of being refused: 44 at once = 20 burst + 24 slots of 0.5 s, the
+# last ~12 s out (beyond the tools' 10 s); a request in another bucket meanwhile isn't held up by the queue
+sleep 6   # human bucket full again
+start=$(python3 -c 'import time; print(time.time())')
+docker exec "$C" bounty-run --actor human -- bash -c '
+  for i in $(seq 1 44); do curl -s -o /dev/null -m 40 -w "%{http_code} %header{x-bounty-guard}\n" https://app.acme.test/hq$i & done; wait' >"$WS/hq.txt" &
+qpid=$!
+sleep 2
+t0=$(python3 -c 'import time; print(time.time())')
+other=$(docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -m 10 -w '%{http_code}' https://whoami.recon.test/ip)   # recon-source bucket
+osecs=$(python3 -c "import time; print(round(time.time()-$t0, 1))")
+wait $qpid
+secs=$(python3 -c "import time; print(round(time.time()-$start, 1))")
+echo "  44 parallel human requests: ${secs}s; meanwhile a recon-source request: $other in ${osecs}s"
+grep -v '^200' "$WS/hq.txt" | sort | uniq -c | sed 's/^/  not 200: /'
+expect "$(grep -c '^200' "$WS/hq.txt")" 44 "human burst of 44 at 2 req/s: all allowed, none rate-limited"
+python3 -c "import sys; sys.exit(0 if $secs >= 10.5 else 1)" && check ok "queued past the tools' 10 s at the program rate (${secs}s)" || check bad "human queue paced at the program rate (${secs}s)"
+[ "$other" = 200 ] && python3 -c "import sys; sys.exit(0 if $osecs < 4 else 1)" \
+  && check ok "a request in another bucket isn't held up by the queued ones" || check bad "other bucket held up: $other in ${osecs}s"
+expect "$(as_root cat $VAR/guard.json | jget 'd["drops"].get("rate-limited", 0)')" 0 "no rate-limited drops of yours in guard status"
 
 echo "== (k) guard killed: nothing leaves until the supervisor restarts it"
 r0=$(as_root cat $VAR/guard.json | jget 'd["guard_restarts"]')

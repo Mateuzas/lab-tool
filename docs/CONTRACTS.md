@@ -129,7 +129,13 @@ scope, an IP literal or already decided is never suggested):
 - **js**: a same-organisation host in a config/env script `recon js` saved (`work/<h>/js/**`, file name
   with `env`/`environment`/`config`/`settings`) → `{file, line}`.
 Redirect, call and js suggestions are computed when listed (flow log read via docker exec; none when
-the guard is down). `host/bounty program scope [suggestions] [--handle H] [--json]` →
+the guard is down). Vendor/backend evidence (BE-41): a suggestion without a quote of its own gets
+the first sentence of the scope notes/rules text that has a word (4+ letters, case-insensitive, not
+part of a host name) equal to one of its labels left of the registrable domain (`clerk.x.com` +
+"the backend is provided through Clerk") as `quote`/`source` plus `vendor: "<word>"`; your refused
+same-org request to such a host is a **call** suggestion even without XHR/Referer. Order (CLI and
+app): redirect evidence, then quoted (text or vendor), then call, then js; alphabetical within each.
+`host/bounty program scope [suggestions] [--handle H] [--json]` →
 `{handle, suggestions: [{host, entry, quote, source, evidence}], approved: [... , review], rejected: [...]}`.
 `program scope approve|reject HOST [--handle H]`: **human only**, refused (exit 64) when `CLAUDECODE=1`
 and denied in hunter/.claude/settings.json. Approve needs a current suggestion (or an earlier approval:
@@ -170,7 +176,9 @@ header. **All three must agree** (case-insensitive, trailing dot removed), other
    a page asset (§3.6) or, for the human actor only, an unrelated third party (§3.7)
 5. a resolved IP is private, loopback, link-local, CGNAT or metadata (169.254.169.254) and the
    profile doesn't list it as `ip`/`cidr` → `internal-address`
-6. rate limit bucket empty → wait up to 10 s, then `rate-limited`. Rate = `rules.rate_limit_rps`;
+6. rate limit bucket empty → wait up to 10 s (your own `human` traffic in every bucket: up to 60 s,
+   `HUMAN_MAX_WAIT_S`, BE-41: a browser waits minutes, so a 60-chunk page load queues at the program's
+   rate instead of being refused), then `rate-limited`. Rate = `rules.rate_limit_rps`;
    null → 2 req/s; 0 → only `--actor human` traffic (Burp, your terminal), tools and Claude refused
    with `automation-forbidden`
    Tools and Claude are strictly spaced (one request per 1/rps). Your own (human) category `target`
@@ -492,6 +500,8 @@ type GuardStatus = {
   egress_ip: string | null;
   last_error: string | null;
   last_refusals: { ts: string; url: string; reason: string }[];   // newest first, max 5
+  drops: Record<string, number>;   // BE-41: your (human) requests refused rate-limited or failed by the guard
+                                   // (guard_error dns|connect|tls|upstream) since the guard started, per reason
 };
 ```
 
@@ -499,7 +509,9 @@ UI (FE-4): `u` on the selected row = use that program (confirm only when switchi
 different active program); the header shows the guard: `Guard · Dropbox · 5 req/s · active`
 (or `Guard off`), polling `bounty_guard_status()` every 5 s while Bug bounty mode is visible; the
 active program's row is marked; `b` opens Burp through the guard; `g` stops the guard. Lab mode's
-start button keeps working and the bounty header then shows `Guard off`.
+start button keeps working and the bounty header then shows `Guard off`. Drops (BE-41): an amber
+`N dropped` chip on the indicator (per reason in its tooltip) and, when a poll finds new drops, the
+guard line says `Guard dropped N requests: rate limit 12, dns error 1`.
 
 ### 9.2 Background sync and alerts (BE-17, FE-5)
 

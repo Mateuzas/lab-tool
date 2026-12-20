@@ -28,18 +28,21 @@ export type ScopeGap = {
   entry: { type: string; value: string };
   quote?: string | null;
   source?: string | null;
+  vendor?: string | null;   // the quote names this host by a label (BE-41: "…provided through Clerk")
   evidence?: Record<string, unknown> | null;
   review?: string | null;
 };
 type Scope = { suggestions: ScopeGap[]; approved: ScopeGap[] };
 
-/** Where a suggestion was found, in a word, and the line that shows it. */
+/** The strongest evidence in a word (the backend's order: redirect, quote, page call, js) and the line
+ * that shows the flow evidence, if any. */
 function gapSource(g: ScopeGap): [string, string] {
   const e = g.evidence ?? {};
-  if (g.quote) return [g.source === "rules" ? "rules text" : "scope note", ""];
-  if ("location" in e) return ["redirect", `${e.from} answered ${e.status} → ${e.location}`];
-  if ("file" in e) return ["recon js", `Named in ${e.file}, line ${e.line}`];
-  return ["page call", `Your browser called ${e.url} from ${e.referer ?? "an in-scope page (XHR)"}`];
+  const ev = !g.evidence ? "" : "location" in e ? `${e.from} answered ${e.status} → ${e.location}`
+    : "file" in e ? `Named in ${e.file}, line ${e.line}` : `Your browser called ${e.url} from ${e.referer ?? "an in-scope page (XHR)"}`;
+  const src = "location" in e ? "redirect" : g.vendor ? `names ${g.vendor}` : g.quote ? (g.source === "rules" ? "rules text" : "scope note")
+    : "file" in e ? "recon js" : "page call";
+  return [src, ev];
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -73,7 +76,7 @@ export function setupLookHere(opts: {
   // Scope gaps: suggestions, then approvals the program's changes put up for review. They come
   // before the hosts in the j/k order, so `selected` counts gaps first.
   let gaps: ScopeGap[] = [];
-  let gapLine = "", gapKind = "";
+  let gapLine = "", gapKind = "", gapHost = "";   // gapHost: shown in bold at the start of gapLine
   let deciding = false;
 
   const panel = $("lh");
@@ -105,7 +108,7 @@ export function setupLookHere(opts: {
   }
 
   function open(h: string) {
-    if (h !== handle) { rows = []; gaps = []; gapLine = ""; selected = 0; showOut = false; opened = null; loadError = ""; }
+    if (h !== handle) { rows = []; gaps = []; gapLine = gapHost = ""; selected = 0; showOut = false; opened = null; loadError = ""; }
     handle = h;
     panel.hidden = false;
     document.getElementById("programs")!.dataset.lh = "open";
@@ -182,19 +185,27 @@ export function setupLookHere(opts: {
     if (!g || !handle || deciding) return;
     const h = handle;
     deciding = true;
-    gapLine = `${approve ? "Adding" : "Dismissing"} ${g.host}…`;
+    gapHost = g.host;
+    gapLine = approve ? "adding to the scope…" : "dismissing…";
     gapKind = "";
     draw();
     try {
       await invoke("bounty_scope_decide", { handle: h, host: g.host, approve });
-      gapLine = approve ? `Added ${g.entry.value} to the scope. The guard picks it up in a few seconds; press m to map it.`
-        : g.review ? `Removed ${g.host} from the scope.` : `Dismissed ${g.host}. It won't be suggested again.`;
+      const path = g.entry.value.slice(g.host.length);
+      gapLine = approve ? `added to the scope${path ? ` (${path} only)` : ""}. The guard picks it up in a few seconds; press m to map it.`
+        : g.review ? "removed from the scope." : "dismissed. It won't be suggested again.";
+      gapKind = approve ? "added" : "dismissed";
     } catch (e) {
       gapLine = String(e);
       gapKind = "error";
+      gapHost = "";
     }
     deciding = false;
-    if (handle === h) void load();
+    if (handle !== h) return;
+    // the decided row leaves the list: the same index is now the next gap; after the last one, the new last gap
+    const i = selected;
+    await load();
+    if (selected === i && i >= gaps.length && gaps.length) { selected = gaps.length - 1; markSelected(); }
   }
 
   async function copy() {
@@ -304,14 +315,16 @@ export function setupLookHere(opts: {
       const chip = el("span", g.review ? "sig g-src review" : "sig g-src", g.review ? "check again" : src);
       const why = el("span", "g-why");
       if (g.review) why.append(`Approved earlier, but ${g.review}. a keeps it, d removes it.`);
-      else if (g.quote) { why.append(el("q", "", g.quote)); if (g.source && g.source !== "rules") why.append(` (${g.source})`); }
-      else why.append(ev);
+      else {
+        if (g.quote) { why.append(el("q", "", g.quote)); if (g.source && g.source !== "rules") why.append(` (${g.source})`); }
+        if (ev) why.append(g.quote ? ` · ${ev}` : ev);
+      }
       li.append(host, chip, why);
       li.addEventListener("click", () => { selected = i; markSelected(); });
       return li;
     }));
     const line = $("lh-gaps-line");
-    line.textContent = gapLine;
+    line.replaceChildren(...(gapHost ? [el("strong", "", gapHost), " "] : []), gapLine);
     line.hidden = !gapLine;
     line.dataset.kind = gapKind;
   }

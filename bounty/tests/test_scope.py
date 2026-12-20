@@ -134,6 +134,35 @@ class Suggestions(unittest.TestCase):
         self.assertEqual([(s["host"], s["evidence"]) for s in got],
                          [("hasura.x.com", {"file": "x.com/static/env-prod.js", "line": 2})])
 
+    def test_order_and_vendor_quote(self):
+        # BE-41: redirect, quoted (text or a vendor label), page call, js; alphabetical within a group
+        p = self.profile()
+        p["rules"]["text"] += " The backend is provided through Clerk."
+        p.pop("browse", None)
+        self.write(p)
+        recs = [
+            {"decision": "allowed", "category": "target", "status": 301, "url": "https://x.com/", "host": "x.com",
+             "location": "https://www.x.com/", "ts": "t1"},
+            {"decision": "refused", "reason": "not-in-scope", "actor": "human", "host": "kyc.x.com", "dest": "empty",
+             "url": "https://kyc.x.com/", "ts": "t2"},
+            {"decision": "refused", "reason": "not-in-scope", "actor": "human", "host": "clerk.x.com",
+             "dest": "document", "url": "https://clerk.x.com/", "ts": "t3"},   # not XHR: kept for its vendor quote
+            {"decision": "refused", "reason": "not-in-scope", "actor": "human", "host": "search.x.com",
+             "dest": "document", "url": "https://search.x.com/", "ts": "t4"},  # "search" is only part of a host name
+        ]
+        d = os.path.join(self.ws, "work", "test-acme", "js")
+        os.makedirs(d)
+        with open(os.path.join(d, "config.js"), "w") as f:
+            f.write('a="https://aaa.x.com"')
+        got = scope.suggestions(self.ws, "test-acme", records=recs)["suggestions"]
+        self.assertEqual([s["host"] for s in got],
+                         ["www.x.com", "clerk.x.com", "login.x.com", "search-bff.x.com", "kyc.x.com", "aaa.x.com"])
+        self.assertEqual((got[1]["vendor"], got[1]["quote"], got[1]["source"]),
+                         ("clerk", "The backend is provided through Clerk.", "rules"))
+        out = io.StringIO()
+        scope.list_cmd(self.ws, "test-acme", out=out, records=recs)
+        self.assertIn("(rules; names clerk)", out.getvalue())
+
     def test_approve_reject_review_and_out_wins(self):
         out = io.StringIO()
         scope.list_cmd(self.ws, "test-acme", True, out=out, records=[])

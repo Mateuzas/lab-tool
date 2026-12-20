@@ -108,6 +108,7 @@ class BountyGuard(object):
         self.log_error = None
         self.egress_started = False
         self.counts = {"allowed": 0, "refused": 0}
+        self.drops = {}         # BE-41: your (human) requests refused rate-limited or failed by the guard, per reason
         self.last_refusals = collections.deque(maxlen=5)
         self.started_at = now_iso(False)
         self._status_due = 0.0
@@ -180,7 +181,7 @@ class BountyGuard(object):
             "generation": self.generation, "program": self.handle,
             "status": "active" if self.policy else ("error" if self.policy_error else "no-profile"),
             "error": self.policy_error, "log_error": self.log_error, "egress_ip": self.egress_ip, "egress_error": self.egress_error,
-            "counts": dict(self.counts), "last_refusals": list(self.last_refusals),
+            "counts": dict(self.counts), "drops": dict(self.drops), "last_refusals": list(self.last_refusals),
             "policy": self.policy.describe() if self.policy else None,
         }
         try:
@@ -310,7 +311,8 @@ class BountyGuard(object):
                   "third-party": self.browse_bucket}.get(d.category, self.target_bucket)
         if d.category == "target" and actor == "human":
             bucket = self.human_bucket
-        wait = bucket.reserve(time.monotonic())
+        # The human's browser queues for up to HUMAN_MAX_WAIT_S in every bucket; tools and Claude keep MAX_WAIT_S.
+        wait = bucket.reserve(time.monotonic(), gp.HUMAN_MAX_WAIT_S if actor == "human" else None)
         if wait is None:
             return self._refuse(flow, meta, "rate-limited")
         if wait > 0:
@@ -411,6 +413,9 @@ class BountyGuard(object):
             rec["error"] = meta["error"]
         if meta.get("guard_error"):
             rec["guard_error"] = meta["guard_error"]
+        drop = rec["reason"] if rec["reason"] == "rate-limited" else meta.get("guard_error")
+        if drop and rec["actor"] == "human":
+            self.drops[drop] = self.drops.get(drop, 0) + 1
         if rec["decision"] == "refused":
             self.counts["refused"] += 1
             self.last_refusals.append({"ts": rec["ts"], "reason": rec["reason"], "actor": rec["actor"],

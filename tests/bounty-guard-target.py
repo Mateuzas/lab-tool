@@ -164,6 +164,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+# BE-41: the human-queue test opens ~20 connections at once; the default listen backlog (5) drops some.
+http.server.ThreadingHTTPServer.request_queue_size = 128
+
+
 def serve(port, tls):
     srv = http.server.ThreadingHTTPServer(("0.0.0.0", port), Handler)
     if tls:

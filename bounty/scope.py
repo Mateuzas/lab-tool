@@ -7,6 +7,9 @@ can add. Four sources of suggestions, never added on their own:
   - calls: a same-organisation host your browser's in-scope pages called (XHR/fetch) and the guard
     refused as not in scope (flow log: dest, referer);
   - js: a same-organisation host named in an app config/env script `recon js` saved (file, line).
+A host without a quote of its own gets the sentence that names it by a subdomain label (a vendor or
+backend: "the backend is provided through Clerk" for clerk.x.com). Listed strongest evidence first:
+redirect, quoted, page call, js; alphabetical within each.
 
   program scope [suggestions] [--handle H] [--json]
   program scope approve HOST [--handle H]       human only: the copilot is refused
@@ -42,6 +45,7 @@ FILE_EXTS = frozenset(("js", "mjs", "json", "html", "htm", "php", "asp", "aspx",
 _MENTION = re.compile(r"(?<![\w@.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})(?![\w@-])"
                       r"(:\d{1,5})?(/[^\s)\]\"'`<>,;]*)?", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
+_WORD = re.compile(r"\b[a-z]{4,}\b", re.I)   # vendor/backend names: plain words of 4+ letters, no NLP
 REDIRECTS = (301, 302, 303, 307, 308)
 
 
@@ -102,6 +106,32 @@ def from_text(profile):
     return list(found.values())
 
 
+def vendor_words(profile):
+    """{word: (sentence, source)}: every 4+ letter word of the program's text outside host names,
+    lower-cased, with the first sentence that has it (BE-41)."""
+    out = {}
+    for source, text in _texts(profile):
+        for sentence in _SENTENCE.split(text):
+            for w in _WORD.findall(_MENTION.sub(" ", sentence)):   # not the pieces of a named host
+                out.setdefault(w.lower(), (sentence.strip()[:300], source))
+    return out
+
+
+def vendor_quote(host, words, gp):
+    """(word, sentence, source) when a label left of the registrable domain is a word of the text
+    (clerk.engelvoelkers.com + "...provided through Clerk"), else None."""
+    for label in host[:-len(gp.registrable_domain(host))].split("."):
+        if label in words:
+            return (label,) + words[label]
+    return None
+
+
+def rank(s):
+    """Sort key, strongest evidence first: redirect, quoted (text or vendor), page call, js; then host."""
+    e = s.get("evidence") or {}
+    return (0 if "location" in e else 1 if s.get("quote") else 2 if "url" in e else 3, s["host"])
+
+
 def from_redirects(profile, records):
     """An in-scope host's 30x to a sibling host (same registrable domain) that isn't in scope:
     [{host, entry, evidence: {from, status, location, ts}}], the latest per host."""
@@ -149,11 +179,12 @@ def _sibling(host, ins, outs, gp, org):
 
 def from_calls(profile, records):
     """Hosts your browser's in-scope pages called (XHR/fetch: Sec-Fetch-Dest empty, or a Referer from
-    an in-scope page) that the guard refused as not in scope, same organisation only (third parties
-    pass the guard anyway, §3.7): [{host, entry, evidence: {ts, referer, url}}], the latest per host."""
+    an in-scope page), or any host the program's text names by a label (vendor_quote), that the guard
+    refused as not in scope, same organisation only (third parties pass the guard anyway, §3.7):
+    [{host, entry, evidence: {ts, referer, url}}], the latest per host."""
     gp = _gp()
     ins, outs = _compiled(profile, gp)
-    org, found = _org(profile, gp), {}
+    org, found, words = _org(profile, gp), {}, vendor_words(profile)
     for r in records:
         if r.get("decision") != "refused" or r.get("reason") != "not-in-scope" or r.get("actor") != "human":
             continue
@@ -162,9 +193,10 @@ def from_calls(profile, records):
             ref_host = gp.norm_host(urllib.parse.urlsplit(ref).hostname) if ref else ""
         except ValueError:
             ref_host = ""
-        if r.get("dest") != "empty" and _standing(ref_host, ins, outs, gp) != "in":
-            continue
         host = gp.norm_host(r.get("host"))
+        if r.get("dest") != "empty" and _standing(ref_host, ins, outs, gp) != "in" \
+                and not (host and vendor_quote(host, words, gp)):
+            continue
         if _sibling(host, ins, outs, gp, org):
             found[host] = {"host": host, "entry": {"type": "domain", "value": host},
                            "evidence": {"ts": r.get("ts"), "referer": ref or None, "url": r.get("url")}}
@@ -203,11 +235,18 @@ def from_js(profile, js_dir):
 
 
 def _found(ws, handle, profile, records):
-    """Every machine-found suggestion, text first (its quote is the best basis)."""
+    """Every machine-found suggestion, text first (its quote is the best basis); one without a quote
+    gets the sentence that names its vendor label, if any."""
     recs = _flow_records(handle) if records is None else records
     text = profile.get("scope_suggestions")
-    return ((from_text(profile) if text is None else text) + from_redirects(profile, recs)
-            + from_calls(profile, recs) + from_js(profile, os.path.join(ws, "work", handle, "js")))
+    found = ((from_text(profile) if text is None else text) + from_redirects(profile, recs)
+             + from_calls(profile, recs) + from_js(profile, os.path.join(ws, "work", handle, "js")))
+    gp, words = _gp(), vendor_words(profile)
+    for s in found:
+        v = None if s.get("quote") else vendor_quote(s["host"], words, gp)
+        if v:
+            s.update(vendor=v[0], quote=v[1], source=v[2])
+    return found
 
 
 def _flow_records(handle):
@@ -263,8 +302,8 @@ def suggestions(ws, handle, records=None):
         elif a.get("status") == "rejected":
             rejected.append(row)
     # a suggestion is shown until decided, and only while it is still outside the scope
-    shown = [dict(s, evidence=s.get("evidence")) for h, s in sorted(sugg.items())
-             if h not in decided and not _standing(h, ins, outs, gp)]
+    shown = sorted((dict(s, evidence=s.get("evidence")) for h, s in sugg.items()
+                    if h not in decided and not _standing(h, ins, outs, gp)), key=rank)
     return {"handle": handle, "suggestions": shown, "approved": approved, "rejected": rejected}
 
 
@@ -278,7 +317,7 @@ def list_cmd(ws, handle=None, as_json=False, out=sys.stdout, records=None):
     for s in d["suggestions"]:
         w("  %-40s %s\n" % (s["host"], s["entry"]["value"]))
         if s.get("quote"):
-            w("      \"%s\" (%s)\n" % (s["quote"], s["source"]))
+            w("      \"%s\" (%s%s)\n" % (s["quote"], s["source"], "; names " + s["vendor"] if s.get("vendor") else ""))
         w("      %s\n" % evidence_text(s["evidence"]) if s.get("evidence") else "")
     if d["suggestions"]:
         w("approve (you only): program scope approve HOST · dismiss: program scope reject HOST\n")
