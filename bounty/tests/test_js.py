@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -14,6 +15,7 @@ from bounty.tests.test_recon import Base, profile
 from bounty.util import BountyError
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "container", "share", "bounty"))     # js_core imports redact_core
 _spec = importlib.util.spec_from_file_location("js_core", os.path.join(ROOT, "container", "share", "bounty", "js_core.py"))
 jc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(jc)
@@ -106,8 +108,6 @@ class EsModules(unittest.TestCase):
 
 def _bounty_js():
     import importlib.machinery
-    import sys
-    sys.path.insert(0, os.path.join(ROOT, "container", "share", "bounty"))
     loader = importlib.machinery.SourceFileLoader("bounty_js", os.path.join(ROOT, "container", "bin", "bounty-js"))
     bj = importlib.util.module_from_spec(importlib.util.spec_from_loader("bounty_js", loader))
     loader.exec_module(bj)
@@ -134,12 +134,15 @@ class Policy(object):
 
 
 class Site(object):
-    """A fake guard + target: url -> body (200, with an ETag), anything else 404; logs every request."""
+    """A fake guard + target: url -> body (200, with an ETag), a bot wall (403) for `walled`, anything
+    else 404; logs every request."""
     def __init__(self, files):
-        self.files, self.log, self.refused = dict(files), [], []
+        self.files, self.log, self.refused, self.walled = dict(files), [], [], set()
 
     def get(self, url, extra=None):
         self.log.append((url, dict(extra or {})))
+        if url in self.walled:
+            return 403, b"", None, None, {"cf-mitigated": "challenge"}
         if url not in self.files:
             return 404, b"", None, None, {}
         etag = '"%d"' % hash(self.files[url])
@@ -229,6 +232,30 @@ class Incremental(unittest.TestCase):
         self.go([B + "static/js/runtime.js"])
         self.assertIn(B + "static/js/0.c0.chunk.js", self.urls())      # asked again, not remembered
 
+    def test_bot_wall_uses_your_browsers_load(self):
+        u = C + "x.js"
+        self.site.walled.add(u)
+        _r, d = self.go([u])
+        self.assertEqual([b["url"] for b in d["hosts"]["new.acme.test"]["blocked"]], [u])
+        self.assertEqual(d["hosts"]["new.acme.test"]["failed"], [{"url": C, "status": 404}])   # the start page; not a plain failure
+        staged = os.path.join(self.d, "staged")
+        with open(staged, "wb") as f:
+            f.write(b'var r="/new-route";')
+        _r, d = self.go([u], flows={u: staged})
+        self.assertNotIn(u, self.urls())                              # never asked: no bot wall
+        st = d["hosts"]["new.acme.test"]
+        self.assertEqual((st["from_flows"], st["blocked"], st["routes"]), (1, [], 1))
+        with open(os.path.join(self.d, ".manifests", "new.acme.test.json")) as f:
+            self.assertEqual(json.load(f)["urls"][u]["source"], "flows")
+
+    def test_stage_index_names_only_hashes(self):
+        d = os.path.join(self.d, "stage", "p")
+        os.makedirs(d)
+        with open(os.path.join(d, "index.json"), "w") as f:
+            json.dump({"https://a/x.js": "a" * 64, "https://a/y.js": "../../etc/passwd"}, f)
+        with mock.patch.object(self.bj, "STAGE", os.path.join(self.d, "stage")):
+            self.assertEqual(self.bj.load_stage("p"), {"https://a/x.js": os.path.join(d, "a" * 64)})
+
     def test_cli_refuses_out_of_scope_host(self):
         with mock.patch.object(self.bj, "WORK", self.d), mock.patch.object(self.bj, "PROGRAMS", self.d), \
                 mock.patch.object(self.bj.gp, "read_profile", return_value={}), \
@@ -236,6 +263,29 @@ class Incremental(unittest.TestCase):
                 mock.patch.dict(os.environ, {"BOUNTY_HANDLE": "p"}):
             self.assertEqual(self.bj.main(["--host", "evil.test"]), 64)
             self.assertEqual(self.bj.main(["--bogus"]), 64)
+
+
+class FlowBody(unittest.TestCase):
+    """What may leave the guard's flow store for js/ (BE-42): scripts and real source maps only."""
+    MAP = json.dumps({"version": 3, "mappings": "AAAA", "sources": ["a.js"], "sourcesContent": ["x"]}).encode()
+
+    def test_scripts_only(self):
+        self.assertEqual(jc.flow_body(A + "a.js", "application/javascript; charset=utf-8", b"var a=1;"), b"var a=1;")
+        self.assertIsNotNone(jc.flow_body(A + "a.js", "text/javascript", b"x"))
+        for ct, body in (("application/json", b'{"email":"a@b.test"}'), ("text/html", b"<html>"), ("", b"x")):
+            self.assertIsNone(jc.flow_body(A + "a.js", ct, body))     # an API answer at a script-looking URL
+
+    def test_maps_need_version_and_mappings(self):
+        self.assertIsNotNone(jc.flow_body(A + "a.js.map", "application/json", self.MAP))
+        self.assertIsNone(jc.flow_body(A + "a.js.map", "application/json", b'{"version":3,"user":"x"}'))
+        self.assertIsNone(jc.flow_body(A + "a.js.map", "text/html", self.MAP))
+        self.assertIsNone(jc.flow_body(A + "me.json", "application/json", self.MAP))
+
+    def test_jwt_redacted(self):
+        jwt = ".".join(["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJ0ZXN0In0", "c2lnbmF0dXJl"])  # assembled: no scanner hit
+        out = jc.flow_body(A + "a.js", "application/javascript", ('var t="%s";go("/x")' % jwt).encode())
+        self.assertNotIn(jwt.encode(), out)
+        self.assertIn(b"[redacted-jwt]", out)
 
 
 class SourceMaps(unittest.TestCase):

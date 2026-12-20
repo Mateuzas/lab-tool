@@ -537,6 +537,8 @@ def js_cmd(ws, limit=None, run=subprocess.call, by_claude=None, hosts=(), refres
         raise BountyError("nothing", "no in-scope JavaScript in %s's flows yet: browse the app through the guard "
                           "(Burp's browser) first" % handle, 1)
     write_json(os.path.join(ws, "work", handle, "js", "seeds.json"), seeds)
+    # your browser's scripts from the guard's flow store, for bot-protected hosts (root reads, hunter gets)
+    guard._docker(["exec", cfg["container"], "bounty-ac", "js-flows", "--handle", handle])
     extra = [a for h in hosts for a in ("--host", h)] + (["--refresh"] if refresh else [])
     return run(["docker"] + map_args(cfg["container"], handle, limit, "bounty-js",
                                      actor="claude" if by_claude else "human", extra=extra))

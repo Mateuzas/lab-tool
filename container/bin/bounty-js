@@ -19,7 +19,10 @@ Last-Modified, status). A re-run reuses files on disk and remembered 404s withou
 entry points (start pages, seed and page scripts, remoteEntry.js) are re-checked with a conditional
 GET, and new URLs fetched. `<script>.map` probing stops for a host after MAP_MISSES misses in a row,
 remembered until one of its entry scripts changes. --host limits the run to those (in-scope) hosts
-and keeps the others' last results; --refresh ignores the manifests.
+and keeps the others' last results; --refresh ignores the manifests. On bot-protected hosts, a URL
+it reaches that your browser loaded (200, last 24 h) is taken from the guard's flow store instead of
+requested (staged by `bounty-ac js-flows`: JavaScript and real source maps only, redacted;
+`source: flows`); a 403/429/challenge answer is listed under `blocked`, not `failed`.
 
 Writes js/<host>/<url path> (scripts, chunks, maps, pages), js/<host>/src/ (the rebuilt tree),
 js/report.txt and recon/js.json. Progress on stderr: `bounty: progress: <done>/<total> <url>`.
@@ -31,6 +34,8 @@ import argparse
 import hashlib
 import json
 import os
+import re
+import shutil
 import signal
 import sys
 import time
@@ -44,6 +49,7 @@ import guard_policy as gp  # noqa: E402
 import js_core as jc  # noqa: E402
 
 PROGRAMS = "/bounty/programs"
+STAGE = "/dev/shm/bounty-js"    # bounty-ac js-flows (root reads the flows, hunter owns this)
 WORK = "/bounty/work"
 ACTOR = "tool:bounty-js"   # bounty-run's label for it (active-tools); never human: no browser lanes
 TIMEOUT = 30            # above the guard's 10 s rate-limit queue
@@ -51,6 +57,7 @@ MAX_BYTES = 20 << 20
 MAX_FETCHES = 3000
 SHOWN = 50
 GONE = (404, 410)   # answers worth remembering: the file isn't there (other errors are retried)
+BLOCKED = "blocked by the target's bot protection: browse the page in Burp and re-run"
 MAP_MISSES = 5      # a host that ships source maps has them for its first scripts: 5 misses in a row, it doesn't
 
 
@@ -92,7 +99,7 @@ class Fetcher(object):
                 sys.stderr.write("bounty-guard: ERROR GET %s — %s (this is the guard, not the target)\n"
                                  % (_clean(url, 300), _clean(reason, 40)))
                 return e.code, b"", None, reason, {}
-            return e.code, b"", self._refused(url, reason if g.startswith("refused") else None), None, {}
+            return e.code, b"", self._refused(url, reason if g.startswith("refused") else None), None, e.headers
         except (urllib.error.URLError, OSError) as e:
             # A CONNECT the guard refuses ends the tunnel with its 403: same as a refusal.
             return None, b"", self._refused(url, "refused-at-connect" if "403" in str(e) else None), None, {}
@@ -130,21 +137,36 @@ def save(path, data):
         pass
 
 
-def on_disk(path, rec):
-    """The saved body while it still matches the manifest's hash, else None."""
-    if not rec or rec.get("status") != 200:
-        return None
+def _read(path):
     try:
         with open(path, "rb") as f:
-            data = f.read()
-    except OSError:
+            return f.read()
+    except (OSError, TypeError):
         return None
-    return data if hashlib.sha256(data).hexdigest() == rec.get("sha256") else None
+
+
+def load_stage(handle):
+    """url -> staged file from `bounty-ac js-flows` (names are sha256 hex, nothing else is opened)."""
+    d = os.path.join(STAGE, handle)
+    try:
+        with open(os.path.join(d, "index.json"), encoding="utf-8") as f:
+            idx = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {u: os.path.join(d, s) for u, s in (idx.items() if isinstance(idx, dict) else ())
+            if isinstance(u, str) and isinstance(s, str) and re.fullmatch(r"[0-9a-f]{64}", s)}
+
+
+def on_disk(path, rec):
+    """The saved body while it still matches the manifest's hash, else None."""
+    data = _read(path) if rec and rec.get("status") == 200 else None
+    return data if data is not None and hashlib.sha256(data).hexdigest() == rec.get("sha256") else None
 
 
 class Run(object):
-    def __init__(self, policy, fetcher, js_dir, limit, only=(), refresh=False):
+    def __init__(self, policy, fetcher, js_dir, limit, only=(), refresh=False, flows=None):
         self.policy, self.f, self.js_dir, self.limit = policy, fetcher, js_dir, limit
+        self.flows = flows or {}    # url -> staged file of your browser's 200 (load_stage)
         self.only, self.refresh = set(only), refresh
         self.done, self.skipped, self.files, self.mapped = set(), [], {}, set()
         self.hosts, self.manifests, self.requests = {}, {}, 0
@@ -152,8 +174,8 @@ class Run(object):
 
     def host(self, url):
         h = gp.norm_host(urllib.parse.urlsplit(url).hostname or "")
-        return h, self.hosts.setdefault(h, {"scripts": 0, "chunks": 0, "fetched": 0, "reused": 0, "maps": 0,
-                                            "sources": 0, "failed": [], "src_files": []})
+        return h, self.hosts.setdefault(h, {"scripts": 0, "chunks": 0, "fetched": 0, "reused": 0, "from_flows": 0,
+                                            "maps": 0, "sources": 0, "failed": [], "blocked": [], "src_files": []})
 
     def manifest(self, h):
         """js/.manifests/<host>.json ("." can't start a host name, so no host folder collides)."""
@@ -214,14 +236,18 @@ class Run(object):
         elif old and old.get("status") in GONE:
             st["failed"].append({"url": url, "status": old["status"]})
             return None
-        if self.requests >= self.limit:
+        staged = _read(self.flows.get(url))
+        if staged is not None:      # your browser loaded it: no request, so no bot wall either
+            status, data, refused, gerr, rh = 200, staged, None, None, {}
+        elif self.requests >= self.limit:
             return None
-        self.requests += 1
-        log("progress: %d/%d %s" % (len(self.done) - 1, total, _clean(url, 200)))
-        hdrs = {}
-        if body is not None:
-            hdrs = {k: old[f] for k, f in (("If-None-Match", "etag"), ("If-Modified-Since", "last_modified")) if old.get(f)}
-        status, data, refused, gerr, rh = self.f.get(url, hdrs)
+        else:
+            self.requests += 1
+            log("progress: %d/%d %s" % (len(self.done) - 1, total, _clean(url, 200)))
+            hdrs = {}
+            if body is not None:
+                hdrs = {k: old[f] for k, f in (("If-None-Match", "etag"), ("If-Modified-Since", "last_modified")) if old.get(f)}
+            status, data, refused, gerr, rh = self.f.get(url, hdrs)
         if refused == "automation-forbidden":
             raise Forbidden()
         if status == 304 and body is not None:
@@ -235,6 +261,9 @@ class Run(object):
         if status == 200:
             rec.update(sha256=hashlib.sha256(data).hexdigest(), etag=rh.get("ETag"), last_modified=rh.get("Last-Modified"))
             save(path, data)
+            if staged is not None:
+                rec["source"] = "flows"
+                st["from_flows"] += 1
         # a page's own bytes (nonces, tokens) change every load: it changes the run only through new
         # script URLs, which are entries themselves
         if entry and not urllib.parse.urlsplit(url).path.endswith("/") \
@@ -243,7 +272,8 @@ class Run(object):
         if status == 200 or status in GONE:
             m["urls"][url] = rec
         if status != 200:
-            st["failed"].append({"url": url, "status": status})
+            bot = status in (403, 429) or (rh.get("cf-mitigated") or "").lower() == "challenge"
+            st["blocked" if bot else "failed"].append(dict({"url": url, "status": status}, **({"reason": BLOCKED} if bot else {})))
             return None
         st["fetched"] += 1
         return data
@@ -396,6 +426,10 @@ def report(d):
             lines.append("  … %d more in recon/js.json" % (len(st["never_visited"]) - SHOWN))
         for r in st["refused"]:
             lines.append("  refused by the guard: %s (%s)" % (r["url"], r["reason"]))
+        if st.get("from_flows"):
+            lines.append("  %d taken from your browser's loads (guard flow store)" % st["from_flows"])
+        if st.get("blocked"):
+            lines.append("  %s: %d (e.g. %s)" % (BLOCKED, len(st["blocked"]), st["blocked"][0]["url"]))
     if d["skipped"]:
         lines.append("not in scope, not fetched: %d (e.g. %s)" % (len(d["skipped"]), d["skipped"][0]))
     if d["clients"]:
@@ -441,7 +475,7 @@ def main(argv):
         return 64
     rps = (profile.get("rules") or {}).get("rate_limit_rps")
     run = Run(policy, Fetcher(2 if rps is None else max(0.5, float(rps)), os.environ.get("BOUNTY_ACTOR")),
-              js_dir, args.limit, only, args.refresh)
+              js_dir, args.limit, only, args.refresh, load_stage(handle))
     signal.signal(signal.SIGTERM, stop)
     code = 0
     try:
@@ -453,6 +487,7 @@ def main(argv):
         log("interrupted: partial results kept")
         code = 130
     run.save_manifests()
+    shutil.rmtree(os.path.join(STAGE, handle), ignore_errors=True)    # bodies only live for one run
     d = results(run, seeds, js_dir, recon_dir, handle)
     hs = [st for h, st in d["hosts"].items() if not only or h in only]
     fetched, reused = sum(st["fetched"] for st in hs), sum(st.get("reused", 0) for st in hs)

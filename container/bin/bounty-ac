@@ -8,6 +8,9 @@
   status                        JSON: per account header names, marker count, set_at (never values)
   candidates [--since H] [--limit N]   JSON rows of A's replayable flows
   replay --ids ID,... [--unsafe ID,...]   B + no-session replays through the guard as tool:ac-check
+  js-flows [--since H]          stage the scripts/source maps your browser loaded (200) for recon js in
+                                /dev/shm/bounty-js/<handle>/ (hunter 0700; JavaScript and real source
+                                maps only, redacted; bounty-js uses only URLs it reaches and removes it)
 
 Root is needed only to read the sessions (tmpfs, root 0600) and the guard's .mitm flows. replay
 reads everything it needs first, then drops to uid hunter before opening any connection; every
@@ -19,9 +22,11 @@ unknown id; 70 internal.
 import argparse
 import datetime
 import glob
+import hashlib
 import http.client
 import json
 import os
+import shutil
 import ssl
 import sys
 import time
@@ -31,6 +36,7 @@ SHARE = os.environ.get("BOUNTY_SHARE", "/usr/local/share/bounty")
 sys.path.insert(0, SHARE)
 import ac_core as ac  # noqa: E402
 import guard_policy as gp  # noqa: E402
+import js_core as jc  # noqa: E402
 
 SESS = "/dev/shm/bounty-ac"
 FLOWS = "/var/lib/bounty-guard/flows"
@@ -39,6 +45,8 @@ PROXY = ("127.0.0.1", 8080)
 ACTOR = "tool:ac-check"
 HUNTER = 1000
 MAX_BODY = 1024 * 1024
+JS_STAGE = "/dev/shm/bounty-js"
+JS_MAX = 20 << 20   # bounty-js's per-file cap
 TIMEOUT = 30
 
 
@@ -178,14 +186,14 @@ def headers_of(fl):
     return [[k, v] for k, v in fl.request.headers.items(multi=True)]
 
 
-def body_of(msg):
+def body_of(msg, limit=MAX_BODY):
     if msg is None:
         return b""
     try:
         b = msg.get_content(strict=False)
     except Exception:  # an encoding mitmproxy can't undo: compare the raw bytes
         b = msg.raw_content
-    return (b or b"")[:MAX_BODY]
+    return (b or b"")[:limit]
 
 
 def candidates(handle, since_hours, sa, sb):
@@ -220,6 +228,33 @@ def cmd_candidates(a):
     sa, sb = need_sessions(a.handle, both=False)
     rows = candidates(a.handle, a.since, sa["headers"], (sb or {}).get("headers"))
     print(json.dumps(rows[:a.limit]))
+    return 0
+
+
+def cmd_js_flows(a):
+    """For recon js on bot-protected hosts (BE-42): your browser's newest 200 GET of each script or
+    source map, filtered and redacted by jc.flow_body, staged where only hunter reads it."""
+    idx = {fid: r for fid, r in log_index(a.handle, a.since).items()
+           if r.get("actor") == "human" and r.get("method") == "GET" and r.get("status") == 200}
+    bodies = {}
+    for fid, fl in sorted(read_flows(a.handle, set(idx), a.since).items(), key=lambda kv: idx[kv[0]].get("ts") or ""):
+        url = fl.request.pretty_url
+        if fl.response is not None and urllib.parse.urlsplit(url).path.lower().endswith((".js", ".mjs", ".map")):
+            body = jc.flow_body(url, fl.response.headers.get("content-type"), body_of(fl.response, JS_MAX))
+            if body is not None:
+                bodies[url] = body
+    drop_to_hunter()    # the flows are read; the stage is hunter's
+    d = os.path.join(JS_STAGE, a.handle)
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d, mode=0o700)
+    index = {}
+    for url, body in bodies.items():
+        index[url] = hashlib.sha256(body).hexdigest()
+        with open(os.path.join(d, index[url]), "wb") as f:
+            f.write(body)
+    with open(os.path.join(d, "index.json"), "w", encoding="utf-8") as f:
+        json.dump(index, f)
+    print(json.dumps({"staged": len(index)}))
     return 0
 
 
@@ -328,7 +363,7 @@ def cmd_replay(a):
 def main(argv):
     p = argparse.ArgumentParser(prog="bounty-ac")
     sub = p.add_subparsers(dest="cmd")
-    for name in ("session-set", "session-clear", "status", "candidates", "replay"):
+    for name in ("session-set", "session-clear", "status", "candidates", "replay", "js-flows"):
         s = sub.add_parser(name)
         s.add_argument("--handle", required=True)
         if name.startswith("session"):
@@ -336,8 +371,9 @@ def main(argv):
         if name == "session-set":
             s.add_argument("--from-flows", action="store_true")
             s.add_argument("--since", type=float, default=24.0)
-        if name == "candidates":
+        if name in ("candidates", "js-flows"):
             s.add_argument("--since", type=float, default=24.0)
+        if name == "candidates":
             s.add_argument("--limit", type=int, default=50)
         if name == "replay":
             s.add_argument("--ids", required=True)
@@ -350,7 +386,7 @@ def main(argv):
         log("usage: bad handle")
         return 64
     fn = {"session-set": cmd_session_set, "session-clear": cmd_session_clear, "status": cmd_status,
-          "candidates": cmd_candidates, "replay": cmd_replay}[a.cmd]
+          "candidates": cmd_candidates, "replay": cmd_replay, "js-flows": cmd_js_flows}[a.cmd]
     try:
         return fn(a)
     except Usage as e:
