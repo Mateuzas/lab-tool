@@ -454,11 +454,12 @@ docker exec "$C" bounty-run --actor human -- bash -c '
 qpid=$!
 sleep 2
 t0=$(python3 -c 'import time; print(time.time())')
-other=$(docker exec "$C" bounty-run --actor tool:other -- curl -s -o /dev/null -m 10 -w '%{http_code}' https://whoami.recon.test/ip)
+other=$(docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -m 10 -w '%{http_code}' https://whoami.recon.test/ip)   # recon-source bucket
 osecs=$(python3 -c "import time; print(round(time.time()-$t0, 1))")
 wait $qpid
 secs=$(python3 -c "import time; print(round(time.time()-$start, 1))")
 echo "  44 parallel human requests: ${secs}s; meanwhile a recon-source request: $other in ${osecs}s"
+grep -v '^200' "$WS/hq.txt" | sort | uniq -c | sed 's/^/  not 200: /'
 expect "$(grep -c '^200' "$WS/hq.txt")" 44 "human burst of 44 at 2 req/s: all allowed, none rate-limited"
 python3 -c "import sys; sys.exit(0 if $secs >= 10.5 else 1)" && check ok "queued past the tools' 10 s at the program rate (${secs}s)" || check bad "human queue paced at the program rate (${secs}s)"
 [ "$other" = 200 ] && python3 -c "import sys; sys.exit(0 if $osecs < 4 else 1)" \
