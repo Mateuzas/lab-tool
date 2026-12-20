@@ -636,18 +636,19 @@ In the list (§10.3) a host with hits gets `"exposures": [check ids]`, the signa
 confirm by hand before reporting.
 
 ### 10.7 JavaScript reverse engineering: `recon js` (BE-38)
-`host/bounty recon js [--limit N]`: same gates as the map (guard's **active** program, exit 3/5/6,
+`host/bounty recon js [--limit N] [--host H]... [--refresh]`: same gates as the map (guard's **active** program, exit 3/5/6,
 refused up front when the profile forbids automation), on an explicit command only. The Mac side
 reads the program's flow log (`guard.flow_records`) and writes `work/<h>/js/seeds.json`
 `{"scripts": [in-scope GET .js/.mjs URLs that answered 200], "skipped": [out-of-scope ones],
-"visited": [every requested target path]}`; exit 1 when there are no scripts (browse first). Then
+"visited": [every requested target path]}`; exit 1 when there are no scripts (browse first), 64 when a
+`--host` is not in scope (bounty-js checks it again with the guard's matcher). Then
 `docker exec … bounty-run --actor human|claude -- bounty-js`: `claude` when started from the
 copilot (`CLAUDECODE=1`; refused, exit 6, when `ai_use` is forbidden), else `human`. `bounty-js` is
 on the active-tools list, so the guard labels it **`tool:bounty-js`** (on the claude port:
 `claude`).
 `bounty-js` (container, hunter, `container/share/bounty/js_core.py` for the logic): one request at a
 time at the program's rps (2 when unset), through bounty-run's proxy, no redirects followed, ≤ 20 MB
-per file, ≤ 3000 files (`--limit`). Hosts are re-checked with the guard's matcher (approved scope additions included, `gp.read_profile`); others are listed,
+per file, ≤ 3000 requests (`--limit`). Hosts are re-checked with the guard's matcher (approved scope additions included, `gp.read_profile`); others are listed,
 never sent. It fetches the seed scripts, parses each for a webpack chunk-filename function
 (`X.u=…` webpack 5, `return X.p+…` webpack 4; string/template concatenation of the id, `{map}[id]`
 and `({map}[id]||id)`; keys quoted or unquoted, numeric keys normalised: `8e3` = `8000`), joins the
@@ -675,7 +676,20 @@ under `failed` as `{"url","status":null,"guard_error"}`; `automation-forbidden` 
 Outputs: `recon/js.json` `{"ts","program","hosts":{host:{"scripts","chunks","fetched","maps","sources",
 "routes","never_visited":[…],"refused":[{"url","reason"}],"failed":[{"url","status"}]}},
 "skipped":[…],"sinks":[{"host","sink","file","line","snippet"}],"clients":[{"host","path"}]}` and
-`js/report.txt`. Exit: 0; 1 nothing fetched; 6; 64; 130 (`recon stop`, partial results kept).
+`js/report.txt`. Exit: 0; 1 nothing fetched or reused; 6; 64; 130 (`recon stop`, partial results kept).
+Incremental (BE-42): `js/.manifests/<host>.json` `{"urls": {url: {"status","sha256","etag","last_modified",
+"fetched_at","kind":"entry|file"}}, "no_maps": bool}` remembers 200s (body on disk) and 404/410s; a
+refusal, a guard-made error or any other status is never remembered. A re-run reuses a remembered URL
+without a request (a file only while its sha256 still matches) unless it is an **entry point**: each
+host's start page, the seed scripts, the start page's scripts and `remoteEntry.js` (a URL first saved
+as a chunk stays one, so recon js's own fetches coming back as seeds aren't re-checked). Entry points
+get a conditional GET (`If-None-Match`/`If-Modified-Since`; 304 or the same sha256 = unchanged; a
+start page only changes the run through new script URLs). Everything else (routes, sinks,
+never-visited against the current flows) is recomputed from disk. Hosts' counts gain `"reused"`.
+`<script>.map` probing (not a `sourceMappingURL`, which is always followed) stops for a host after 5
+misses in a row (404 or not a source map) and `no_maps` keeps it off in later runs until one of the
+host's entry scripts changes. `--host H` (repeatable) runs only those hosts and keeps the others'
+last results in `js.json`; `--refresh` ignores the manifests (they are rewritten).
 In the list (§10.3) every row has `"js_never_visited": int` (0 without a `recon js`); the app does
 not show it yet (Frontender). The copilot may run `recon js` with a per-run approval
 (hunter/.claude/settings.json `ask`) and uses the vendored `reverse-engineering` skill
