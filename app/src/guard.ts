@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
  * FE-8 (§12.4): a shell in the guard container (`t`) and the Claude copilot (`h`), active program only.
  * FE-9 (§13.4): the access check (`v`) has the same gate.
  * FE-10 (§14.3): the timer (`T`) reports on the guard line.
+ * BE-41: requests of yours the guard dropped (rate limit, its own errors): a chip, and a note on the guard line when more drop.
  */
 export type GuardStatus = {
   running: boolean;
@@ -15,10 +16,19 @@ export type GuardStatus = {
   egress_ip: string | null;
   last_error: string | null;
   last_refusals: { ts: string; url: string; reason: string }[];
+  drops?: Record<string, number>;   // BE-41: your requests refused rate-limited or failed by the guard, per reason
 };
 
 const POLL_MS = 5000;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const sum = (d: Record<string, number>) => Object.values(d).reduce((a, n) => a + n, 0);
+/** "Guard dropped 42 requests: rate limit 40, dns error 2" (one reason: no per-reason counts). */
+const dropText = (d: Record<string, number>, n = sum(d)) => {
+  const parts = Object.entries(d).sort((a, b) => b[1] - a[1])
+    .map(([k, c]) => (k === "rate-limited" ? "rate limit" : `${k} error`) + (Object.keys(d).length > 1 ? ` ${c}` : ""));
+  return `Guard dropped ${n} ${n === 1 ? "request" : "requests"}: ${parts.join(", ")}`;
+};
 
 const clock = (iso: string) => {
   const d = new Date(iso);
@@ -38,6 +48,8 @@ export function setupGuard(opts: {
   let timer: number | undefined;
   let seenRefusal = "";                     // newest refusal the hunter has looked at
   let hadProgram = false;                   // last known mode had a program in use (policy may be lost)
+  let drops: Record<string, number> = {};   // the guard's counts at the last poll
+  let dropNote = "";                        // what dropped since the poll before; cleared by a quiet poll
 
   const ind = $<HTMLButtonElement>("pg-guard");
   const pop = $("pg-refusals");
@@ -67,8 +79,12 @@ export function setupGuard(opts: {
     count.hidden = !refusals.length;
     count.textContent = `${refusals.length} refused`;
     count.classList.toggle("fresh", fresh);
+    const dropped = sum(drops), chip = ind.querySelector<HTMLElement>(".g-drop")!;
+    chip.hidden = !dropped;
+    chip.textContent = `${dropped} dropped`;
+    chip.classList.toggle("fresh", !!dropNote);
     ind.title = [s?.egress_ip ? `Egress ${s.egress_ip}` : "", s?.automation ? `Automation: ${s.automation}` : "",
-      refusals.length ? "Press R for the last refusals" : ""].filter(Boolean).join("\n");
+      refusals.length ? "Press R for the last refusals" : "", sum(drops) ? dropText(drops) : ""].filter(Boolean).join("\n");
     ind.setAttribute("aria-expanded", String(refusalsOpen));
 
     pop.hidden = !(refusalsOpen && refusals.length);
@@ -89,6 +105,7 @@ export function setupGuard(opts: {
       msg = `Switch the guard from ${opts.nameOf(active() ?? "")} to ${opts.nameOf(confirming)}? Press u again to switch, Esc to keep it.`;
       kind = "confirm";
     } else if (error) { msg = error; kind = "error"; }
+    else if (dropNote) { msg = `${dropNote}. Pages load slower than the program's rate; slow down or reload.`; kind = "drop"; }
     line.hidden = !msg;
     line.textContent = msg;
     line.dataset.kind = kind;
@@ -108,6 +125,10 @@ export function setupGuard(opts: {
     try {
       const next = await invoke<GuardStatus>("bounty_guard_status");
       const before = active();
+      const now = next.running ? next.drops ?? {} : {};
+      const more = Object.fromEntries(Object.entries(now).map(([k, n]) => [k, n - (drops[k] ?? 0)] as const).filter(([, n]) => n > 0));
+      dropNote = status && sum(more) ? dropText(more) : "";   // not on the first poll: old drops are only the chip
+      drops = now;
       status = next;
       if (next.running && next.status === "active" && next.program) hadProgram = true;
       else if (!next.running) hadProgram = false;

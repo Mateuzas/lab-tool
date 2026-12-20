@@ -431,6 +431,7 @@ def compose(firewall, guard, restarts, pid):
         "egress_ip": st.get("egress_ip") if alive else None,
         "egress_error": st.get("egress_error") if alive else None,
         "counts": st.get("counts") if alive else None,
+        "drops": st.get("drops") or {} if alive else {},
         "last_refusals": st.get("last_refusals", []) if alive else [],
         "last_error": err or (st.get("log_error") if alive else None),
         "loaded_at": snap.get("loaded_at"),

@@ -22,6 +22,7 @@ DEFAULT_RPS = 2.0          # rules.rate_limit_rps == null (CONTRACTS §3.1 step 
 MAX_WAIT_S = 10.0          # wait up to 10 s for a token, then rate-limited
 BROWSE_RPS = 20.0          # approved browse-only hosts (CDNs, login): their own, looser bucket
 HUMAN_BURST = 20           # a page load fires dozens of requests at once; average stays at the program's rps
+HUMAN_MAX_WAIT_S = 60.0    # your browser waits minutes for an answer: queue its bursts at the rps, don't refuse (BE-41)
 READ_METHODS = ("GET", "HEAD", "OPTIONS")
 # Sec-Fetch-Dest values of a page's subresources that pass as category asset (§3.6). Not document,
 # iframe, empty (fetch/XHR) or workers: those carry the page's logic and go through `program browse`.
@@ -847,11 +848,10 @@ class RateLimiter(object):
         self.tolerance = (burst - 1) * self.interval   # how far next_slot may run ahead of now
         self.next_slot = 0.0
 
-    def reserve(self, now):
-        """Seconds to wait before sending, or None when refused."""
-        slot = max(now, self.next_slot - self.tolerance)
-        wait = slot - now
-        if wait > self.max_wait:
+    def reserve(self, now, max_wait=None):
+        """Seconds to wait before sending, or None when refused. max_wait overrides the bucket's."""
+        wait = max(now, self.next_slot - self.tolerance) - now
+        if wait > (self.max_wait if max_wait is None else max_wait):
             return None
         self.next_slot = max(now, self.next_slot) + self.interval
         return wait

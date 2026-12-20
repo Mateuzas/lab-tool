@@ -537,6 +537,8 @@ pub struct GuardStatus {
     pub egress_ip: Option<String>,
     pub last_error: Option<String>,
     pub last_refusals: Vec<Refusal>,
+    /// Your requests the guard refused `rate-limited` or failed (`dns`, `tls`, …) since it started (BE-41).
+    pub drops: std::collections::BTreeMap<String, u64>,
 }
 
 const GUARD_STATUSES: &[&str] = &["active", "no-profile", "error", "down", "starting"];
@@ -559,7 +561,7 @@ pub fn parse_guard_status(v: &Value) -> GuardStatus {
     let running = v.is_object() && raw.as_deref() != Some("not-running");
     if !running {
         return GuardStatus { running: false, status: None, program: None, rate_rps: None, automation: None,
-                             egress_ip: None, last_error: None, last_refusals: vec![] };
+                             egress_ip: None, last_error: None, last_refusals: vec![], drops: Default::default() };
     }
     let mut last_refusals: Vec<Refusal> = v.get("last_refusals").and_then(Value::as_array).map(|a| {
         a.iter().filter_map(|r| Some(Refusal {
@@ -579,6 +581,9 @@ pub fn parse_guard_status(v: &Value) -> GuardStatus {
         egress_ip: str_of(v, "egress_ip"),
         last_error: str_of(v, "last_error"),
         last_refusals,
+        drops: v.get("drops").and_then(Value::as_object).map(|m| {
+            m.iter().filter_map(|(k, n)| Some((k.clone(), n.as_u64().filter(|&n| n > 0)?))).collect()
+        }).unwrap_or_default(),
     }
 }
 
@@ -1737,6 +1742,7 @@ mod tests {
                 {"actor": "human", "method": "GET", "reason": "not-in-scope", "ts": "2026-11-14T12:55:11.742Z", "url": "https://a.example/4"},
                 {"actor": "human", "method": "GET", "reason": "not-in-scope", "ts": "2026-11-14T12:55:11.700Z", "url": "https://a.example/0"}],
             "program": "intigriti-dropbox", "rate_limit_rps": 5, "status": "active",
+            "drops": {"rate-limited": 41, "dns": 2, "bogus": "x", "zero": 0},
             "updated_at": "2026-11-14T13:00:34Z"});
         let g = parse_guard_status(&v);
         assert!(g.running);
@@ -1746,6 +1752,7 @@ mod tests {
         assert_eq!(g.automation.as_deref(), Some("allowed"));
         assert_eq!(g.egress_ip.as_deref(), Some("193.219.90.130"));
         assert_eq!(g.last_error, None);
+        assert_eq!(serde_json::to_value(&g.drops).unwrap(), serde_json::json!({"dns": 2, "rate-limited": 41}));
         let urls: Vec<_> = g.last_refusals.iter().map(|r| r.url.as_str()).collect();
         assert_eq!(urls, ["https://a.example/5", "https://a.example/4", "https://a.example/3", "https://a.example/2", "https://a.example/1"]);
         let j = serde_json::to_value(&g).unwrap();
@@ -1762,7 +1769,7 @@ mod tests {
             let g = parse_guard_status(&v);
             assert_eq!(serde_json::to_value(&g).unwrap(), serde_json::json!({
                 "running": false, "status": null, "program": null, "rate_rps": null, "automation": null,
-                "egress_ip": null, "last_error": null, "last_refusals": []}));
+                "egress_ip": null, "last_error": null, "last_refusals": [], "drops": {}}));
         }
     }
 

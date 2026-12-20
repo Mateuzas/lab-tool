@@ -524,6 +524,15 @@ class RateLimit(unittest.TestCase):
         self.assertTrue(all(w is None for w in waits[40:]))
         self.assertEqual(rl.reserve(100.0), None)        # refusals reserved nothing
 
+    def test_human_queues_instead_of_refusing(self):
+        # BE-41: a 60-request page load at 2 rps: all queued, the last ~20 s later; tools still refused beyond 10 s
+        human, tool = gp.RateLimiter(2, burst=gp.HUMAN_BURST), gp.RateLimiter(2)
+        waits = [human.reserve(100.0, gp.HUMAN_MAX_WAIT_S) for _ in range(60)]
+        self.assertNotIn(None, waits)
+        self.assertAlmostEqual(waits[-1], 20.0)
+        self.assertEqual(len([w for w in (tool.reserve(100.0) for _ in range(60)) if w is not None]), 21)
+        self.assertIsNone(human.reserve(100.0))   # without the override: the 10 s limit
+
 
 class Refusals(unittest.TestCase):
     def test_every_reason_has_text(self):
