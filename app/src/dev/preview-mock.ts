@@ -124,7 +124,7 @@ let guard: Record<string, unknown> = ({
   starting: { ...G0, running: true, status: "starting" },
   active: gActive("intigriti-dropbox"),
   error: { ...G0, running: true, status: "error", last_error: "mitmproxy exited (port 8080 in use)" },
-  refusals: { ...gActive("intigriti-dropbox"), last_refusals: REFUSALS },
+  refusals: { ...gActive("intigriti-dropbox"), last_refusals: REFUSALS, drops: { "rate-limited": 38, dns: 1 } },
   lost: gActive("intigriti-dropbox"),
 } as Record<string, Record<string, unknown>>)[guardMode] ?? G0;
 let guardPolls = 0;
@@ -216,16 +216,20 @@ if (new URLSearchParams(location.search).get("recon") === "1") {
 }
 // ---- Scope gaps (BE-39, CONTRACTS §2.2): Dropbox names hosts outside its scope list.
 type Gap = { host: string; entry: { type: string; value: string }; quote?: string | null; source?: string | null;
-  evidence?: Record<string, unknown> | null; review?: string | null };
+  vendor?: string | null; evidence?: Record<string, unknown> | null; review?: string | null };
+// In the backend's order (BE-41): redirect, quoted (text or vendor label), page call, recon js.
 let scopeGaps: Gap[] = [
-  { host: "search-bff.dropboxbusiness.net", entry: { type: "url", value: "search-bff.dropboxbusiness.net/api/*" },
-    quote: "The search API under search-bff.dropboxbusiness.net/api/* is part of this program too.", source: "scope: *.dropboxbusiness.com" },
   { host: "dropbox.com", entry: { type: "domain", value: "dropbox.com" }, quote: null,
     evidence: { from: "https://www.dropbox.com/login", status: 301, location: "https://dropbox.com/login", ts: iso(12) } },
-  { host: "leadapi.dropboxer.net", entry: { type: "domain", value: "leadapi.dropboxer.net" }, quote: null,
-    evidence: { file: "legacy-tools.dropboxer.net/static/env-prod.js", line: 4 } },
+  { host: "clerk.dropbox.com", entry: { type: "domain", value: "clerk.dropbox.com" }, vendor: "clerk",
+    quote: "Sign-in is provided through Clerk.", source: "rules",
+    evidence: { ts: iso(3), referer: "https://www.dropbox.com/login", url: "https://clerk.dropbox.com/npm/clerk.browser.js" } },
+  { host: "search-bff.dropboxbusiness.net", entry: { type: "url", value: "search-bff.dropboxbusiness.net/api/*" },
+    quote: "The search API under search-bff.dropboxbusiness.net/api/* is part of this program too.", source: "scope: *.dropboxbusiness.com" },
   { host: "kyc.dropbox.com", entry: { type: "domain", value: "kyc.dropbox.com" }, quote: null,
     evidence: { ts: iso(5), referer: "https://www.dropbox.com/account", url: "https://kyc.dropbox.com/v2/status" } },
+  { host: "leadapi.dropboxer.net", entry: { type: "domain", value: "leadapi.dropboxer.net" }, quote: null,
+    evidence: { file: "legacy-tools.dropboxer.net/static/env-prod.js", line: 4 } },
 ];
 let scopeReview: Gap[] = [{ host: "paper-api.dropbox.com", entry: { type: "domain", value: "paper-api.dropbox.com" },
   quote: "Paper's API lives on paper-api.dropbox.com.", source: "rules", review: "the program's text no longer says this" }];
