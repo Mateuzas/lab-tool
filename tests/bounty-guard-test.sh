@@ -74,7 +74,7 @@ docker run --rm --network none -v "$WS/testca":/w "$IMAGE" sh -c '
   openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=guard-test CA" -keyout ca.key -out ca.pem \
     -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
   openssl req -newkey rsa:2048 -nodes -subj "/CN=app.acme.test" -keyout leaf.key -out leaf.csr 2>/dev/null
-  printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\nsubjectAltName=DNS:app.acme.test,DNS:deep.app.acme.test,DNS:acme.test,DNS:community.acme.test,DNS:legacy.acme.test,DNS:other.test,DNS:shop.other.test,DNS:unrelated.test,DNS:whoami.recon.test,DNS:intranet.acme.test,DNS:meta.acme.test,IP:10.99.0.10,IP:203.0.113.10\n" > ext
+  printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\nsubjectAltName=DNS:app.acme.test,DNS:deep.app.acme.test,DNS:js2.acme.test,DNS:acme.test,DNS:community.acme.test,DNS:legacy.acme.test,DNS:other.test,DNS:shop.other.test,DNS:unrelated.test,DNS:whoami.recon.test,DNS:intranet.acme.test,DNS:meta.acme.test,IP:10.99.0.10,IP:203.0.113.10\n" > ext
   openssl x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile ext -out leaf.pem 2>/dev/null
   chmod 644 *' || { echo "test CA failed"; exit 1; }
 
@@ -123,7 +123,7 @@ mkdir -p "$WS/programs/test-broken" && echo '{"schema": 1, "handle": "test-broke
 
 # The root filesystem is read-only, so the fake names go into /etc/hosts when the container is made.
 BOUNTY_GUARD_ADD_HOSTS=""
-for n in app.acme.test deep.app.acme.test acme.test community.acme.test legacy.acme.test other.test shop.other.test unrelated.test whoami.recon.test; do
+for n in app.acme.test deep.app.acme.test js2.acme.test acme.test community.acme.test legacy.acme.test other.test shop.other.test unrelated.test whoami.recon.test; do
   BOUNTY_GUARD_ADD_HOSTS="$BOUNTY_GUARD_ADD_HOSTS $n:203.0.113.10"
 done
 export BOUNTY_GUARD_ADD_HOSTS="$BOUNTY_GUARD_ADD_HOSTS notls.acme.test:203.0.113.10 intranet.acme.test:10.99.0.10 meta.acme.test:169.254.169.254 intranet.unrelated.test:10.99.0.10"
@@ -763,6 +763,22 @@ CLAUDECODE=1 host/bounty recon js >/dev/null 2>&1; rc=$?
 sleep 1
 got=$(flows test-acme | tail -n +"$((before + 1))" | python3 -c 'import json,sys; print(sorted({json.loads(l)["actor"] for l in sys.stdin if l.strip()}))')
 expect "$rc $got" "0 ['claude']" "recon js started by the copilot is labelled claude"
+# BE-42: one new host in the flows; a re-run fetches it and only re-checks the old hosts' entry points.
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null "https://js2.acme.test/rjs/static/js/main.js"
+sleep 1
+before=$(flows test-acme | wc -l)
+env -u CLAUDECODE host/bounty recon js >"$WS/js2.out" 2>"$WS/js2.err"; rc=$?
+sleep 1
+got=$(flows test-acme | tail -n +"$((before + 1))" | python3 -c '
+import json, sys, urllib.parse
+rs = [json.loads(l) for l in sys.stdin if l.strip()]
+ok = [urllib.parse.urlsplit(r["url"]) for r in rs if r["decision"] == "allowed" and r["actor"] == "tool:bounty-js"]
+new = sorted(u.path for u in ok if u.hostname == "js2.acme.test")
+old = [u.path for u in ok if u.hostname != "js2.acme.test"]
+print(new, len(old) <= 10, [p for p in old if p.endswith(".map") or "chunk" in p or "-L1" in p or "-D1." in p and "index" not in p])')
+expect "$rc $got" "0 ['/', '/rjs/static/js/main.js', '/rjs/static/js/main.js.map'] True []" \
+  "re-run with one new host: that host fetched, the old hosts only their entry points re-checked (no chunk, no map)"
+grep -q "reused from disk" "$WS/js2.out" && check ok "recon js says what it reused" || check bad "recon js says what it reused ($(cat "$WS/js2.out"))"
 
 echo "== (s) browse-only hosts you approve (CONTRACTS §3.5)"
 use test-acme

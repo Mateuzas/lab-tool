@@ -104,14 +104,19 @@ class EsModules(unittest.TestCase):
         self.assertEqual(jc.module_urls(A + "a.js", 'var important="x";a.import("y");"./z.png";'), [])
 
 
+def _bounty_js():
+    import importlib.machinery
+    import sys
+    sys.path.insert(0, os.path.join(ROOT, "container", "share", "bounty"))
+    loader = importlib.machinery.SourceFileLoader("bounty_js", os.path.join(ROOT, "container", "bin", "bounty-js"))
+    bj = importlib.util.module_from_spec(importlib.util.spec_from_loader("bounty_js", loader))
+    loader.exec_module(bj)
+    return bj
+
+
 class AddMap(unittest.TestCase):
     def test_catch_all_page_is_not_a_map(self):
-        import importlib.machinery
-        import sys
-        sys.path.insert(0, os.path.join(ROOT, "container", "share", "bounty"))
-        loader = importlib.machinery.SourceFileLoader("bounty_js", os.path.join(ROOT, "container", "bin", "bounty-js"))
-        bj = importlib.util.module_from_spec(importlib.util.spec_from_loader("bounty_js", loader))
-        loader.exec_module(bj)
+        bj = _bounty_js()
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
         run = bj.Run(None, None, d, 10)
@@ -121,6 +126,116 @@ class AddMap(unittest.TestCase):
         good = json.dumps({"version": 3, "sources": ["src/a.js"], "sourcesContent": ["x"]}).encode()
         self.assertTrue(bj.add_map(run, u + ".map", good, u))
         self.assertIn(u, run.mapped)
+
+
+class Policy(object):
+    def host_decision(self, h):
+        return (None, "target") if h.endswith("acme.test") else ("not-in-scope", "target")
+
+
+class Site(object):
+    """A fake guard + target: url -> body (200, with an ETag), anything else 404; logs every request."""
+    def __init__(self, files):
+        self.files, self.log, self.refused = dict(files), [], []
+
+    def get(self, url, extra=None):
+        self.log.append((url, dict(extra or {})))
+        if url not in self.files:
+            return 404, b"", None, None, {}
+        etag = '"%d"' % hash(self.files[url])
+        if (extra or {}).get("If-None-Match") == etag:
+            return 304, b"", None, None, {}
+        return 200, self.files[url], None, None, {"ETag": etag}
+
+
+B = "https://app.acme.test/"
+C = "https://new.acme.test/"
+CHUNKS = {B + "static/js/%d.c%d.chunk.js" % (i, i): b'var r="/route-%d";' % i for i in range(8)}
+SITE = dict(CHUNKS, **{
+    B: b'<script src="/static/js/runtime.js"></script>',
+    B + "static/js/runtime.js": b'r.u=e=>"static/js/"+e+"."+{%s}[e]+".chunk.js";' % ",".join(
+        '%d:"c%d"' % (i, i) for i in range(8)).encode(),
+    C + "x.js": b'var r="/new-route";',
+})
+
+
+class Incremental(unittest.TestCase):
+    """BE-42: a re-run reuses the disk and the manifest, re-checks only entry points."""
+    def setUp(self):
+        self.bj = _bounty_js()
+        self.bj.log = lambda _line: None
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        os.makedirs(os.path.join(self.d, "recon"))
+        self.site = Site(SITE)
+
+    def go(self, scripts, **kw):
+        self.site.log = []
+        run = self.bj.Run(Policy(), self.site, self.d, kw.pop("limit", 100), **kw)
+        seeds = {"scripts": scripts, "visited": ["/route-1"]}
+        self.bj.run_all(run, seeds)
+        run.save_manifests()
+        return run, self.bj.results(run, seeds, self.d, os.path.join(self.d, "recon"), "p")
+
+    def urls(self):
+        return [u for u, _h in self.site.log]
+
+    def test_rerun_reuses_disk_and_rechecks_entries(self):
+        self.go([B + "static/js/runtime.js"])
+        first = self.urls()
+        self.assertTrue(set(CHUNKS) <= set(first))
+        self.assertEqual(sum(u.endswith(".map") for u in first), 1)     # the entry probe, a 404
+        run, d = self.go([B + "static/js/runtime.js"] + list(CHUNKS))   # recon js's own fetches come back as seeds
+        self.assertEqual(sorted(self.urls()), [B, B + "static/js/runtime.js"])   # entries only, no chunk, no map
+        self.assertTrue(all("If-None-Match" in h for _u, h in self.site.log))
+        st = d["hosts"]["app.acme.test"]
+        self.assertEqual((st["fetched"], st["reused"], st["routes"]), (0, 10, 8))
+        self.assertEqual(len(st["never_visited"]), 7)                  # still diffed against the visited paths
+
+    def test_changed_entry_fetches_only_new_urls(self):
+        self.go([B + "static/js/runtime.js"])
+        self.site.files[B + "static/js/runtime.js"] += b'r.u=e=>"static/js/"+e+"."+{9:"c9"}[e]+".chunk.js";'
+        self.site.files[B + "static/js/9.c9.chunk.js"] = b"var x=1;"
+        self.go([B + "static/js/runtime.js"])
+        self.assertEqual(sorted(self.urls()), [B, B + "static/js/9.c9.chunk.js", B + "static/js/runtime.js"])
+
+    def test_map_probes_stop_after_misses(self):
+        self.site.files[B + "static/js/runtime.js.map"] = b'{"version":3,"sources":["a.js"],"sourcesContent":["x"]}'
+        self.go([B + "static/js/runtime.js"])   # the entry has a map, so every chunk is probed: all 404
+        maps = [u for u in self.urls() if u.endswith(".map")]
+        self.assertEqual(len(maps), 1 + self.bj.MAP_MISSES)
+        with open(os.path.join(self.d, ".manifests", "app.acme.test.json")) as f:
+            self.assertTrue(json.load(f)["no_maps"])
+
+    def test_host_filter_keeps_other_results(self):
+        self.go([B + "static/js/runtime.js"])
+        self.go([B + "static/js/runtime.js", C + "x.js"], only=["new.acme.test"])
+        self.assertEqual(sorted(self.urls()), [C, C + "x.js", C + "x.js.map"])
+        with open(os.path.join(self.d, "recon", "js.json")) as f:
+            self.assertEqual(sorted(json.load(f)["hosts"]), ["app.acme.test", "new.acme.test"])
+
+    def test_refresh_fetches_everything(self):
+        self.go([B + "static/js/runtime.js"])
+        n = len(self.urls())
+        self.go([B + "static/js/runtime.js"], refresh=True)
+        self.assertEqual(len(self.urls()), n)
+        self.assertFalse(any(h for _u, h in self.site.log))       # no conditional headers either
+
+    def test_guard_answers_never_cached(self):
+        get = self.site.get
+        self.site.get = lambda u, e=None: (502, b"", None, "dns", {}) if u.endswith("0.c0.chunk.js") else get(u, e)
+        self.go([B + "static/js/runtime.js"])
+        self.site.get = get
+        self.go([B + "static/js/runtime.js"])
+        self.assertIn(B + "static/js/0.c0.chunk.js", self.urls())      # asked again, not remembered
+
+    def test_cli_refuses_out_of_scope_host(self):
+        with mock.patch.object(self.bj, "WORK", self.d), mock.patch.object(self.bj, "PROGRAMS", self.d), \
+                mock.patch.object(self.bj.gp, "read_profile", return_value={}), \
+                mock.patch.object(self.bj.gp, "Policy", return_value=Policy()), \
+                mock.patch.dict(os.environ, {"BOUNTY_HANDLE": "p"}):
+            self.assertEqual(self.bj.main(["--host", "evil.test"]), 64)
+            self.assertEqual(self.bj.main(["--bogus"]), 64)
 
 
 class SourceMaps(unittest.TestCase):
@@ -232,6 +347,19 @@ class JsCmd(Base):
         with self.assertRaises(BountyError) as cm:
             self._js(False)
         self.assertEqual(cm.exception.exit_code, 6)
+
+    def test_host_and_refresh(self):
+        with mock.patch.object(recon.guard, "running", return_value=True), \
+                mock.patch.object(recon.shell, "active_program", return_value="test-acme"), \
+                mock.patch.object(recon.guard, "_docker", return_value=(0, "", "")), \
+                mock.patch.object(recon.guard, "flow_records", return_value=("test-acme", self.RECS)):
+            ran = []
+            recon.js_cmd(self.ws, None, run=lambda a: ran.append(a) or 0, by_claude=False,
+                         hosts=["App.acme.test"], refresh=True)
+            self.assertEqual(ran[0][-4:], ["bounty-js", "--host", "app.acme.test", "--refresh"])
+            with self.assertRaises(BountyError) as cm:
+                recon.js_cmd(self.ws, None, run=lambda a: 0, by_claude=False, hosts=["community.acme.test"])
+            self.assertEqual(cm.exception.exit_code, 64)
 
     def test_list_count(self):
         self.put("hosts.jsonl", [{"host": "app.acme.test", "scope": "in-scope", "first_seen": "2026-01-01T00:00:00Z"}])
