@@ -765,6 +765,7 @@ got=$(flows test-acme | tail -n +"$((before + 1))" | python3 -c 'import json,sys
 expect "$rc $got" "0 ['claude']" "recon js started by the copilot is labelled claude"
 # BE-42: one new host in the flows; a re-run fetches it and only re-checks the old hosts' entry points.
 docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null "https://js2.acme.test/rjs/static/js/main.js"
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null "https://js2.acme.test/rjs/bot/app.js"   # 403 to recon js
 sleep 1
 before=$(flows test-acme | wc -l)
 env -u CLAUDECODE host/bounty recon js >"$WS/js2.out" 2>"$WS/js2.err"; rc=$?
@@ -776,8 +777,11 @@ ok = [urllib.parse.urlsplit(r["url"]) for r in rs if r["decision"] == "allowed" 
 new = sorted(u.path for u in ok if u.hostname == "js2.acme.test")
 old = [u.path for u in ok if u.hostname != "js2.acme.test"]
 print(new, len(old) <= 10, [p for p in old if p.endswith(".map") or "chunk" in p or "-L1" in p or "-D1." in p and "index" not in p])')
-expect "$rc $got" "0 ['/', '/rjs/static/js/main.js', '/rjs/static/js/main.js.map'] True []" \
-  "re-run with one new host: that host fetched, the old hosts only their entry points re-checked (no chunk, no map)"
+expect "$rc $got" "0 ['/', '/rjs/bot/app.js.map', '/rjs/static/js/main.js.map'] True []" \
+  "re-run with one new host: that host fetched (its two scripts from your browser's loads), the old hosts only their entry points re-checked (no chunk, no map)"
+got=$(python3 -c 'import json,sys; h=json.load(open(sys.argv[1]))["hosts"]["js2.acme.test"]; print(h["from_flows"], h["blocked"])' "$WS/work/test-acme/recon/js.json" 2>&1)
+[ -s "$WS/work/test-acme/js/js2.acme.test/rjs/bot/app.js" ] && got="$got saved" || got="$got missing"
+expect "$got" "2 [] saved" "a script the target's bot wall refuses to recon js is taken from your browser's load in the flow store, never requested"
 grep -q "reused from disk" "$WS/js2.out" && check ok "recon js says what it reused" || check bad "recon js says what it reused ($(cat "$WS/js2.out"))"
 
 echo "== (s) browse-only hosts you approve (CONTRACTS §3.5)"

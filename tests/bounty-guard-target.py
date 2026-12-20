@@ -125,6 +125,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             ctype = "text/plain"
         elif self.path == "/" and (self.headers.get("Host") or "").split(":")[0] == "acme.test":
             body, ctype = VITE_HTML, "text/html"
+        elif self.path == "/rjs/bot/app.js":     # BE-42: a bot wall that lets only a browser-ish client in
+            ok = "curl/" in (self.headers.get("User-Agent") or "")   # the guard wraps it in the program's UA
+            status, extra = (200, {}) if ok else (403, {"cf-mitigated": "challenge"})
+            body, ctype = (b'var r="/rjs/bot-route";', "application/javascript") if ok else (b"<html>challenge</html>", "text/html")
         elif self.path in RJS:
             body = RJS[self.path]
             ctype = "application/javascript"
