@@ -317,6 +317,20 @@ the decoded body; an answer whose encoding can't be undone becomes a guard error
 Requests without a marker (plain claude, tools, the human port) never get a session. Values live
 only in root processes and the guard (memory, the grant, the guard-only `.mitm` request).
 
+Which session (`bounty-ac as-grant`, BE-44): your answered 2xx human target flows, minus any that
+carry the other account's stored session. The account is the newest flow whose answer shows its
+`--from-flows` identifier, else its stored session; its subs are the JWT `sub`s (payload only, no
+signature check) in that session's headers, **cookie values included** (Clerk's `__session`). Per
+header name one source: Authorization / X-…-Token from the newest flow whose token headers carry a
+JWT for those subs (often another host: Clerk's `/v1/client` has only cookies, the API gets the
+Bearer); Cookie and the other session headers (CSRF) from the identified flow or a later one of the
+account. A flow with a JWT for any other sub is never used. Flows to the command's target host rank
+first, then its registrable domain, then any (newest first within each); the target is the one
+host its `http(s)://` arguments name, none or several = no preference. This only ranks your own
+flows; scope stays the guard's per request. Without subs: the identified flow's session as is.
+`bounty-run` prints names, hosts and times only: `session from your newest request as A
+(Authorization ← api.x.com 18:03:31Z, Cookie ← clerk.x.com 18:03:30Z)`.
+
 ## 4. Ranking (ADR 007)
 
 `host/bounty programs rank [--json] [--top N] [--explain <handle>] [--include-no-bounty] [--include-join]`
