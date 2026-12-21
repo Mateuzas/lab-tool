@@ -544,6 +544,41 @@ class Refusals(unittest.TestCase):
             self.assertNotIn(r, text)          # a readable explanation, not the bare code
 
 
+class RunAs(unittest.TestCase):
+    """BE-43: bounty-run --as: the marker, the label and the per-request gate."""
+    def test_marker(self):
+        gid = "0123456789abcdef" * 2
+        self.assertEqual(gp.as_marker("as:a:" + gid), ("a", gid))
+        self.assertEqual(gp.as_marker(" as:b:%s " % gid), ("b", gid))
+        for bad in (None, "claude", "as:c:" + gid, "as:a:" + gid[:-1], "as:a:%s:x" % gid, "as:A:" + gid):
+            self.assertIsNone(gp.as_marker(bad))
+        self.assertEqual(gp.actor_for("claude", "as:a:" + gid), "claude")     # never another actor
+        self.assertEqual(gp.actor_for("human", "as:a:" + gid), "tool:unknown")
+
+    def test_label(self):
+        self.assertEqual(gp.as_label("a", False), "claude as a")
+        self.assertEqual(gp.as_label("b", True), "claude as b write")
+
+    def test_method_gate(self):
+        g = {"headers": [["Cookie", "sid=x"]], "write": False}
+        for m in ("GET", "head", "OPTIONS"):
+            self.assertIsNone(gp.as_decision(g, m))
+        for m in ("POST", "PUT", "PATCH", "DELETE", "PROPFIND", None):
+            self.assertEqual(gp.as_decision(g, m), "as-write")
+        self.assertIsNone(gp.as_decision(dict(g, write=True), "DELETE"))
+        self.assertEqual(gp.as_decision(g, "GET", upgrade=True), "as-upgrade")
+
+    def test_grant_and_session_first(self):
+        self.assertEqual(gp.as_decision(None, "GET"), "as-no-grant")
+        self.assertEqual(gp.as_decision({"headers": None, "write": True}, "POST"), "as-no-session")
+
+    def test_refusal_text(self):
+        body = gp.refusal_body("as-no-session", text="no session for account A: browse as A in Burp first")
+        self.assertEqual(body, "bounty-guard REFUSED (as-no-session): this response is from the scope guard, not the target\n"
+                               "no session for account A: browse as A in Burp first\n")
+        self.assertIn("--write", gp.refusal_body("as-write"))
+
+
 class ScopeForms(unittest.TestCase):
     """BE-39: every form a scope entry comes in; bounty/tests/test_scope.py checks recon agrees."""
     FORMS = [  # (type, value, [(host, port, path, allowed)])

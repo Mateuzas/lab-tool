@@ -11,12 +11,27 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "host"))
 import burp_redact_mcp as br  # noqa: E402
+import redact_core as rc  # noqa: E402  (on the path via burp_redact_mcp)
 
 FAKE_JWT = ".".join(['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiJ0ZXN0In0', 'c2lnbmF0dXJl'])  # assembled at runtime so secret scanners don't flag the fixture
 REQUEST = ("GET /api/me?id=42&access_token=SECRET1&lang=en HTTP/1.1\r\nHost: app.example.test\r\n"
            "Cookie: sid=SECRET2; theme=dark\r\nX-Csrf-Token: SECRET3\r\nAccept: */*\r\n\r\n")
 RESPONSE = ("HTTP/1.1 200 OK\r\nSet-Cookie: sid=SECRET4; HttpOnly\r\nContent-Type: application/json\r\n"
             "\r\n{\"email\":\"a@example.test\",\"token\":\"SECRET5\",\"id\":42}")
+
+
+class Scrub(unittest.TestCase):
+    """BE-43: the guard's redaction of bounty-run --as answers."""
+    def test_injected_values_and_tokens(self):
+        val = "s3ss10n-" + "v" * 12
+        out = rc.scrub('{"note":"you are %s","access_token":"t0k","jwt":"%s"}\nset-cookie: sid=%s' % (val, FAKE_JWT, val),
+                       ["sid=" + val, val, "short"])
+        for leak in (val, "t0k", FAKE_JWT):
+            self.assertNotIn(leak, out)
+        self.assertIn('"note": "you are [redacted]"', out)
+
+    def test_short_values_left(self):
+        self.assertEqual(rc.scrub("dark mode", ["dark"]), "dark mode")
 
 
 class Redactor(unittest.TestCase):

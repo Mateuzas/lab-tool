@@ -1,5 +1,5 @@
-"""Token/credential redaction shared by host/burp_redact_mcp.py (BE-35) and the recon js flow-store
-fallback (bounty-ac js-flows, BE-42). Stdlib only; behaviour pinned by tests/test_burp_redact.py."""
+"""Token/credential redaction shared by host/burp_redact_mcp.py (BE-35), the recon js flow-store
+fallback (bounty-ac js-flows, BE-42) and the guard's bounty-run --as answers (BE-43). Stdlib only; behaviour pinned by tests/test_burp_redact.py."""
 
 import json
 import re
@@ -75,3 +75,11 @@ def redact(text):
         pos = end
     out.append(redact_plain(text[pos:]))
     return "".join(out)
+
+
+def scrub(text, values=()):
+    """An answer to a bounty-run --as request (BE-43): every injected session value (8+ chars, so
+    short ones don't mangle the text) replaced, then the usual redaction."""
+    for v in sorted({v for v in values if len(v) >= 8}, key=len, reverse=True):
+        text = text.replace(v, R)
+    return redact(text)

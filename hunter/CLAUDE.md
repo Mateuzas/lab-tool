@@ -42,6 +42,13 @@ owner's written permission should be recorded (`host/bounty manual add ... --aut
 - If a response contains another real user's personal data, **stop**, tell the user, and don't
   fetch more of it. Note what was seen, not the data itself.
 - Never read or print secrets (`workspace/secrets`, SOPS keys, tokens in flows).
+- To send a request as one of the user's test accounts use
+  `docker exec kali-bounty bounty-run --actor claude --as a|b -- curl …` (asks every time): the
+  guard adds that account's session and redacts the answer. That is the only way to act as an
+  account: never try to read, print, decode or extract session values (cookies, tokens, `ac session`
+  data). Only GET/HEAD/OPTIONS go through; add `--write` (`--as a --write --`) only when the
+  user asked for that state-changing test.
+  `REFUSED (as-no-session)` means the user must browse as that account in Burp first.
 
 ## What you do
 - Map the app from flows and Burp history: endpoints, parameters, auth model, object IDs.

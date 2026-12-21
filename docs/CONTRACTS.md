@@ -299,6 +299,24 @@ stopped**, only logged; keep attacks on the program's hosts. Same-organisation a
 hosts stay refused, and the actor comes from the listener port and uid (§3.3, §5), so tools and
 Claude can't use this lane.
 
+### 3.8 Claude as a test account: `bounty-run --as` (BE-43)
+User decision 2026-12-21: short-lived sessions (Clerk JWTs, ~60 s) that the user's Burp browser
+keeps fresh. On the claude port (8082) only, an `X-Bounty-Actor: as:<a|b>:<run id>` marker (§6) is
+honoured when a grant for that run id exists (root-owned, its bounty-run alive, same account and
+active program); the actor stays `claude` for every §3.1 decision (scope, `scope.out` first, no
+browse/asset/third-party lane, the claude bucket), only the flow-log label changes (§5). After the
+scope decision allows the request, refused in this order (§3.2 format): `as-no-grant` (no such
+running grant), `as-no-session` (the grant has no session: "no session for account A: browse as A in
+Burp first"), `as-upgrade` (an `Upgrade` header: frames would skip redaction), `as-write` (not
+GET/HEAD/OPTIONS and the run has no `--write`). Then the grant's session headers **replace** any of
+the same name the command sent (never merged) before the program's identification headers.
+The answer is redacted before the client and the flow store see it: every injected value (whole
+header values, an Authorization's credential, each cookie value; 8+ chars) → `[redacted]`, then
+`redact_core` (credential headers incl. `Set-Cookie`, token-ish fields, JWTs) on every header and
+the decoded body; an answer whose encoding can't be undone becomes a guard error `as-redact` (502).
+Requests without a marker (plain claude, tools, the human port) never get a session. Values live
+only in root processes and the guard (memory, the grant, the guard-only `.mitm` request).
+
 ## 4. Ranking (ADR 007)
 
 `host/bounty programs rank [--json] [--top N] [--explain <handle>] [--include-no-bounty] [--include-join]`
@@ -355,7 +373,8 @@ verification failure, server_connect refusal) also has `"error": "<text>"` and
 `"guard_error": "dns|connect|tls|upstream"` (BE-40, BE-28).
 
 `actor` comes from the `X-Bounty-Actor` request header, which `bounty-run` sets and the guard
-**strips** before forwarding. Requests without it are `human` (Burp, the terminal). `egress_ip` is
+**strips** before forwarding. `bounty-run --as` requests (§3.8) are `claude as a|b` (`claude as a
+write` with `--write`) with `"as_source": "browser|stored"`; no header value is ever logged. Requests without it are `human` (Burp, the terminal). `egress_ip` is
 looked up once per guard start via a `recon-source` and logged on every line.
 
 ## 6. CLI: `host/bounty`
@@ -396,6 +415,19 @@ end if there were any (BE-36):
 `bounty-guard: <N> request(s) answered by the guard (target not reached)`. Another client with the same actor in that
 window (e.g. Burp as `human`) is listed too. Not for login shells (`bash -l`) or the `bounty-*`
 helpers, which report refusals themselves. Exit code: the command's own.
+
+**As a test account (BE-43).** `bounty-run --actor claude --as a|b [--write] -- <cmd>` (cmd: curl,
+httpx, katana, ffuf, nuclei; else exit 64; `--as` with `--actor human` or `--write` without `--as`:
+64). Before the command starts, `bounty-ac as-grant` (root) picks that account's session: the
+session headers (§13.1 rule) of the newest `human`, allowed, in-scope 2xx request in the last 24 h of
+the account, which is the one whose answer shows the account's `--from-flows` identifier (stored
+with the session), or a newer request carrying a JWT with the same `sub` (a token the browser
+refreshed), never one carrying the other account's stored session; else the stored `ac session`.
+It writes a grant `/dev/shm/bounty-guard/as/<run id>.json` (root:guard 0640: who, write, pid,
+handle, headers, source) and prints `bounty-run: as account A: session from your newest request as A
+(<ts>)` / `… from its stored ac session` / `no session for account A: browse as A in Burp first`.
+The tool's marker header is `X-Bounty-Actor: as:<a|b>:<run id>` (32 hex, no value); the grant is
+removed when the run ends (and ignored once its pid is gone). Guard side: §3.8.
 
 ## 7. Finding: `findings/<id>/finding.md` (draft)
 
@@ -758,6 +790,8 @@ Burp's legacy SSE endpoint (`http://127.0.0.1:9876`, `BURP_MCP_URL` overrides), 
 tools from `tools/list` and refuses calls to them, and redacts every `tools/call` text result
 (credential headers → `Name: [redacted]`, token-ish query/form/JSON values → `[redacted]`, JWTs →
 `[redacted-jwt]`). Non-text content, unexpected shapes and other result types are withheld as errors.
+`bounty-run --actor claude --as a|b [--write] -- <cmd>` (§3.8) is **ask** (approved per command),
+never allow; `ac session` and `ac replay` stay denied.
 Local, traffic-free commands the copilot may run without asking: `program show`, `recon list`,
 `ac status|candidates|results`, `finding list|new|evidence`, `time status`, `guard status`,
 `flows`, `programs list`. Denied: `recon map|exposures|passive`, `ac session|replay`,

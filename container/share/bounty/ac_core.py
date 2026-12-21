@@ -4,6 +4,7 @@ bounty-ac (in kali-bounty) uses it to pick and rebuild requests and judge the an
 unit tests import it by path, like guard_policy.py. Nothing here touches the network or disk.
 """
 
+import base64
 import difflib
 import json
 import re
@@ -26,6 +27,7 @@ WRITES = ("POST", "PUT", "PATCH", "DELETE")
 TINY = 8                    # an answer this short (stripped) says nothing about whose data it is
 REPRESENTATION = ("return=representation", "count=exact")
 # PostgREST's Content-Range has no unit ("0-24/100", "*/0"); an HTTP byte range says "bytes ...".
+_JWT = re.compile(r"eyJ[\w-]*\.[\w-]+\.[\w-]*")
 _PGRST_RANGE = re.compile(r"^\s*(\*|[0-9]+-[0-9]+)/(\*|[0-9]+)\s*$")
 
 
@@ -204,6 +206,50 @@ def pick_session(flows, ident, others=()):
         if best is None or (fl.get("ts") or "") > (best[0].get("ts") or ""):
             best = (fl, sess)
     return best
+
+
+def jwt_subs(pairs):
+    """`sub` claims of the JWTs in session header values: which account a short-lived token is for."""
+    out = set()
+    for _, value in pairs or []:
+        for tok in _JWT.findall(value or ""):
+            part = tok.split(".")[1]
+            try:
+                claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+            except ValueError:
+                continue
+            if isinstance(claims, dict) and isinstance(claims.get("sub"), str) and claims["sub"]:
+                out.add(claims["sub"])
+    return out
+
+
+def as_session(flows, ident, stored, others=()):
+    """bounty-run --as (BE-43): the session of the newest flow for this account -> (flow, session)
+    or None. The account is the one whose answer shows `ident` (pick_session, as `ac session
+    --from-flows`), else the `stored` session; a newer request carrying a JWT for the same `sub`
+    (a token the browser refreshed, e.g. Clerk's 60 s JWT) wins over it."""
+    flows = list(flows)
+    best = pick_session(flows, ident, others) if ident else None
+    subs = jwt_subs(best[1] if best else stored)
+    for fl in flows if subs else ():
+        sess = keep_session(fl.get("headers"))
+        if (sess and subs & jwt_subs(sess) and not any(o and matches(o, fl.get("headers")) for o in others)
+                and (best is None or (fl.get("ts") or "") > (best[0].get("ts") or ""))):
+            best = (fl, sess)
+    return best
+
+
+def session_values(session):
+    """Every value an injected session could be echoed as: whole header values, an Authorization's
+    credential without its scheme, each cookie's value."""
+    out = []
+    for name, value in session or []:
+        out.append(value)
+        if name.lower() == "authorization":
+            out += value.split(None, 1)[1:]
+        elif name.lower() == "cookie":
+            out += list(cookie_pairs(value).values())
+    return out
 
 
 def session_expired(a_status, status, location=None):

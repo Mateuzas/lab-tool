@@ -210,6 +210,7 @@ host/bounty ac results
 |---|---|
 | `ac session a\|b [--marker TEXT]... [--clear]` | set (from stdin) or forget an account's session; markers are text only A's data contains |
 | `ac session a\|b --from-flows --identify TEXT` | take the session from your newest request (last 24 h) whose answer shows TEXT; never another account's session |
+| `docker exec kali-bounty bounty-run --actor claude --as a\|b [--write] -- curl …` | Claude's request as A or B (you approve each): the guard adds that account's session from your newest request as it in Burp (else the stored one) and redacts the answer; GET/HEAD/OPTIONS only unless `--write` |
 | `ac status [--json]` | which sessions are set |
 | `ac candidates [--since HOURS] [--limit N] [--json]` | A's 2xx in-scope requests (static files skipped); `safe` = GET/HEAD/OPTIONS |
 | `ac replay ID... [--unsafe ID]...` | replay through the guard as `tool:ac-check`; non-safe methods refused unless `--unsafe` |

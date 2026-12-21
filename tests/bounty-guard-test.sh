@@ -705,6 +705,54 @@ printf 'Cookie: sid=%s\n' "$SB" | host/bounty ac session b >/dev/null 2>&1
 got=$(host/bounty ac status --json | jget 'd["b"]["expired"]')
 expect "$got" "False" "setting B again clears expired?"
 
+echo "== (q2) bounty-run --as: Claude sends as a test account without seeing its session (BE-43)"
+# Fake unsigned JWTs, built here so no token-shaped literal sits in the repo (gitleaks).
+jwt() { python3 -c 'import base64, json, sys
+e = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")
+print(".".join([e({"alg": "none"}), e({"sub": sys.argv[1], "n": int(sys.argv[2])}), "sig" + sys.argv[2]]))' "$1" "$2"; }
+J1=$(jwt user_alice 1); J2=$(jwt user_alice 2); JB=$(jwt user_bob 3)
+asrun() { docker exec "$C" bounty-run --actor claude "$@"; }
+tlog() { docker exec "$T" sh -c 'grep "\"/as/" /tmp/requests.log | tail -1'; }
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -H "Authorization: Bearer $J1" https://app.acme.test/as/me    # A's page: alice
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -H "Authorization: Bearer $J2" https://app.acme.test/as/ping  # refreshed token
+host/bounty ac session a --from-flows --identify alice@acme.test >/dev/null 2>&1; rc=$?
+expect "$rc" 0 "ac session a --from-flows keeps alice@acme.test as A's identifier"
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -H "Authorization: Bearer $J2" https://app.acme.test/as/ping
+sleep 1
+out=$(asrun --as a -- curl -s -m 20 -H 'Authorization: Bearer wrong' -w '\n%{http_code}' https://app.acme.test/as/me 2>"$WS/as.err")
+expect "$(echo "$out" | tail -1)" 200 "(a) --as a gets 200"
+case "$out" in *alice@acme.test*) check ok "(a) the answer is alice's";; *) check bad "(a) the answer is alice's (got: $out)";; esac
+expect "$(tlog | jget 'd["auth"]')" "['Bearer $J2']" "(a) the newest token was sent, the command's own Authorization replaced, not merged"
+expect "$(flows test-acme | grep '/as/me' | tail -1 | jget '(d["actor"], d["as_source"], d["status"])')" "('claude as a', 'browser', 200)" "flow log: claude as a, source browser"
+expect "$(req claude https://app.acme.test/as/me)" "401 " "(b) the same call without --as gets 401"
+leaks=$( { echo "$out"; cat "$WS/as.err"; flows test-acme; } | grep -c -e "$J1" -e "$J2" -e "$JB")
+expect "$leaks" 0 "(c) no token value in the client's answer, bounty-run's output or the flow log"
+case "$out" in *'[redacted'*) check ok "(c) the echoed token came back redacted";; *) check bad "(c) the echoed token came back redacted";; esac
+grep -q "session from your newest request as A" "$WS/as.err" && check ok "bounty-run says which session it used" || check bad "bounty-run says which session it used"
+out=$(asrun --as a -- curl -s -m 20 -X POST -d x=1 -w '\n%{http_code}' https://app.acme.test/as/me 2>"$WS/as.err")
+expect "$(echo "$out" | tail -1)" 403 "(d) POST with --as and no --write refused"
+case "$out" in "bounty-guard REFUSED (as-write)"*) check ok "(d) standard refusal body";; *) check bad "(d) standard refusal body (got: $out)";; esac
+grep -q "bounty-guard: REFUSED POST https://app.acme.test/as/me .* as-write" "$WS/as.err" && check ok "(d) bounty-run prints the refusal line" || check bad "(d) bounty-run prints the refusal line"
+out=$(asrun --as a --write -- curl -s -m 20 -o /dev/null -X POST -d x=1 -w '%{http_code}' https://app.acme.test/as/me 2>/dev/null)
+expect "$out" 200 "(d) POST with --as --write passes"
+expect "$(flows test-acme | grep '/as/me' | tail -1 | jget 'd["actor"]')" "claude as a write" "flow log: claude as a write"
+expect "$(req claude -H "X-Bounty-Actor: as:a:0123456789abcdef0123456789abcdef" https://app.acme.test/as/me)" "401 " "a plain claude command with a forged marker gets no session"
+printf 'Authorization: Bearer %s\n' "$JB" | host/bounty ac session b >/dev/null 2>&1
+out=$(asrun --as b -- curl -s -m 20 -w '\n%{http_code}' https://app.acme.test/as/me 2>/dev/null)
+expect "$(echo "$out" | tail -1)" 200 "--as b falls back to B's stored session"
+expect "$(flows test-acme | grep '/as/me' | tail -1 | jget '(d["actor"], d["as_source"])')" "('claude as b', 'stored')" "flow log: source stored"
+host/bounty ac session b --clear >/dev/null 2>&1
+out=$(asrun --as b -- curl -s -m 20 https://app.acme.test/as/me 2>"$WS/as.err")
+case "$out" in "bounty-guard REFUSED (as-no-session)"*"no session for account B: browse as B in Burp first"*) check ok "(e) no session: standard refusal with a clear message";;
+  *) check bad "(e) no session: standard refusal with a clear message (got: $out)";; esac
+asrun --as a -- bash -c 'curl -s https://app.acme.test/as/me' >/dev/null 2>&1; rc=$?
+expect "$rc" 64 "--as only with tools that send the marker"
+docker exec "$C" bounty-run --actor human --as a -- curl -s https://app.acme.test/as/me >/dev/null 2>&1; rc=$?
+expect "$rc" 64 "--as is refused for --actor human"
+expect "$(as_root sh -c 'ls /dev/shm/bounty-guard/as | wc -l' | tr -d ' ')" 0 "grants end with their run"
+docker exec -u hunter "$C" ls /dev/shm/bounty-guard >/dev/null 2>&1 && check bad "hunter cannot read the grants" || check ok "hunter cannot read the grants"
+printf 'Cookie: sid=%s\n' "$SB" | host/bounty ac session b >/dev/null 2>&1
+
 echo "== (r) curated exposure checks on mapped live hosts (CONTRACTS §10.6)"
 use test-acme
 before=$(flows test-acme | wc -l)
