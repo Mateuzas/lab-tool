@@ -3,7 +3,8 @@
 
   session-set --who a|b         stdin: {"headers": "<pasted lines, cURL or raw request>", "markers": [...]}
   session-set --who a|b --from-flows [--since H]   stdin: {"identify": "<text>", "markers": [...]}: the
-                                session headers of the newest human request whose answer shows <text>
+                                session of the account whose answer shows <text> (any method; JWT
+                                subs, newer tokens merged with its cookies: as as-grant, BE-44)
   session-clear --who a|b
   as-grant --who a|b --id ID --pid PID [--write] [--host H]   for bounty-run --as (BE-43, BE-44): the
                                 session of the newest human requests for that account (as session-set
