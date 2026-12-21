@@ -223,20 +223,37 @@ def jwt_subs(pairs):
     return out
 
 
-def as_session(flows, ident, stored, others=()):
-    """bounty-run --as (BE-43): the session of the newest flow for this account -> (flow, session)
-    or None. The account is the one whose answer shows `ident` (pick_session, as `ac session
-    --from-flows`), else the `stored` session; a newer request carrying a JWT for the same `sub`
-    (a token the browser refreshed, e.g. Clerk's 60 s JWT) wins over it."""
-    flows = list(flows)
-    best = pick_session(flows, ident, others) if ident else None
+def as_session(flows, ident, stored, others=(), near=None):
+    """bounty-run --as (BE-43, BE-44): the session for this account from its newest flows ->
+    (session, {header name: flow it came from}) or None. The account is the one whose answer shows
+    `ident` (pick_session, as `ac session --from-flows`), else the `stored` session; its subs are the
+    JWT `sub`s in that session's headers, cookies included. A flow carrying a JWT for another sub or
+    the other account's session (`others`) is never used. Authorization / X-*-Token come from the
+    newest flow whose token headers carry those subs (a token the browser refreshed, e.g. Clerk's
+    60 s JWT, possibly for another host); Cookie and the other session headers from the identified
+    flow or a later one of the account. `near(host)` (higher = closer to the command's target) ranks
+    flows before their time. Without subs: the identified flow's session as it is."""
+    flows = [f for f in flows if not any(o and matches(o, f.get("headers")) for o in others)]
+    best = pick_session(flows, ident) if ident else None
     subs = jwt_subs(best[1] if best else stored)
-    for fl in flows if subs else ():
-        sess = keep_session(fl.get("headers"))
-        if (sess and subs & jwt_subs(sess) and not any(o and matches(o, fl.get("headers")) for o in others)
-                and (best is None or (fl.get("ts") or "") > (best[0].get("ts") or ""))):
-            best = (fl, sess)
-    return best
+    if not subs:
+        return (best[1], {n: best[0] for n, _ in best[1]}) if best else None
+    since = (best[0].get("ts") or "") if best else ""
+    rank = lambda f: (near(f.get("host")) if near else 0, f.get("ts") or "")
+    tok = rest = None
+    for f in flows:
+        sess = keep_session(f.get("headers"))
+        s = jwt_subs(sess)
+        if not s or not s <= subs:
+            continue
+        t = [p for p in sess if p[0].lower() != "cookie" and jwt_subs([p])]
+        r = [p for p in sess if p not in t]
+        if t and (tok is None or rank(f) > rank(tok[0])):
+            tok = (f, t)
+        if r and (f.get("ts") or "") >= since and (rest is None or rank(f) > rank(rest[0])):
+            rest = (f, r)
+    got = {n.lower(): (n, v, f) for f, pairs in filter(None, (rest, tok)) for n, v in pairs}   # tok's names win
+    return ([[n, v] for n, v, _ in got.values()], {n: f for n, _, f in got.values()}) if got else None
 
 
 def session_values(session):

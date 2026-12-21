@@ -24,6 +24,14 @@ def _core():
 
 
 core = _core()
+
+
+def _guard_policy():
+    p = os.path.join(ROOT, "container", "share", "bounty", "guard_policy.py")
+    spec = importlib.util.spec_from_file_location("guard_policy", p)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
 A = [["Cookie", "sid=aaaaaaaaaaaaaaaaaaaa; theme=dark"], ["X-Csrf", "tokA"]]
 B = [["Cookie", "sid=bbbbbbbbbbbbbbbbbbbb"], ["X-Csrf", "tokB"]]
 
@@ -110,27 +118,74 @@ def _jwt(sub, n):
 
 
 class AsSession(unittest.TestCase):
-    """BE-43: bounty-run --as takes the newest flow for the account, following refreshed JWTs."""
-    def fl(self, ts, tok, body=b"{}"):
-        return {"ts": ts, "headers": [["Host", "a.test"], ["Authorization", "Bearer " + tok]], "body": body}
+    """BE-43/BE-44: bounty-run --as takes the newest flows for the account, following refreshed JWTs by sub."""
+    def fl(self, ts, tok, body=b"{}", host="a.test", cookie=None):
+        h = [["Host", host]] + ([["Authorization", "Bearer " + tok]] if tok else []) + ([["Cookie", cookie]] if cookie else [])
+        return {"ts": ts, "host": host, "headers": h, "body": body}
+
+    def near(self, target):
+        gp = _guard_policy()
+        return lambda h: 2 if h == target else int(gp.registrable_domain(h or "") == gp.registrable_domain(target))
 
     def test_follows_refreshed_jwt(self):
         flows = [self.fl("10", _jwt("alice", 1), b"alice@a.test"), self.fl("11", _jwt("alice", 2)),
                  self.fl("12", _jwt("bob", 3)), self.fl("09", _jwt("alice", 0))]
-        fl, sess = core.as_session(flows, "alice@a.test", None)
+        sess, src = core.as_session(flows, "alice@a.test", None)
         self.assertEqual(sess, [["Authorization", "Bearer " + _jwt("alice", 2)]])
-        self.assertEqual(core.jwt_subs(sess), {"alice"})
+        self.assertEqual(src["Authorization"]["ts"], "11")
+
+    def test_cookie_jwt_sub_picks_bearer_on_other_host(self):
+        """The BE-44 repro: the identified request has only cookies (one a JWT for the sub); a newer
+        request to another host carries a Bearer for the same sub: it wins, merged with the cookies."""
+        cookie = "__session=%s; __client=%s" % (_jwt("user_a", 1), "c" * 24)
+        clerk = self.fl("18:03:30.882", None, b'{"identifier":"alice@a.test"}', "clerk.x.test", cookie)
+        bff = self.fl("18:03:31.410", _jwt("user_a", 2), b"[]", "search-bff.x.test")
+        for near in (None, self.near("search-bff.x.test")):
+            sess, src = core.as_session([clerk, bff], "alice@a.test", None, near=near)
+            self.assertEqual(sess, [["Cookie", cookie], ["Authorization", "Bearer " + _jwt("user_a", 2)]])
+            self.assertEqual({n: f["host"] for n, f in src.items()},
+                             {"Cookie": "clerk.x.test", "Authorization": "search-bff.x.test"})
+
+    def test_newer_cookies_of_the_account_win(self):
+        """Cookie from the identified request or a later one of the account, never an older one."""
+        c1, c2, c3 = ("__session=%s; sid=%s" % (_jwt("user_a", n), ch * 20) for n, ch in ((1, "c"), (3, "d"), (0, "e")))
+        flows = [self.fl("10", None, b"alice@a.test", "clerk.x.test", c1), self.fl("09", None, b"{}", "x.test", c3),
+                 self.fl("11", _jwt("user_a", 2), b"[]", "api.x.test"), self.fl("12", None, b"{}", "www.x.test", c2)]
+        sess, src = core.as_session(flows, "alice@a.test", None, near=self.near("x.test"))
+        self.assertEqual((sess[0], src["Cookie"]["ts"], src["Authorization"]["ts"]), (["Cookie", c2], "12", "11"))
+
+    def test_different_sub_never_used(self):
+        cookie = "__session=%s" % _jwt("user_a", 1)
+        flows = [self.fl("10", None, b"alice@a.test", "clerk.x.test", cookie),
+                 self.fl("11", _jwt("user_b", 2), b"[]", "search-bff.x.test"),
+                 self.fl("12", _jwt("user_a", 3), b"[]", "search-bff.x.test", "__session=%s" % _jwt("user_b", 4))]
+        sess, src = core.as_session(flows, "alice@a.test", None, near=self.near("search-bff.x.test"))
+        self.assertEqual((sess, set(src)), ([["Cookie", cookie]], {"Cookie"}))
+
+    def test_same_host_then_domain_preferred(self):
+        cookie = "__session=%s" % _jwt("user_a", 1)
+        flows = [self.fl("10", None, b"alice@a.test", "clerk.x.test", cookie),
+                 self.fl("11", _jwt("user_a", 2), b"[]", "search-bff.x.test"),
+                 self.fl("12", _jwt("user_a", 3), b"[]", "api.x.test"),
+                 self.fl("13", _jwt("user_a", 4), b"[]", "api.y.test")]
+        auth = lambda target: core.as_session(flows, "alice@a.test", None, near=self.near(target))[1]["Authorization"]["ts"]
+        self.assertEqual([auth("search-bff.x.test"), auth("new.x.test"), auth("other.z.test")], ["11", "12", "13"])
+        self.assertEqual(core.as_session(flows, "alice@a.test", None)[1]["Authorization"]["ts"], "13")
 
     def test_stored_session_without_identifier(self):
         stored = [["Authorization", "Bearer " + _jwt("alice", 0)]]
-        self.assertEqual(core.as_session([self.fl("11", _jwt("alice", 5))], None, stored)[0]["ts"], "11")
+        self.assertEqual(core.as_session([self.fl("11", _jwt("alice", 5))], None, stored)[1]["Authorization"]["ts"], "11")
         self.assertIsNone(core.as_session([self.fl("11", _jwt("bob", 5))], None, stored))
         self.assertIsNone(core.as_session([self.fl("11", _jwt("bob", 5))], None, [["Cookie", "sid=" + "a" * 20]]))
 
     def test_other_account_skipped(self):
         other = [["Authorization", "Bearer " + _jwt("alice", 2)]]
         flows = [self.fl("10", _jwt("alice", 1), b"alice@a.test"), self.fl("11", _jwt("alice", 2))]
-        self.assertEqual(core.as_session(flows, "alice@a.test", None, (other,))[0]["ts"], "10")
+        self.assertEqual(core.as_session(flows, "alice@a.test", None, (other,))[1]["Authorization"]["ts"], "10")
+        b = [["Cookie", "sid=" + "b" * 20]]
+        flows = [self.fl("10", None, b"alice@a.test", "clerk.x.test", "__session=" + _jwt("user_a", 1)),
+                 self.fl("11", _jwt("user_a", 2), b"[]", "search-bff.x.test", "sid=" + "b" * 20)]
+        self.assertEqual(set(core.as_session(flows, "alice@a.test", None, (b,))[1]), {"Cookie"})
 
     def test_session_values(self):
         got = core.session_values([["Authorization", "Bearer abc.def"], ["Cookie", "sid=xyz; theme=dark"]])

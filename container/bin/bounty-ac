@@ -5,10 +5,11 @@
   session-set --who a|b --from-flows [--since H]   stdin: {"identify": "<text>", "markers": [...]}: the
                                 session headers of the newest human request whose answer shows <text>
   session-clear --who a|b
-  as-grant --who a|b --id ID --pid PID [--write]   for bounty-run --as (BE-43): the session of the
-                                newest human request for that account (as session-set --from-flows,
-                                following refreshed JWTs), else the stored one, in a grant only root
-                                and the guard read; prints {"who", "source", "ts"}, never a value
+  as-grant --who a|b --id ID --pid PID [--write] [--host H]   for bounty-run --as (BE-43, BE-44): the
+                                session of the newest human requests for that account (as session-set
+                                --from-flows, following refreshed JWTs by sub, requests to H first),
+                                else the stored one, in a grant only root and the guard read; prints
+                                {"who", "source", "ts", "from": {header name: {"host", "ts"}}}, never a value
   status                        JSON: per account header names, marker count, set_at (never values)
   candidates [--since H] [--limit N]   JSON rows of A's replayable flows
   replay --ids ID,... [--unsafe ID,...]   B + no-session replays through the guard as tool:ac-check
@@ -105,7 +106,7 @@ def session_from_flows(handle, who, ident, since_hours):
 def human_flows(handle, since_hours):
     """Your (human) answered 2xx target flows in this program, shaped for ac.pick_session."""
     idx = {k: r for k, r in log_index(handle, since_hours).items() if r.get("actor") == "human"}
-    return ({"ts": idx[fid].get("ts"), "headers": headers_of(fl), "body": body_of(fl.response), "fl": fl}
+    return ({"ts": idx[fid].get("ts"), "host": idx[fid].get("host"), "headers": headers_of(fl), "body": body_of(fl.response), "fl": fl}
             for fid, fl in read_flows(handle, set(idx), since_hours).items() if fl.response is not None)
 
 
@@ -142,9 +143,16 @@ def cmd_as_grant(a):
     Grants of runs that are gone are removed first."""
     s = load_session(a.handle, a.who) or {}
     other = (load_session(a.handle, "b" if a.who == "a" else "a") or {}).get("headers")
-    got = ac.as_session(human_flows(a.handle, a.since), s.get("identify"), s.get("headers"), (other,)) if (s.get("identify") or s.get("headers")) else None
+    host = gp.norm_host(a.host or "")
+    near = None
+    if host:   # BE-44: the command's one target host; anything else: no preference
+        near = lambda h: 2 if h == host else int(gp.registrable_domain(h or "") == gp.registrable_domain(host))
+    got = ac.as_session(human_flows(a.handle, a.since), s.get("identify"), s.get("headers"), (other,), near) if (s.get("identify") or s.get("headers")) else None
+    src = {}
     if got:
-        headers, source, ts = got[1], "browser", got[0].get("ts")
+        headers, source = got[0], "browser"
+        src = {n: {"host": f.get("host"), "ts": f.get("ts")} for n, f in got[1].items()}
+        ts = max(v["ts"] or "" for v in src.values())
     else:
         headers, source, ts = s.get("headers"), ("stored" if s.get("headers") else None), s.get("set_at")
     gid = grp.getgrnam("guard").gr_gid
@@ -164,7 +172,7 @@ def cmd_as_grant(a):
         json.dump({"who": a.who, "write": a.write, "pid": a.pid, "handle": a.handle, "headers": headers,
                    "source": source}, f)
     os.replace(p + ".tmp", p)
-    print(json.dumps({"who": a.who, "source": source, "ts": ts}))
+    print(json.dumps({"who": a.who, "source": source, "ts": ts, "from": src}))
     return 0
 
 
@@ -417,6 +425,7 @@ def main(argv):
             s.add_argument("--id", required=True)
             s.add_argument("--pid", required=True, type=int)
             s.add_argument("--write", action="store_true")
+            s.add_argument("--host", default="")
             s.add_argument("--since", type=float, default=24.0)
         if name == "session-set":
             s.add_argument("--from-flows", action="store_true")

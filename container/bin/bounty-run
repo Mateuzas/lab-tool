@@ -33,8 +33,9 @@ Matched by actor label and the run's time window, so another same-actor client i
 themselves): those are exec'd directly as before.
 --actor claude --as a|b (BE-43): the guard sends this command's requests (curl, httpx, katana,
 ffuf, nuclei: they carry the marker header `X-Bounty-Actor: as:<a|b>:<run id>`) with that test
-account's session headers, taken from your newest request as that account (`bounty-ac as-grant`),
-else its stored `ac session`. The values stay in root and the guard: never in argv, env, files
+account's session headers, taken from your newest requests as that account (`bounty-ac as-grant`:
+tokens followed by JWT sub, requests to the command's one URL host first, then its domain), else
+its stored `ac session`; it prints where each header came from (names, hosts, times; no values). The values stay in root and the guard: never in argv, env, files
 hunter reads or the output; the guard redacts the answers. Only GET/HEAD/OPTIONS unless --write.
 Flow-log actor `claude as a` (`claude as a write`). The grant ends with this run.
 Exit: the command's own code (128+N if killed by signal N); 6 refused; 64 usage.
@@ -47,6 +48,7 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.parse
 
 SHARE = os.environ.get("BOUNTY_SHARE", "/usr/local/share/bounty")
 sys.path.insert(0, SHARE)
@@ -273,12 +275,26 @@ def parse(argv):
     usage("missing -- before the command")
 
 
-def as_grant(who, write, gid):
+def target_host(cmd):
+    """The one host the command's http(s) URL arguments name, else '' (none or several). Only ranks
+    which of your requests the session comes from (BE-44); the guard still decides every request."""
+    hosts = set()
+    for a in cmd[1:]:
+        if a[:7].lower() == "http://" or a[:8].lower() == "https://":
+            try:
+                hosts.add(gp.norm_host(urllib.parse.urlsplit(a).hostname))
+            except ValueError:
+                return ""
+    return hosts.pop() if len(hosts) == 1 else ""
+
+
+def as_grant(who, write, gid, host):
     """Have bounty-ac write this run's grant (root and the guard only). Prints which session it uses."""
     handle = active_handle()
     if not handle:
         return   # no program: the guard refuses everything anyway
-    argv = ["bounty-ac", "as-grant", "--handle", handle, "--who", who, "--id", gid, "--pid", str(os.getpid())]
+    argv = ["bounty-ac", "as-grant", "--handle", handle, "--who", who, "--id", gid, "--pid", str(os.getpid()),
+            "--host", host]
     r = subprocess.run(argv + (["--write"] if write else []), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                        universal_newlines=True)
     if r.returncode:
@@ -287,7 +303,9 @@ def as_grant(who, write, gid):
     src = json.loads(r.stdout or "{}")
     if src.get("source"):
         what = {"browser": "your newest request as %s" % who.upper(), "stored": "its stored ac session"}[src["source"]]
-        sys.stderr.write("bounty-run: as account %s: session from %s (%s)\n" % (who.upper(), what, src.get("ts")))
+        names = ", ".join("%s \u2190 %s %s" % (n, f.get("host"), (f.get("ts") or "")[11:19] + "Z")
+                          for n, f in sorted((src.get("from") or {}).items()))
+        sys.stderr.write("bounty-run: as account %s: session from %s (%s)\n" % (who.upper(), what, names or src.get("ts")))
     else:
         sys.stderr.write("bounty-run: no session for account %s: browse as %s in Burp first\n" % (who.upper(), who.upper()))
 
@@ -356,7 +374,7 @@ def main():
             return 127
     if not gid:
         return run_watched(setpriv + args, env, label)
-    as_grant(as_who, write, gid)
+    as_grant(as_who, write, gid, target_host(cmd))
     try:
         return run_watched(setpriv + args, env, label)
     finally:
