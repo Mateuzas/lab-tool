@@ -5,6 +5,10 @@
   session-set --who a|b --from-flows [--since H]   stdin: {"identify": "<text>", "markers": [...]}: the
                                 session headers of the newest human request whose answer shows <text>
   session-clear --who a|b
+  as-grant --who a|b --id ID --pid PID [--write]   for bounty-run --as (BE-43): the session of the
+                                newest human request for that account (as session-set --from-flows,
+                                following refreshed JWTs), else the stored one, in a grant only root
+                                and the guard read; prints {"who", "source", "ts"}, never a value
   status                        JSON: per account header names, marker count, set_at (never values)
   candidates [--since H] [--limit N]   JSON rows of A's replayable flows
   replay --ids ID,... [--unsafe ID,...]   B + no-session replays through the guard as tool:ac-check
@@ -22,6 +26,7 @@ unknown id; 70 internal.
 import argparse
 import datetime
 import glob
+import grp
 import hashlib
 import http.client
 import json
@@ -39,6 +44,7 @@ import guard_policy as gp  # noqa: E402
 import js_core as jc  # noqa: E402
 
 SESS = "/dev/shm/bounty-ac"
+GRANTS = "/dev/shm/bounty-guard/as"   # bounty-ctl init makes the parent root:guard 0750
 FLOWS = "/var/lib/bounty-guard/flows"
 WORK = "/bounty/work"
 PROXY = ("127.0.0.1", 8080)
@@ -70,12 +76,16 @@ def sess_path(handle, who):
     return os.path.join(SESS, handle, who + ".json")
 
 
-def load_session(handle, who):
+def load_json(path):
     try:
-        with open(sess_path(handle, who), encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return None
+
+
+def load_session(handle, who):
+    return load_json(sess_path(handle, who))
 
 
 def session_from_flows(handle, who, ident, since_hours):
@@ -83,11 +93,8 @@ def session_from_flows(handle, who, ident, since_hours):
     contains `ident` (CONTRACTS §13.1). The other account's stored session is never taken."""
     if not isinstance(ident, str) or len(ident.strip()) < 4 or any(c in ident for c in "\r\n"):
         raise Usage("--identify needs one line of at least 4 characters that this account's pages show (its email)")
-    idx = {k: r for k, r in log_index(handle, since_hours).items() if r.get("actor") == "human"}
     other = (load_session(handle, "b" if who == "a" else "a") or {}).get("headers")
-    flows = ({"ts": idx[fid].get("ts"), "headers": headers_of(fl), "body": body_of(fl.response), "fl": fl}
-             for fid, fl in read_flows(handle, set(idx), since_hours).items() if fl.response is not None)
-    got = ac.pick_session(flows, ident, (other,))
+    got = ac.pick_session(human_flows(handle, since_hours), ident, (other,))
     if not got:
         raise Usage("no request of yours in the last %g h shows '%s' in its answer and carries a session: log in as "
                     "account %s and open a page that shows it, through the guard" % (since_hours, ident.strip(), who.upper()))
@@ -95,8 +102,15 @@ def session_from_flows(handle, who, ident, since_hours):
     return got[1], {"ts": got[0]["ts"], "method": fl.request.method, "url": ac.redact_url(fl.request.pretty_url)}
 
 
+def human_flows(handle, since_hours):
+    """Your (human) answered 2xx target flows in this program, shaped for ac.pick_session."""
+    idx = {k: r for k, r in log_index(handle, since_hours).items() if r.get("actor") == "human"}
+    return ({"ts": idx[fid].get("ts"), "headers": headers_of(fl), "body": body_of(fl.response), "fl": fl}
+            for fid, fl in read_flows(handle, set(idx), since_hours).items() if fl.response is not None)
+
+
 def cmd_session_set(a):
-    source = None
+    source, ident = None, None
     try:
         data = json.loads(sys.stdin.read() or "{}")
         markers = [m for m in data.get("markers") or [] if isinstance(m, str) and m.strip()]
@@ -114,12 +128,43 @@ def cmd_session_set(a):
     p = sess_path(a.handle, a.who)
     fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump({"headers": headers, "markers": markers, "set_at": now()}, f)
+        json.dump({"headers": headers, "markers": markers, "set_at": now(), "identify": ident}, f)
     os.replace(p + ".tmp", p)
     out = {"who": a.who, "names": [n for n, _ in headers], "markers": len(markers)}
     if source:
         out["from"] = source
     print(json.dumps(out))
+    return 0
+
+
+def cmd_as_grant(a):
+    """BE-43: the grant the guard injects from for one bounty-run --as run (its id and pid).
+    Grants of runs that are gone are removed first."""
+    s = load_session(a.handle, a.who) or {}
+    other = (load_session(a.handle, "b" if a.who == "a" else "a") or {}).get("headers")
+    got = ac.as_session(human_flows(a.handle, a.since), s.get("identify"), s.get("headers"), (other,)) if (s.get("identify") or s.get("headers")) else None
+    if got:
+        headers, source, ts = got[1], "browser", got[0].get("ts")
+    else:
+        headers, source, ts = s.get("headers"), ("stored" if s.get("headers") else None), s.get("set_at")
+    gid = grp.getgrnam("guard").gr_gid
+    if not os.path.isdir(GRANTS):
+        os.mkdir(GRANTS, 0o750)
+        os.chown(GRANTS, 0, gid)
+    for n in [n for n in os.listdir(GRANTS) if not n.endswith(".tmp")]:
+        g = load_json(os.path.join(GRANTS, n))
+        try:
+            os.kill(int(g["pid"]), 0)
+        except (OSError, KeyError, TypeError, ValueError):
+            os.unlink(os.path.join(GRANTS, n))
+    p = os.path.join(GRANTS, a.id + ".json")
+    fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o640)
+    os.fchown(fd, 0, gid)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({"who": a.who, "write": a.write, "pid": a.pid, "handle": a.handle, "headers": headers,
+                   "source": source}, f)
+    os.replace(p + ".tmp", p)
+    print(json.dumps({"who": a.who, "source": source, "ts": ts}))
     return 0
 
 
@@ -363,11 +408,16 @@ def cmd_replay(a):
 def main(argv):
     p = argparse.ArgumentParser(prog="bounty-ac")
     sub = p.add_subparsers(dest="cmd")
-    for name in ("session-set", "session-clear", "status", "candidates", "replay", "js-flows"):
+    for name in ("session-set", "session-clear", "status", "candidates", "replay", "js-flows", "as-grant"):
         s = sub.add_parser(name)
         s.add_argument("--handle", required=True)
-        if name.startswith("session"):
+        if name.startswith(("session", "as-")):
             s.add_argument("--who", choices=("a", "b"), required=True)
+        if name == "as-grant":
+            s.add_argument("--id", required=True)
+            s.add_argument("--pid", required=True, type=int)
+            s.add_argument("--write", action="store_true")
+            s.add_argument("--since", type=float, default=24.0)
         if name == "session-set":
             s.add_argument("--from-flows", action="store_true")
             s.add_argument("--since", type=float, default=24.0)
@@ -385,8 +435,12 @@ def main(argv):
     if not a.cmd or not gp.HANDLE_RE.match(a.handle or ""):
         log("usage: bad handle")
         return 64
+    if a.cmd == "as-grant" and not gp.as_marker("as:%s:%s" % (a.who, a.id)):
+        log("usage: bad grant id")
+        return 64
     fn = {"session-set": cmd_session_set, "session-clear": cmd_session_clear, "status": cmd_status,
-          "candidates": cmd_candidates, "replay": cmd_replay, "js-flows": cmd_js_flows}[a.cmd]
+          "candidates": cmd_candidates, "replay": cmd_replay, "js-flows": cmd_js_flows,
+          "as-grant": cmd_as_grant}[a.cmd]
     try:
         return fn(a)
     except Usage as e:

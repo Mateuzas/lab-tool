@@ -750,6 +750,35 @@ def actor_for(port_actor, header_value):
     return v if ACTOR_RE.match(v) else "tool:unknown"
 
 
+# ---------------------------------------------------------------- bounty-run --as (BE-43)
+AS_MARK_RE = re.compile(r"^as:([ab]):([0-9a-f]{32})$")
+
+
+def as_marker(header_value):
+    """(account letter, grant id) from the claude port's X-Bounty-Actor `as:<a|b>:<id>`, else None."""
+    m = AS_MARK_RE.match((header_value or "").strip())
+    return (m.group(1), m.group(2)) if m else None
+
+
+def as_label(who, write):
+    return "claude as %s%s" % (who, " write" if write else "")
+
+
+def as_decision(grant, method, upgrade=False):
+    """Refusal reason for a bounty-run --as request or None: the grant of a running bounty-run, a
+    session to inject, no protocol upgrade (its frames would skip redaction), and only
+    GET/HEAD/OPTIONS unless that run has --write."""
+    if not grant:
+        return "as-no-grant"
+    if not grant.get("headers"):
+        return "as-no-session"
+    if upgrade:
+        return "as-upgrade"
+    if not grant.get("write") and (method or "").upper() not in ("GET", "HEAD", "OPTIONS"):
+        return "as-write"
+    return None
+
+
 # ---------------------------------------------------------------- the decision (no I/O)
 
 class Decision(object):
@@ -798,8 +827,8 @@ def decide(policy, authority, sni, host_header, tls, scheme, port, path, actor, 
     return Decision(True, None, category, host)
 
 
-def refusal_body(reason, detail=""):
-    text = {
+def refusal_body(reason, detail="", text=None):
+    text = text or {
         "no-profile": "no active program profile (host/bounty program use <handle>)",
         "host-mismatch": "CONNECT target, TLS SNI and Host header disagree",
         "out-of-scope": "host or path is out of scope for the active program",
@@ -809,6 +838,9 @@ def refusal_body(reason, detail=""):
         "automation-forbidden": "the program does not allow automated tools or Claude",
         "browse-human-only": "this host is approved for your own browsing only, not for tools or Claude",
         "browse-read-only": "this host is approved for browsing (GET/HEAD/OPTIONS) only",
+        "as-no-grant": "not from a running bounty-run --as command",
+        "as-write": "bounty-run --as sends only GET/HEAD/OPTIONS; add --write to that command for a state-changing test",
+        "as-upgrade": "bounty-run --as does not upgrade connections (WebSocket)",
     }.get(reason, reason)
     return ("bounty-guard REFUSED (%s): this response is from the scope guard, not the target\n%s%s\n"
             % (reason, text, (" (" + detail + ")") if detail else ""))

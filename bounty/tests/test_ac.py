@@ -103,6 +103,40 @@ class FromFlows(unittest.TestCase):
         self.assertIsNone(core.pick_session([self.fl("t", "a" * 20, b"x")], ""))
 
 
+def _jwt(sub, n):
+    """A fake unsigned JWT, built at runtime (secret scanners)."""
+    enc = lambda o: core.base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")
+    return ".".join([enc({"alg": "none"}), enc({"sub": sub, "n": n}), "sig"])
+
+
+class AsSession(unittest.TestCase):
+    """BE-43: bounty-run --as takes the newest flow for the account, following refreshed JWTs."""
+    def fl(self, ts, tok, body=b"{}"):
+        return {"ts": ts, "headers": [["Host", "a.test"], ["Authorization", "Bearer " + tok]], "body": body}
+
+    def test_follows_refreshed_jwt(self):
+        flows = [self.fl("10", _jwt("alice", 1), b"alice@a.test"), self.fl("11", _jwt("alice", 2)),
+                 self.fl("12", _jwt("bob", 3)), self.fl("09", _jwt("alice", 0))]
+        fl, sess = core.as_session(flows, "alice@a.test", None)
+        self.assertEqual(sess, [["Authorization", "Bearer " + _jwt("alice", 2)]])
+        self.assertEqual(core.jwt_subs(sess), {"alice"})
+
+    def test_stored_session_without_identifier(self):
+        stored = [["Authorization", "Bearer " + _jwt("alice", 0)]]
+        self.assertEqual(core.as_session([self.fl("11", _jwt("alice", 5))], None, stored)[0]["ts"], "11")
+        self.assertIsNone(core.as_session([self.fl("11", _jwt("bob", 5))], None, stored))
+        self.assertIsNone(core.as_session([self.fl("11", _jwt("bob", 5))], None, [["Cookie", "sid=" + "a" * 20]]))
+
+    def test_other_account_skipped(self):
+        other = [["Authorization", "Bearer " + _jwt("alice", 2)]]
+        flows = [self.fl("10", _jwt("alice", 1), b"alice@a.test"), self.fl("11", _jwt("alice", 2))]
+        self.assertEqual(core.as_session(flows, "alice@a.test", None, (other,))[0]["ts"], "10")
+
+    def test_session_values(self):
+        got = core.session_values([["Authorization", "Bearer abc.def"], ["Cookie", "sid=xyz; theme=dark"]])
+        self.assertEqual(got, ["Bearer abc.def", "abc.def", "sid=xyz; theme=dark", "xyz", "dark"])
+
+
 def _helper_module():
     """container/bin/bounty-ac, imported by path (its mitmproxy reads are replaced in the test)."""
     import importlib.machinery

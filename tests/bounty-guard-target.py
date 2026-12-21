@@ -9,6 +9,7 @@ says which connection carried it (`conn`: the guard's source port, `local`: the 
 Usage: python3 bounty-guard-target.py <certfile> <keyfile> <logfile>
 """
 
+import base64
 import http.server
 import json
 import ssl
@@ -99,6 +100,22 @@ def ac_answer(method, path, cookie):
     return 404, b"{}"
 
 
+def as_answer(path, auth):
+    """BE-43 (bounty-run --as): /as/me and /as/ping need `Authorization: Bearer <JWT>` whose sub is a
+    known user; the answer echoes the token (and sets it as a cookie) so the test sees redaction."""
+    tok = auth[7:] if auth.startswith("Bearer ") else ""
+    try:
+        part = tok.split(".")[1]
+        sub = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))).get("sub")
+    except (IndexError, ValueError, AttributeError):
+        sub = None
+    email = {"user_alice": "alice@acme.test", "user_bob": "bob@acme.test"}.get(sub)
+    if not email:
+        return 401, b'{"error":"log in"}', {}
+    body = {"email": email, "token": tok, "note": "you sent " + tok} if path.startswith("/as/me") else {"ok": True, "seen": tok}
+    return 200, json.dumps(body).encode(), {"Set-Cookie": "echo=%s; HttpOnly" % tok}
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -135,15 +152,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path in EXPOSED:              # planted for the BE-20 exposure checks (CONTRACTS §10.6)
             body = EXPOSED[self.path]
             ctype = "text/plain"
-        elif self.path.startswith(("/ac/", "/rest/v1/")):
-            if self.path.startswith("/ac/"):
+        elif self.path.startswith(("/ac/", "/rest/v1/", "/as/")):
+            if self.path.startswith("/as/"):
+                status, body, extra = as_answer(self.path, self.headers.get("Authorization") or "")
+            elif self.path.startswith("/ac/"):
                 status, body = ac_answer(self.command, self.path, self.headers.get("Cookie") or "")
             else:
                 status, body, extra = rest_answer(self.command, self.path, self.headers.get("Cookie") or "",
                                                   self.headers.get("Prefer") or "")
             ctype = "application/json"
             with lock, open(LOG, "a") as f:     # so the test can see which session each replay carried
-                f.write(json.dumps({"method": self.command, "path": self.path,
+                f.write(json.dumps({"method": self.command, "path": self.path, "auth": self.headers.get_all("Authorization"),
                                     "headers": {k: v for k, v in self.headers.items()}}) + "\n")
         else:
             info = {"method": self.command, "path": self.path, "host": self.headers.get("Host"),

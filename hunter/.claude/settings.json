@@ -33,6 +33,10 @@
     ],
     "ask": [
       "Bash(docker exec kali-bounty bounty-run --actor claude -- :*)",
+      "Bash(docker exec kali-bounty bounty-run --actor claude --as a -- :*)",
+      "Bash(docker exec kali-bounty bounty-run --actor claude --as b -- :*)",
+      "Bash(docker exec kali-bounty bounty-run --actor claude --as a --write -- :*)",
+      "Bash(docker exec kali-bounty bounty-run --actor claude --as b --write -- :*)",
       "Bash(../host/bounty recon js:*)"
     ],
     "deny": [

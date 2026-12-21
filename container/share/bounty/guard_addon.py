@@ -27,7 +27,9 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ac_core as ac  # noqa: E402
 import guard_policy as gp  # noqa: E402
+import redact_core as rc  # noqa: E402
 
 from mitmproxy import http  # noqa: E402
 from mitmproxy import io as mio  # noqa: E402
@@ -38,6 +40,7 @@ SNAPSHOT = os.environ.get("BOUNTY_SNAPSHOT", "/dev/shm/bounty-guard/policy.json"
 RUN_DIR = os.environ.get("BOUNTY_RUN_DIR", "/dev/shm/bounty-guard-run")
 FLOWS = os.environ.get("BOUNTY_FLOWS", "/var/lib/bounty-guard/flows")
 NO_PROFILE = "_none"   # flows refused while no program was active
+AS_DIR = os.path.join(os.path.dirname(SNAPSHOT), "as")   # bounty-run --as grants (BE-43), root 0640
 CLAUDE_PORT = int(os.environ.get("BOUNTY_CLAUDE_PORT", "8082"))
 DNS_TTL = 30.0
 ASSET_TTL = 60.0   # how long server_connect accepts a host `request` just allowed as asset/third-party
@@ -238,17 +241,34 @@ class BountyGuard(object):
         flow.kill()
 
     def _actor(self, flow, tunnel):
+        """(actor, bounty-run --as marker or None); only the claude port honours a marker."""
         hdr = flow.request.headers.get(gp.ACTOR_HEADER)
         if hdr is None and tunnel is not None:
             hdr = tunnel.actor_header
         sock = flow.client_conn.sockname
         port_actor = "claude" if sock and sock[1] == CLAUDE_PORT else "human"
-        return gp.actor_for(port_actor, hdr)
+        return gp.actor_for(port_actor, hdr), (gp.as_marker(hdr) if port_actor == "claude" else None)
 
-    def _refuse(self, flow, meta, reason, detail=""):
+    def _grant(self, who, gid, handle):
+        """The grant `bounty-ac as-grant` wrote for a running bounty-run --as (root-owned, its pid
+        alive, same account and program), else None."""
+        try:
+            fd = os.open(os.path.join(AS_DIR, gid + ".json"), os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd) as f:
+                if os.fstat(f.fileno()).st_uid != 0:
+                    return None
+                g = json.load(f)
+            os.kill(int(g["pid"]), 0)
+        except PermissionError:
+            pass   # alive: bounty-run runs as root
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return g if isinstance(g, dict) and g.get("who") == who and g.get("handle") == handle else None
+
+    def _refuse(self, flow, meta, reason, detail="", text=None):
         meta["decision"], meta["reason"] = "refused", reason
         flow.response = http.Response.make(
-            403, gp.refusal_body(reason, detail).encode(),
+            403, gp.refusal_body(reason, detail, text).encode(),
             {"X-Bounty-Guard": "refused; reason=%s" % reason, "Content-Type": "text/plain; charset=utf-8",
              "Connection": "close"})
 
@@ -275,12 +295,13 @@ class BountyGuard(object):
     async def request(self, flow):
         t0 = time.time()
         tunnel = self.tunnels.get(flow.client_conn.id)
-        actor = self._actor(flow, tunnel)
+        actor, mark = self._actor(flow, tunnel)
         while gp.ACTOR_HEADER in flow.request.headers:
             del flow.request.headers[gp.ACTOR_HEADER]   # never forwarded (CONTRACTS §5)
         meta = flow.metadata.setdefault("bounty", {})
         policy = self.policy
-        meta.update({"t0": t0, "actor": actor, "program": policy.handle if policy else self.handle,
+        grant = self._grant(mark[0], mark[1], policy.handle) if mark and policy else None
+        meta.update({"t0": t0, "actor": gp.as_label(mark[0], (grant or {}).get("write")) if mark else actor, "program": policy.handle if policy else self.handle,
                      "category": "target", "decision": "allowed", "reason": None, "ip": None})
         req = flow.request
         authority = tunnel.host if tunnel is not None else req.host
@@ -296,6 +317,12 @@ class BountyGuard(object):
         if not d.allowed:
             detail = self.policy_error if (d.reason == "no-profile" and self.policy_error) else ""
             return self._refuse(flow, meta, d.reason, detail)
+        if mark:
+            reason = gp.as_decision(grant, req.method, "upgrade" in req.headers)
+            if reason:
+                who = mark[0].upper()
+                return self._refuse(flow, meta, reason, text="no session for account %s: browse as %s in Burp first"
+                                    % (who, who) if reason == "as-no-session" else None)
         ips = await self._resolve(d.host, req.port)
         if ips is None:
             meta["error"] = meta["guard_error"] = "dns"
@@ -323,12 +350,18 @@ class BountyGuard(object):
                           req.path, actor, ips + live, method=req.method, **asset_hdrs)
             if not d.allowed:
                 return self._refuse(flow, meta, d.reason)
+            if grant and grant.get("handle") != policy.handle:
+                return self._refuse(flow, meta, "as-no-grant")
             meta["program"] = policy.handle
         if d.category in ("asset", "third-party"):
             # host_decision in server_connect has neither the request headers nor the actor.
             mono = time.monotonic()
             self.asset_hosts = {h: t for h, t in self.asset_hosts.items() if t > mono}
             self.asset_hosts[d.host] = mono + ASSET_TTL
+        if grant and d.category == "target":
+            for name, value in grant["headers"]:
+                req.headers[name] = value   # replaces the command's own header of that name, never merged
+            meta["as_values"], meta["as_source"] = ac.session_values(grant["headers"]), grant.get("source")
         if d.category == "target":
             for name, value in policy.ident.headers(req.headers.get("User-Agent")).items():
                 req.headers[name] = value   # replaces any existing header of that name
@@ -368,7 +401,29 @@ class BountyGuard(object):
         self.live.pop(data.server.id, None)
 
     def response(self, flow):
+        meta = flow.metadata.get("bounty") or {}
+        if meta.get("as_values"):
+            self._redact(flow, meta)
         self._log(flow)
+
+    def _redact(self, flow, meta):
+        """An answer to bounty-run --as reaches the client (and the flow store) only redacted (BE-43)."""
+        values, resp = meta.pop("as_values"), flow.response
+        try:
+            body = resp.get_content(strict=True) or b""
+        except ValueError:   # an encoding we can't undo could hide a token: the client gets the guard's answer
+            meta["guard_error"] = "as-redact"
+            flow.response = _error_response(502, "as-redact", "the answer could not be decoded to redact it")
+            return
+        for name in {k.lower() for k in resp.headers.keys()}:
+            old = resp.headers.get_all(name)
+            new = [rc.scrub("%s: %s" % (name, v), values).split(": ", 1)[-1] for v in old]
+            if new != old:
+                resp.headers.set_all(name, new)
+        text = body.decode("utf-8", "surrogateescape")
+        red = rc.scrub(text, values)
+        if red != text:
+            resp.content = red.encode("utf-8", "surrogateescape")
 
     def error(self, flow):
         meta = flow.metadata.get("bounty")
@@ -383,6 +438,7 @@ class BountyGuard(object):
         if not meta or meta.get("logged"):
             return
         meta["logged"] = True
+        meta.pop("as_values", None)   # values stay in memory only
         req, resp = flow.request, flow.response
         end = (resp.timestamp_end if resp and resp.timestamp_end else time.time())
         peer = flow.server_conn.peername if flow.server_conn else None
@@ -413,6 +469,8 @@ class BountyGuard(object):
             rec["error"] = meta["error"]
         if meta.get("guard_error"):
             rec["guard_error"] = meta["guard_error"]
+        if meta.get("as_source"):
+            rec["as_source"] = meta["as_source"]   # BE-43: browser | stored, never a value
         drop = rec["reason"] if rec["reason"] == "rate-limited" else meta.get("guard_error")
         if drop and rec["actor"] == "human":
             self.drops[drop] = self.drops.get(drop, 0) + 1
