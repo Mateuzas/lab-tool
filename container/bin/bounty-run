@@ -94,15 +94,24 @@ def active_tools():
     return names
 
 
+def snapshot():
+    """The guard's policy snapshot ({} when unreadable)."""
+    try:
+        with open(SNAPSHOT) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def active_handle():
+    h = snapshot().get("handle")
+    return h if h and gp.HANDLE_RE.match(h) else None
+
+
 def program_rules():
     """(automation_allowed, ai_forbidden) of the profile the guard enforces; (True, False) if none
     (with no profile the guard refuses everything anyway)."""
-    try:
-        with open(SNAPSHOT) as f:
-            snap = json.load(f)
-    except (OSError, ValueError):
-        return True, False
-    rules = (snap.get("profile") or {}).get("rules") or {}
+    rules = (snapshot().get("profile") or {}).get("rules") or {}
     rps = rules.get("rate_limit_rps")
     automation = not (rps == 0 or rules.get("automation") == "forbidden")
     return automation, rules.get("ai_use") == "forbidden"
@@ -123,12 +132,7 @@ def shell_command(actor, cmd, handle):
 
 def work_dir(handle=None):
     """/bounty/work/<handle or active handle> (the only writable bind mount), created for hunter."""
-    if not handle:
-        try:
-            with open(SNAPSHOT) as f:
-                handle = json.load(f).get("handle")
-        except (OSError, ValueError):
-            pass
+    handle = handle or active_handle()
     base = "/bounty/work"
     if not os.path.isdir(base):
         return HUNTER_HOME
@@ -162,14 +166,9 @@ class Refusals(object):
                 pass
 
     def _paths(self):
-        handle = None
-        try:
-            with open(SNAPSHOT) as f:
-                handle = json.load(f).get("handle")
-        except (OSError, ValueError):
-            pass
+        handle = active_handle()
         day = time.strftime("%Y%m%d", time.gmtime())
-        dirs = ["_none"] + ([handle] if handle and gp.HANDLE_RE.match(handle) else [])
+        dirs = ["_none"] + ([handle] if handle else [])
         return [os.path.join(FLOWS, d, day + ".jsonl") for d in dirs]
 
     def poll(self):
@@ -276,12 +275,8 @@ def parse(argv):
 
 def as_grant(who, write, gid):
     """Have bounty-ac write this run's grant (root and the guard only). Prints which session it uses."""
-    try:
-        with open(SNAPSHOT) as f:
-            handle = json.load(f).get("handle")
-    except (OSError, ValueError):
-        handle = None
-    if not handle or not gp.HANDLE_RE.match(handle):
+    handle = active_handle()
+    if not handle:
         return   # no program: the guard refuses everything anyway
     argv = ["bounty-ac", "as-grant", "--handle", handle, "--who", who, "--id", gid, "--pid", str(os.getpid())]
     r = subprocess.run(argv + (["--write"] if write else []), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
