@@ -751,6 +751,38 @@ docker exec "$C" bounty-run --actor human --as a -- curl -s https://app.acme.tes
 expect "$rc" 64 "--as is refused for --actor human"
 expect "$(as_root sh -c 'ls /dev/shm/bounty-guard/as | wc -l' | tr -d ' ')" 0 "grants end with their run"
 docker exec -u hunter "$C" ls /dev/shm/bounty-guard >/dev/null 2>&1 && check bad "hunter cannot read the grants" || check ok "hunter cannot read the grants"
+# BE-44: the identified request has only cookies (one a JWT for the sub, like Clerk's /v1/client);
+# newer Bearer requests for that sub on two other hosts: the one to the command's host wins, merged with the cookies.
+J5=$(jwt user_alice 5); J6=$(jwt user_alice 6); J7=$(jwt user_alice 7)
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -H "Cookie: __session=$J5; __client=cccccccccccccccccccccccc" https://acme.test/as/client
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -H "Authorization: Bearer $J6" https://js2.acme.test/as/ping
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -H "Authorization: Bearer $JB" https://js2.acme.test/as/ping   # bob: never
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -H "Authorization: Bearer $J7" https://app.acme.test/as/ping
+sleep 1
+out=$(asrun --as a -- curl -s -m 20 -w '\n%{http_code}' https://js2.acme.test/as/me 2>"$WS/as.err")
+expect "$(echo "$out" | tail -1)" 200 "(f) cookie-JWT account: --as a gets 200 from the Bearer of a newer request"
+expect "$(tlog | jget '(d["auth"], "__session=" in d["headers"].get("Cookie", ""))')" "(['Bearer $J6'], True)" "(f) the same-host token wins, merged with the identified request's cookies"
+grep -q "(Authorization ← js2.acme.test [0-9:]*Z, Cookie ← acme.test [0-9:]*Z)" "$WS/as.err" && check ok "(f) bounty-run says where each header came from" || check bad "(f) bounty-run says where each header came from ($(cat "$WS/as.err"))"
+st=$(asrun --as a -- curl -s -o /dev/null -m 20 -w '%{http_code}' https://acme.test/as/me 2>"$WS/as2.err")
+expect "$st $(tlog | jget 'd["auth"]')" "200 ['Bearer $J7']" "(f) a host with no token request of its own: the newest token for the sub ($(cat "$WS/as2.err"))"
+leaks=$( { cat "$WS/as.err"; flows test-acme; } | grep -c -e "$J5" -e "$J6" -e "$J7")
+expect "$leaks" 0 "(f) no token value in bounty-run's output or the flow log"
+# BE-44: one browser holds both accounts (Clerk multi-session): __client shared, __session = the active
+# account's JWT. Each account is identified by its email on a request with its own Bearer; the sub decides.
+JA=$(jwt user_alice 8); JB2=$(jwt user_bob 9); CK="__client=cccccccccccccccccccccccc"
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -H "Authorization: Bearer $JA" -H "Cookie: $CK; __session=$JB2" -X POST -d x=1 https://app.acme.test/as/me
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -H "Authorization: Bearer $JB2" -H "Cookie: $CK; __session=$JB2" https://app.acme.test/as/me
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -H "Cookie: $CK; __session=$JB2" https://acme.test/as/client
+host/bounty ac session a --from-flows --identify alice@acme.test >/dev/null 2>&1; ra=$?
+host/bounty ac session b --from-flows --identify bob@acme.test >/dev/null 2>&1; rb=$?
+expect "$ra $rb" "0 0" "(g) both accounts set from one browser by their emails"
+sleep 1
+for w in a b; do
+  st=$(asrun --as $w -- curl -s -o /dev/null -m 20 -w '%{http_code}' https://app.acme.test/as/me 2>"$WS/as.err")
+  got="$st $(tlog | jget '(d["auth"], d["headers"].get("Cookie", ""))')"
+  if [ $w = a ]; then want="200 (['Bearer $JA'], '$CK')"; else want="200 (['Bearer $JB2'], '$CK; __session=$JB2')"; fi
+  expect "$got" "$want" "(g) --as $w sends its own Bearer, never the other account's __session ($(cat "$WS/as.err"))"
+done
 printf 'Cookie: sid=%s\n' "$SB" | host/bounty ac session b >/dev/null 2>&1
 
 echo "== (r) curated exposure checks on mapped live hosts (CONTRACTS §10.6)"

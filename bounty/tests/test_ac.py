@@ -24,6 +24,14 @@ def _core():
 
 
 core = _core()
+
+
+def _guard_policy():
+    p = os.path.join(ROOT, "container", "share", "bounty", "guard_policy.py")
+    spec = importlib.util.spec_from_file_location("guard_policy", p)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
 A = [["Cookie", "sid=aaaaaaaaaaaaaaaaaaaa; theme=dark"], ["X-Csrf", "tokA"]]
 B = [["Cookie", "sid=bbbbbbbbbbbbbbbbbbbb"], ["X-Csrf", "tokB"]]
 
@@ -110,27 +118,123 @@ def _jwt(sub, n):
 
 
 class AsSession(unittest.TestCase):
-    """BE-43: bounty-run --as takes the newest flow for the account, following refreshed JWTs."""
-    def fl(self, ts, tok, body=b"{}"):
-        return {"ts": ts, "headers": [["Host", "a.test"], ["Authorization", "Bearer " + tok]], "body": body}
+    """BE-43/BE-44: bounty-run --as takes the newest flows for the account, following refreshed JWTs by sub."""
+    def fl(self, ts, tok, body=b"{}", host="a.test", cookie=None):
+        h = [["Host", host]] + ([["Authorization", "Bearer " + tok]] if tok else []) + ([["Cookie", cookie]] if cookie else [])
+        return {"ts": ts, "host": host, "headers": h, "body": body}
+
+    def near(self, target):
+        gp = _guard_policy()
+        return lambda h: 2 if h == target else int(gp.registrable_domain(h or "") == gp.registrable_domain(target))
 
     def test_follows_refreshed_jwt(self):
         flows = [self.fl("10", _jwt("alice", 1), b"alice@a.test"), self.fl("11", _jwt("alice", 2)),
                  self.fl("12", _jwt("bob", 3)), self.fl("09", _jwt("alice", 0))]
-        fl, sess = core.as_session(flows, "alice@a.test", None)
+        sess, src = core.as_session(flows, "alice@a.test", None)
         self.assertEqual(sess, [["Authorization", "Bearer " + _jwt("alice", 2)]])
-        self.assertEqual(core.jwt_subs(sess), {"alice"})
+        self.assertEqual(src["Authorization"]["ts"], "11")
+
+    def test_cookie_jwt_sub_picks_bearer_on_other_host(self):
+        """The BE-44 repro: the identified request has only cookies (one a JWT for the sub); a newer
+        request to another host carries a Bearer for the same sub: it wins, merged with the cookies."""
+        cookie = "__session=%s; __client=%s" % (_jwt("user_a", 1), "c" * 24)
+        clerk = self.fl("18:03:30.882", None, b'{"identifier":"alice@a.test"}', "clerk.x.test", cookie)
+        bff = self.fl("18:03:31.410", _jwt("user_a", 2), b"[]", "search-bff.x.test")
+        for near in (None, self.near("search-bff.x.test")):
+            sess, src = core.as_session([clerk, bff], "alice@a.test", None, near=near)
+            self.assertEqual(sess, [["Cookie", cookie], ["Authorization", "Bearer " + _jwt("user_a", 2)]])
+            self.assertEqual({n: f["host"] for n, f in src.items()},
+                             {"Cookie": "clerk.x.test", "Authorization": "search-bff.x.test"})
+
+    def test_newer_cookies_of_the_account_win(self):
+        """Cookie from the identified request or a later one of the account, never an older one."""
+        c1, c2, c3 = ("__session=%s; sid=%s" % (_jwt("user_a", n), ch * 20) for n, ch in ((1, "c"), (3, "d"), (0, "e")))
+        flows = [self.fl("10", None, b"alice@a.test", "clerk.x.test", c1), self.fl("09", None, b"{}", "x.test", c3),
+                 self.fl("11", _jwt("user_a", 2), b"[]", "api.x.test"), self.fl("12", None, b"{}", "www.x.test", c2)]
+        sess, src = core.as_session(flows, "alice@a.test", None, near=self.near("x.test"))
+        self.assertEqual((sess[0], src["Cookie"]["ts"], src["Authorization"]["ts"]), (["Cookie", c2], "12", "11"))
+
+    def test_different_sub_never_used(self):
+        """A token for another sub is never used; a cookie holding another sub's JWT is dropped (rule c)."""
+        cookie = "__session=%s" % _jwt("user_a", 1)
+        flows = [self.fl("10", None, b"alice@a.test", "clerk.x.test", cookie),
+                 self.fl("11", _jwt("user_b", 2), b"[]", "search-bff.x.test"),
+                 self.fl("12", _jwt("user_a", 3), b"[]", "search-bff.x.test", "__session=%s; t=1" % _jwt("user_b", 4)),
+                 self.fl("13", _jwt("user_b", 5), b"[]", "search-bff.x.test", cookie)]
+        sess, src = core.as_session(flows, "alice@a.test", None, near=self.near("search-bff.x.test"))
+        self.assertEqual(sess, [["Cookie", "t=1"], ["Authorization", "Bearer " + _jwt("user_a", 3)]])
+
+    def test_post_with_bearer_beats_newer_cookie_only(self):
+        """Any method counts; an identified request with a token beats a newer cookie-only one."""
+        post = dict(self.fl("10", _jwt("user_a", 1), b'{"email":"alice@a.test"}', "api.x.test"), method="POST")
+        client = self.fl("11", None, b'["alice@a.test","bob@a.test"]', "clerk.x.test", "__client=" + "c" * 24)
+        self.assertEqual(core.pick_session([post, client], "alice@a.test")[0]["ts"], "10")
+        sess, src = core.as_session([post, client], "alice@a.test", None)
+        self.assertEqual(sess, [["Authorization", "Bearer " + _jwt("user_a", 1)]])
+
+    def test_one_browser_both_accounts(self):
+        """Clerk multi-session: __client shared, __session follows the active account; the sub decides."""
+        cl = "__client=" + "c" * 24
+        ses = lambda sub, n: "%s; __session=%s" % (cl, _jwt(sub, n))
+        flows = [self.fl("10", None, b'["alice@a.test","bob@a.test"]', "clerk.x.test", ses("user_b", 0)),
+                 self.fl("11", _jwt("user_a", 1), b'{"email":"alice@a.test"}', "api.x.test", ses("user_b", 0)),
+                 self.fl("12", _jwt("user_b", 2), b'{"email":"bob@a.test"}', "api.x.test", ses("user_b", 2)),
+                 self.fl("13", _jwt("user_a", 3), b"[]", "api.x.test", ses("user_a", 3)),
+                 self.fl("14", None, b"{}", "clerk.x.test", ses("user_b", 4))]
+        stored = {"a": [["Cookie", ses("user_a", 1)]], "b": [["Cookie", ses("user_b", 2)]]}
+        ids = {"a": "alice@a.test", "b": "bob@a.test"}
+        for who, other, want, sub in (("a", "b", 3, "user_a"), ("b", "a", 2, "user_b")):
+            others = (core.distinct(stored[other], stored[who]),)
+            osubs = core.account_subs(flows, ids[other], stored[other], (core.distinct(stored[who], stored[other]),))[1]
+            sess, src = core.as_session(flows, ids[who], stored[who], others, other_subs=osubs)
+            self.assertEqual(dict(sess)["Authorization"], "Bearer " + _jwt(sub, want), who)
+            self.assertEqual(core.jwt_subs(sess), {sub}, who)   # no cookie of the other account
+        # B set before A has a stored session: the shared __client must not hide B's own flows.
+        osubs = core.account_subs(flows, ids["a"], stored["a"])[1]
+        sess, _ = core.as_session(flows, ids["b"], None, (core.distinct(stored["a"], None),), other_subs=osubs)
+        self.assertEqual(dict(sess)["Authorization"], "Bearer " + _jwt("user_b", 2))
+
+    def test_same_sub_for_both_refused(self):
+        flows = [self.fl("10", _jwt("user_a", 1), b'["alice@a.test","bob@a.test"]', "api.x.test")]
+        self.assertEqual(core.account_subs(flows, "bob@a.test", None)[1], {"user_a"})
+        with self.assertRaises(core.SessionError):
+            core.as_session(flows, "alice@a.test", None, other_subs={"user_a"})
+
+    def test_cookie_account_keeps_other_session_exclusion(self):
+        b = [["Cookie", "sid=" + "b" * 20]]
+        flows = [self.fl("10", None, b"alice@a.test", "x.test", "sid=" + "a" * 20),
+                 self.fl("11", None, b"shared with alice@a.test", "x.test", "sid=" + "b" * 20)]
+        self.assertEqual(core.as_session(flows, "alice@a.test", None, (b,), other_subs={"user_b"})[1]["Cookie"]["ts"], "10")
+
+    def test_distinct(self):
+        mine = [["Cookie", "__client=%s; theme=dark" % ("c" * 24)]]
+        other = [["Cookie", "__client=%s; __session=%s; sid=%s" % ("c" * 24, _jwt("user_b", 1), "b" * 20)], ["X-Csrf-Token", "t"]]
+        self.assertEqual(core.distinct(other, mine), [["Cookie", "sid=" + "b" * 20], ["X-Csrf-Token", "t"]])
+
+    def test_same_host_then_domain_preferred(self):
+        cookie = "__session=%s" % _jwt("user_a", 1)
+        flows = [self.fl("10", None, b"alice@a.test", "clerk.x.test", cookie),
+                 self.fl("11", _jwt("user_a", 2), b"[]", "search-bff.x.test"),
+                 self.fl("12", _jwt("user_a", 3), b"[]", "api.x.test"),
+                 self.fl("13", _jwt("user_a", 4), b"[]", "api.y.test")]
+        auth = lambda target: core.as_session(flows, "alice@a.test", None, near=self.near(target))[1]["Authorization"]["ts"]
+        self.assertEqual([auth("search-bff.x.test"), auth("new.x.test"), auth("other.z.test")], ["11", "12", "13"])
+        self.assertEqual(core.as_session(flows, "alice@a.test", None)[1]["Authorization"]["ts"], "13")
 
     def test_stored_session_without_identifier(self):
         stored = [["Authorization", "Bearer " + _jwt("alice", 0)]]
-        self.assertEqual(core.as_session([self.fl("11", _jwt("alice", 5))], None, stored)[0]["ts"], "11")
+        self.assertEqual(core.as_session([self.fl("11", _jwt("alice", 5))], None, stored)[1]["Authorization"]["ts"], "11")
         self.assertIsNone(core.as_session([self.fl("11", _jwt("bob", 5))], None, stored))
         self.assertIsNone(core.as_session([self.fl("11", _jwt("bob", 5))], None, [["Cookie", "sid=" + "a" * 20]]))
 
     def test_other_account_skipped(self):
         other = [["Authorization", "Bearer " + _jwt("alice", 2)]]
         flows = [self.fl("10", _jwt("alice", 1), b"alice@a.test"), self.fl("11", _jwt("alice", 2))]
-        self.assertEqual(core.as_session(flows, "alice@a.test", None, (other,))[0]["ts"], "10")
+        self.assertEqual(core.as_session(flows, "alice@a.test", None, (other,))[1]["Authorization"]["ts"], "10")
+        b = [["Cookie", "sid=" + "b" * 20]]
+        flows = [self.fl("10", None, b"alice@a.test", "clerk.x.test", "__session=" + _jwt("user_a", 1)),
+                 self.fl("11", _jwt("user_a", 2), b"[]", "search-bff.x.test", "sid=" + "b" * 20)]
+        self.assertEqual(set(core.as_session(flows, "alice@a.test", None, (b,))[1]), {"Cookie"})
 
     def test_session_values(self):
         got = core.session_values([["Authorization", "Bearer abc.def"], ["Cookie", "sid=xyz; theme=dark"]])
