@@ -7,7 +7,8 @@
                                         kali-bounty (httpx-toolkit + katana through the guard).
   recon exposures [--limit N]           the ACTIVE program only, on a key press: kali-lab's curated
                                         nuclei checks on hosts a map found live, through the guard.
-  recon js [--limit N]                  the ACTIVE program only, on a command: JavaScript reverse
+  recon js [--limit N] [--host H]... [--refresh]
+                                        the ACTIVE program only, on a command: JavaScript reverse
                                         engineering (bounty-js: scripts from the flows, webpack chunks,
                                         source maps rebuilt, never-visited routes, sinks), through the guard.
   recon list <handle> [--json]          hosts + live + urls + exposures merged into one row per host.
@@ -424,14 +425,14 @@ def list_cmd(ws, handle, as_json=False, out=sys.stdout):
 
 # -- map ---------------------------------------------------------------------------------------
 
-def map_args(container, handle, limit=None, script="bounty-map", redo_all=False, actor="human"):
+def map_args(container, handle, limit=None, script="bounty-map", redo_all=False, actor="human", extra=()):
     args = ["exec", "-e", "BOUNTY_HANDLE=" + handle, "-w", "%s/%s" % (shell.WORK, handle),
             container, "bounty-run", "--actor", actor, "--", script]
     if limit:
         args += ["--limit", str(int(limit))]
     if redo_all and script == "bounty-map":
         args.append("--all")
-    return args
+    return args + list(extra)
 
 
 def write_map_order(ws, handle):
@@ -516,21 +517,28 @@ def js_seeds(policy, records):
     return {"scripts": list(dict.fromkeys(scripts)), "skipped": sorted(set(skipped)), "visited": sorted(visited)}
 
 
-def js_cmd(ws, limit=None, run=subprocess.call, by_claude=None):
+def js_cmd(ws, limit=None, run=subprocess.call, by_claude=None, hosts=(), refresh=False):
     """JavaScript reverse engineering of the guard's active program (bounty-js in kali-bounty).
     Started from the copilot (CLAUDECODE=1) it runs as `--actor claude`, so its traffic is labelled
     claude and bounty-run refuses it when the program forbids AI use. Exit: bounty-js's own code;
-    1 no scripts in the flows yet; 3/5/6 as _active."""
+    1 no scripts in the flows yet; 64 a --host outside the scope; 3/5/6 as _active."""
     if by_claude is None:
         by_claude = os.environ.get("CLAUDECODE") == "1"
     cfg, handle, profile, policy = _active(ws)
     if by_claude and (profile.get("rules") or {}).get("ai_use") == "forbidden":
         raise BountyError("ai-forbidden", "%s forbids AI use: Claude may read and suggest, not run recon js" % handle, 6)
+    hosts = [h.strip().lower().rstrip(".") for h in hosts]
+    for h in hosts:
+        if classify(policy, h) != "in-scope":
+            raise BountyError("usage", "--host %s is not in %s's scope: recon js only fetches in-scope hosts" % (h, handle), 64)
     _h, recs = guard.flow_records(handle)
     seeds = js_seeds(policy, recs)
     if not seeds["scripts"]:
         raise BountyError("nothing", "no in-scope JavaScript in %s's flows yet: browse the app through the guard "
                           "(Burp's browser) first" % handle, 1)
     write_json(os.path.join(ws, "work", handle, "js", "seeds.json"), seeds)
+    # your browser's scripts from the guard's flow store, for bot-protected hosts (root reads, hunter gets)
+    guard._docker(["exec", cfg["container"], "bounty-ac", "js-flows", "--handle", handle])
+    extra = [a for h in hosts for a in ("--host", h)] + (["--refresh"] if refresh else [])
     return run(["docker"] + map_args(cfg["container"], handle, limit, "bounty-js",
-                                     actor="claude" if by_claude else "human"))
+                                     actor="claude" if by_claude else "human", extra=extra))

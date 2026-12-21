@@ -132,6 +132,8 @@ def build_parser():
     rj = rcs.add_parser("js", help="JavaScript reverse engineering of the ACTIVE program: chunks, source maps, "
                         "never-visited routes, sinks, through the guard")
     rj.add_argument("--limit", type=int, metavar="N", help="fetch at most N files")
+    rj.add_argument("--host", action="append", default=[], metavar="H", help="only this in-scope host (repeatable)")
+    rj.add_argument("--refresh", action="store_true", help="ignore what earlier runs saved and fetch everything again")
     rl = rcs.add_parser("list", help="hosts ranked by interest")
     rl.add_argument("handle")
     rl.add_argument("--json", action="store_true")
@@ -422,7 +424,7 @@ def main(argv=None):
         ("recon", "stop"): lambda a, w: recon_mod.stop_cmd(),
         ("recon", "list"): lambda a, w: recon_mod.list_cmd(w, a.handle, a.json),
         ("recon", "exposures"): lambda a, w: recon_mod.exposures_cmd(w, a.limit),
-        ("recon", "js"): lambda a, w: recon_mod.js_cmd(w, a.limit),
+        ("recon", "js"): lambda a, w: recon_mod.js_cmd(w, a.limit, hosts=a.host, refresh=a.refresh),
         ("program", "browse"): cmd_browse,
         ("program", "scope"): cmd_scope,
         ("program", "show"): lambda a, w: show_mod.show(w, a.handle, a.json),

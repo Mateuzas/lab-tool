@@ -15,6 +15,7 @@ Used by container/bin/bounty-js (in kali-bounty) and imported by path in bounty/
   never_visited(routes, seen)   routes no visited path matches (":id", "${…}", "{id}" = any segment)
   sinks(text, name)             known DOM/JS sinks, with line and a short snippet
   clients(paths)                generated/internal API client folders in a rebuilt tree
+  flow_body(url, ctype, body)   a body from the guard's flow store fit for js/ (redacted) or None
 """
 
 import base64
@@ -24,6 +25,8 @@ import os
 import posixpath
 import re
 import urllib.parse
+
+import redact_core
 
 _IDENT = r"[A-Za-z_$][\w$]*"
 # webpack 5: `r.u=e=>…`, `r.u=function(e){return …}`; webpack 4: `function i(e){return c.p+…}`
@@ -376,3 +379,24 @@ def clients(paths):
         if m:
             out.add(p[:m.end(1)])
     return sorted(out)
+
+
+_JS_TYPES = ("application/javascript", "text/javascript", "application/x-javascript")
+
+
+def flow_body(url, ctype, body):
+    """A body the human's browser loaded (guard flow store, BE-42), fit to write under js/: a script
+    served as JavaScript, or a .map that is a source map ("version" + "mappings"; only then may it be
+    application/json). Never HTML or API JSON: those carry sessions and personal data, and js/ is read
+    by the copilot. Tokens and JWTs are redacted as a backstop."""
+    ct = (ctype or "").split(";")[0].strip().lower()
+    if urllib.parse.urlsplit(url).path.endswith(".map"):
+        try:
+            m = json.loads(body)
+        except ValueError:
+            return None
+        if ct not in _JS_TYPES + ("application/json",) or not (isinstance(m, dict) and "version" in m and "mappings" in m):
+            return None
+    elif ct not in _JS_TYPES:
+        return None
+    return redact_core.redact(body.decode("utf-8", "replace")).encode("utf-8")
