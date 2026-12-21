@@ -89,18 +89,30 @@ def load_session(handle, who):
     return load_json(sess_path(handle, who))
 
 
+def account_session(handle, who, ident, stored, since_hours, near=None, mine=None):
+    """BE-44: ac.as_session over your flows for one account -> (session, {name: flow}) or None. The
+    other account is told apart by the sub of its own identified request and by the parts of its
+    stored session the two don't share with `mine` (default `stored`; one browser can hold both
+    accounts' Clerk cookies)."""
+    o, mine = load_session(handle, "b" if who == "a" else "a") or {}, mine or stored
+    flows = list(human_flows(handle, since_hours))
+    osubs = ac.account_subs(flows, o.get("identify"), o.get("headers"), (ac.distinct(mine, o.get("headers")),))[1]
+    return ac.as_session(flows, ident, stored, (ac.distinct(o.get("headers"), mine),), near, osubs)
+
+
 def session_from_flows(handle, who, ident, since_hours):
-    """(session headers, source row) of the newest human request in this program whose answer
-    contains `ident` (CONTRACTS §13.1). The other account's stored session is never taken."""
+    """(session headers, source row) for this account from your requests in this program, the one
+    whose answer contains `ident` identifying it (CONTRACTS §13.1, BE-44). The other account's
+    session is never taken."""
     if not isinstance(ident, str) or len(ident.strip()) < 4 or any(c in ident for c in "\r\n"):
         raise Usage("--identify needs one line of at least 4 characters that this account's pages show (its email)")
-    other = (load_session(handle, "b" if who == "a" else "a") or {}).get("headers")
-    got = ac.pick_session(human_flows(handle, since_hours), ident, (other,))
+    got = account_session(handle, who, ident.strip(), None, since_hours, mine=(load_session(handle, who) or {}).get("headers"))
     if not got:
         raise Usage("no request of yours in the last %g h shows '%s' in its answer and carries a session: log in as "
                     "account %s and open a page that shows it, through the guard" % (since_hours, ident.strip(), who.upper()))
-    fl = got[0]["fl"]
-    return got[1], {"ts": got[0]["ts"], "method": fl.request.method, "url": ac.redact_url(fl.request.pretty_url)}
+    src = max(got[1].values(), key=lambda f: f.get("ts") or "")
+    fl = src["fl"]
+    return got[0], {"ts": src["ts"], "method": fl.request.method, "url": ac.redact_url(fl.request.pretty_url)}
 
 
 def human_flows(handle, since_hours):
@@ -142,12 +154,11 @@ def cmd_as_grant(a):
     """BE-43: the grant the guard injects from for one bounty-run --as run (its id and pid).
     Grants of runs that are gone are removed first."""
     s = load_session(a.handle, a.who) or {}
-    other = (load_session(a.handle, "b" if a.who == "a" else "a") or {}).get("headers")
     host = gp.norm_host(a.host or "")
     near = None
     if host:   # BE-44: the command's one target host; anything else: no preference
         near = lambda h: 2 if h == host else int(gp.registrable_domain(h or "") == gp.registrable_domain(host))
-    got = ac.as_session(human_flows(a.handle, a.since), s.get("identify"), s.get("headers"), (other,), near) if (s.get("identify") or s.get("headers")) else None
+    got = account_session(a.handle, a.who, s.get("identify"), s.get("headers"), a.since, near) if (s.get("identify") or s.get("headers")) else None
     src = {}
     if got:
         headers, source = got[0], "browser"
@@ -452,7 +463,7 @@ def main(argv):
           "as-grant": cmd_as_grant}[a.cmd]
     try:
         return fn(a)
-    except Usage as e:
+    except (Usage, ac.SessionError) as e:   # SessionError: A and B resolve to one user (BE-44)
         log("usage: %s" % e)
         return 64
     except Exception as e:  # never dump request objects (they hold session values)

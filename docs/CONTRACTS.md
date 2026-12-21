@@ -317,19 +317,29 @@ the decoded body; an answer whose encoding can't be undone becomes a guard error
 Requests without a marker (plain claude, tools, the human port) never get a session. Values live
 only in root processes and the guard (memory, the grant, the guard-only `.mitm` request).
 
-Which session (`bounty-ac as-grant`, BE-44): your answered 2xx human target flows, minus any that
-carry the other account's stored session. The account is the newest flow whose answer shows its
-`--from-flows` identifier, else its stored session; its subs are the JWT `sub`s (payload only, no
-signature check) in that session's headers, **cookie values included** (Clerk's `__session`). Per
-header name one source: Authorization / X-…-Token from the newest flow whose token headers carry a
-JWT for those subs (often another host: Clerk's `/v1/client` has only cookies, the API gets the
-Bearer); Cookie and the other session headers (CSRF) from the identified flow or a later one of the
-account. A flow with a JWT for any other sub is never used. Flows to the command's target host rank
-first, then its registrable domain, then any (newest first within each); the target is the one
-host its `http(s)://` arguments name, none or several = no preference. This only ranks your own
-flows; scope stays the guard's per request. Without subs: the identified flow's session as is.
-`bounty-run` prints names, hosts and times only: `session from your newest request as A
-(Authorization ← api.x.com 18:03:31Z, Cookie ← clerk.x.com 18:03:30Z)`.
+Which session (`bounty-ac as-grant` and `ac session --from-flows`, BE-44): your answered 2xx human
+target flows of **any method** (only replay keeps its method rule; the `--as` method gate above is
+unchanged). One browser may hold both accounts (Clerk multi-session: `__client` shared, `__session`
+= the active account's JWT), so cookies alone can't tell A from B; the JWT `sub` decides (payload
+only, no signature check). A request's sub: the JWTs in its Authorization / X-…-Token, else the
+JWTs in its cookie values. **(a)** Each account's subs come from the request identified for it: the
+flows whose answer shows its `--from-flows` identifier, one with a token header beating a newer
+cookie-only one (Clerk's `/v1/client` shows every account of the browser), else the newest; no
+identified flow: its stored session. The other account is told apart by its own subs (same rule);
+when it has none, a flow carrying its stored session is skipped, judged only by the parts the two
+don't share (cookies with the same value in both and JWT cookies ignored). **(d)** A and B resolving to the same sub: refused (exit 64, "accounts A and B resolve to
+the same user (JWT sub) …"), never a guess. With subs, a flow is used only when its sub is one of
+them. Per header name one source: Authorization / X-…-Token from the newest flow whose tokens carry
+those subs (often another host: the API gets the Bearer), so **(b)** while such a flow is in the
+window (`--since`, 24 h) the session is never cookie-only; Cookie and the other session headers
+(CSRF) from the identified flow or a later one of the account, **(c)** minus any cookie whose value
+is a JWT for another sub. Flows to the command's target host rank first, then its registrable
+domain, then any (newest first within each); the target is the one host its `http(s)://`
+arguments name, none or several = no preference. This only ranks your own flows; scope stays the
+guard's per request. Without subs: the identified flow's session as is. `bounty-run` prints names,
+hosts and times only: `session from your newest request as A (Authorization ← api.x.com 18:03:31Z,
+Cookie ← clerk.x.com 18:03:30Z)`. `ac session --from-flows` stores the same merged session; its
+`from` is the newest flow it took a header from.
 
 ## 4. Ranking (ADR 007)
 
@@ -851,6 +861,8 @@ store §13.2 uses; full requests and answers, guard volume, root only) and takes
 (rule above) of the **newest `human`, allowed, in-scope, 2xx request whose answer body contains
 TEXT** (case-insensitive; e.g. the account's email), skipping requests that carry no session header
 or the other account's stored session (so B's page that shows A's email is never taken as A).
+Since BE-44 the request that identifies the account (any method; one with a token header first) and
+the session stored follow §3.8 "Which session": JWT subs, newer tokens merged with its cookies.
 TEXT is 4+ characters, one line; it travels to the helper on stdin like the session. For A, TEXT is
 also added as a marker. No match: exit 64 "no request of yours in the last 24 h shows 'TEXT' …".
 Output (`--json`): `{"who","names","markers","from":{"ts","method","url"},"handle"}`, URL redacted as
