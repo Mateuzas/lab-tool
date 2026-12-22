@@ -14,6 +14,7 @@ SAFE = ("GET", "HEAD", "OPTIONS")
 STRONG_COOKIE = 16          # a cookie this long is a session credential, not a preference
 SIMILAR = 0.95
 COMPARE_BYTES = 64 * 1024
+MAX_BODY = 1024 * 1024    # a JSON answer larger than this is not searched for tokens
 HOP = {"connection", "keep-alive", "proxy-connection", "proxy-authorization", "te", "trailer",
        "transfer-encoding", "upgrade", "content-length", "accept-encoding"}
 STATIC = re.compile(r"\.(js|mjs|css|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|otf|eot|mp4|webm|mp3)$", re.I)
@@ -211,19 +212,141 @@ def pick_session(flows, ident, others=()):
     return best
 
 
+def claims(tok):
+    """A JWT's payload with a non-empty string `sub` (no signature check), else None."""
+    try:
+        part = tok.split(".")[1]
+        c = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+    except (IndexError, ValueError):
+        return None
+    return c if isinstance(c, dict) and isinstance(c.get("sub"), str) and c["sub"] else None
+
+
 def jwt_subs(pairs):
     """`sub` claims of the JWTs in session header values: which account a short-lived token is for."""
-    out = set()
-    for _, value in pairs or []:
-        for tok in _JWT.findall(value or ""):
-            part = tok.split(".")[1]
-            try:
-                claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
-            except ValueError:
-                continue
-            if isinstance(claims, dict) and isinstance(claims.get("sub"), str) and claims["sub"]:
-                out.add(claims["sub"])
+    return {c["sub"] for _, value in pairs or [] for c in map(claims, _JWT.findall(value or "")) if c}
+
+
+TOKEN_KEYS = {"jwt", "access_token", "id_token", "token"}
+MAX_DEPTH = 32
+MARGIN = 5                  # s: a token this close to its exp is not injected
+
+
+def _num(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _json(body):
+    try:
+        return json.loads((body or b"")[:MAX_BODY].decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return None
+
+
+def harvest(body):
+    """BE-45: the JWTs (with a sub) a JSON answer carries at a `jwt` / `access_token` / `id_token` /
+    `token` key, any depth up to MAX_DEPTH -> [{"jwt", "sub", "sid", "exp", "iat"}] (exp/iat None when absent)."""
+    if b"eyJ" not in (body or b""):
+        return []
+    out = []
+
+    def walk(o, d):
+        if d > MAX_DEPTH:
+            return
+        for k, v in (o.items() if isinstance(o, dict) else enumerate(o) if isinstance(o, list) else ()):
+            c = claims(v) if isinstance(v, str) and str(k).lower() in TOKEN_KEYS and _JWT.fullmatch(v) else None
+            if c:
+                out.append({"jwt": v, "sub": c["sub"], "sid": c.get("sid"), "exp": _num(c.get("exp")), "iat": _num(c.get("iat"))})
+            else:
+                walk(v, d + 1)
+    walk(_json(body), 0)
     return out
+
+
+def bearer_hosts(flows, subs):
+    """Hosts the account (`subs`) sent an `Authorization: Bearer <JWT>` to (BE-45 rule c)."""
+    return {f.get("host") for f in flows for n, v in f.get("headers") or []
+            if n.lower() == "authorization" and v[:7].lower() == "bearer " and jwt_subs([[n, v]]) & set(subs)}
+
+
+def pick_token(tokens, subs, host, hosts, now, domain):
+    """BE-45: the newest (iat, else flow ts) harvested token that (a) has an exp more than MARGIN s
+    away, (b) is for one of `subs`, (c) goes to a host the account sent a Bearer to (`hosts`), or to
+    one under the same registrable domain (`domain(h)`); host None = any, as long as there is one."""
+    if not hosts or (host is not None and host not in hosts and domain(host) not in {domain(h) for h in hosts}):
+        return None
+    ok = [t for t in tokens if t.get("sub") in subs and (_num(t.get("exp")) or 0) > now + MARGIN]
+    return max(ok, key=lambda t: (_num(t.get("iat")) or 0, t.get("ts") or ""), default=None)
+
+
+def _kids(o):
+    return list(o.values()) if isinstance(o, dict) else o if isinstance(o, list) else []
+
+
+def _known(flows):
+    """id -> sub for every JWT your requests and answers carry (its sub and its session id `sid`)."""
+    out = {}
+    for f in flows:
+        toks = [c for _, v in f.get("headers") or [] for c in map(claims, _JWT.findall(v or "")) if c]
+        for c in toks + harvest(f.get("body")):
+            out.update({c["sub"]: c["sub"], **({c["sid"]: c["sub"]} if isinstance(c.get("sid"), str) else {})})
+    return out
+
+
+def _linked(o, want, known, d=0):
+    """(o holds `want`, the subs linked to the innermost JSON object holding it): a JWT whose claims
+    hold it, else any JWT, or any id equal to a known token's sub/sid, in that object."""
+    if d > MAX_DEPTH:
+        return False, set()
+    if isinstance(o, str):
+        c = claims(o) if _JWT.fullmatch(o) else None
+        if c and want in json.dumps(c).lower():
+            return True, {c["sub"]}
+        return want in o.lower(), set()
+    hit, subs = False, set()
+    for k in _kids(o):
+        h, s = _linked(k, want, known, d + 1)
+        hit, subs = hit or h, subs | s
+    if hit and not subs and isinstance(o, dict):
+        subs = {known[v] for v in _strings(o) if v in known} | {c["sub"] for c in map(claims, _strings(o)) if c}
+    return hit, subs
+
+
+def _strings(o, d=0):
+    if d > MAX_DEPTH:
+        return []
+    if isinstance(o, str) or _num(o) is not None:
+        return [str(o)]
+    return [s for k in _kids(o) for s in _strings(k, d + 1)]
+
+
+def resolve_subs(flows, ident, others=()):
+    """BE-45 `--identify` -> the account's JWT subs. The text may be a sub itself; else, of the
+    flows whose answer shows it (not carrying `others`): the subs the answer's JSON links to it
+    (_linked: covers a multi-session list holding both accounts), else the request's token headers'
+    subs; only when no flow gives either, its cookies' JWT subs. Several subs: SessionError."""
+    want = (ident or "").strip()
+    known = _known(flows)
+    if want in known.values():
+        return {want}
+    low, strong, weak = want.lower(), set(), set()
+    for f in flows:
+        body = f.get("body") or b""
+        shown = low.encode("utf-8") in body.lower()
+        if not low or not (shown or b"eyJ" in body) or any(o and matches(o, f.get("headers")) for o in others):
+            continue
+        hit, s = _linked(_json(body), low, known)   # a JWT's claims may show it where the bytes don't
+        if not (hit or shown):
+            continue
+        sess = keep_session(f.get("headers"))
+        s = s or jwt_subs(_tokens(sess))
+        strong |= s
+        weak |= set() if s else jwt_subs(sess)
+    subs = strong or weak
+    if len(subs) > 1:
+        raise SessionError("'%s' matches %d different users (JWT subs) in your requests: use a more specific "
+                           "identifier (one only this account's pages show) or its user id" % (want, len(subs)))
+    return subs
 
 
 def _tokens(sess):
@@ -251,14 +374,16 @@ def distinct(other, mine):
     return ([["Cookie", c]] if c else []) + [p for p in other or [] if p[0].lower() != "cookie"]
 
 
-def account_subs(flows, ident, stored, others=()):
-    """(identified (flow, session) or None, subs) for one account: subs from the request identified
-    by `ident`, else from its `stored` session."""
+def account_subs(flows, ident, stored, others=(), stored_subs=()):
+    """(identified (flow, session) or None, subs) for one account: subs `ident` resolves to
+    (resolve_subs), else the ones stored with it, else those of the identified request or its
+    `stored` session."""
     best = pick_session(flows, ident, others) if ident else None
-    return best, flow_subs(best[1] if best else stored or [])
+    subs = resolve_subs(flows, ident, others) if ident else set()
+    return best, subs or set(stored_subs or ()) or flow_subs(best[1] if best else stored or [])
 
 
-def as_session(flows, ident, stored, others=(), near=None, other_subs=()):
+def as_session(flows, ident, stored, others=(), near=None, other_subs=(), stored_subs=()):
     """bounty-run --as and `ac session --from-flows` (BE-43, BE-44): the session for this account
     from its newest flows -> (session, {header name: flow it came from}) or None. The account is the
     one whose answer shows `ident` (pick_session), else the `stored` session; its subs come from that
@@ -273,7 +398,7 @@ def as_session(flows, ident, stored, others=(), near=None, other_subs=()):
     kept = [f for f in flows if not any(o and matches(o, f.get("headers")) for o in others)]
     # With the other account's subs the sub decides: one browser can hold both accounts' cookies.
     pool = flows if other_subs else kept
-    best, subs = account_subs(pool, ident, stored)
+    best, subs = account_subs(pool, ident, stored, stored_subs=stored_subs)
     if subs & set(other_subs):
         raise SessionError("accounts A and B resolve to the same user (JWT sub): set each again with `ac session "
                            "a|b --from-flows --identify <its email>` after a page of that account loads with its own token")

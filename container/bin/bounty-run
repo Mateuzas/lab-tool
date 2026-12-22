@@ -35,7 +35,9 @@ themselves): those are exec'd directly as before.
 ffuf, nuclei: they carry the marker header `X-Bounty-Actor: as:<a|b>:<run id>`) with that test
 account's session headers, taken from your newest requests as that account (`bounty-ac as-grant`:
 tokens followed by JWT sub, requests to the command's one URL host first, then its domain), else
-its stored `ac session`; it prints where each header came from (names, hosts, times; no values). The values stay in root and the guard: never in argv, env, files
+its stored `ac session`; it prints where each header came from (names, hosts, times; no values). BE-45: the
+guard re-picks Authorization per request from the account's unexpired renewal answers (`Authorization
+← renewed token via <host> <time>`), so runs longer than a token's life keep working. The values stay in root and the guard: never in argv, env, files
 hunter reads or the output; the guard redacts the answers. Only GET/HEAD/OPTIONS unless --write.
 Flow-log actor `claude as a` (`claude as a write`). The grant ends with this run.
 Exit: the command's own code (128+N if killed by signal N); 6 refused; 64 usage.
@@ -303,7 +305,7 @@ def as_grant(who, write, gid, host):
     src = json.loads(r.stdout or "{}")
     if src.get("source"):
         what = {"browser": "your newest request as %s" % who.upper(), "stored": "its stored ac session"}[src["source"]]
-        names = ", ".join("%s \u2190 %s %s" % (n, f.get("host"), (f.get("ts") or "")[11:19] + "Z")
+        names = ", ".join("%s \u2190 %s%s %s" % (n, "renewed token via " if f.get("renewed") else "", f.get("host"), (f.get("ts") or "")[11:19] + "Z")
                           for n, f in sorted((src.get("from") or {}).items()))
         sys.stderr.write("bounty-run: as account %s: session from %s (%s)\n" % (who.upper(), what, names or src.get("ts")))
     else:

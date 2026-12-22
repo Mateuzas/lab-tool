@@ -241,6 +241,100 @@ class AsSession(unittest.TestCase):
         self.assertEqual(got, ["Bearer abc.def", "abc.def", "sid=xyz; theme=dark", "xyz", "dark"])
 
 
+def _tok(sub, iat, exp, sid=None):
+    """A fake unsigned JWT with iat/exp (and sid), built at runtime (secret scanners)."""
+    enc = lambda o: core.base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")
+    c = {k: v for k, v in (("sub", sub), ("iat", iat), ("exp", exp), ("sid", sid)) if v is not None}
+    return ".".join([enc({"alg": "none"}), enc(c), "sig"])
+
+
+class Renewal(unittest.TestCase):
+    """BE-45: fresh tokens taken from your browser's token-renewal answers."""
+    NOW = 1000000
+
+    def pick(self, toks, subs={"user_a"}, host="api.x.test", hosts={"api.x.test"}):
+        return core.pick_token(toks, subs, host, hosts, self.NOW, _guard_policy().registrable_domain)
+
+    def test_harvest(self):
+        a = _tok("user_a", 1, 2, "sess_a")
+        body = json.dumps({"object": "token", "jwt": a, "deep": [{"access_token": _tok("user_b", 1, 2)}],
+                           "other": _tok("user_c", 1, 2), "token": "not-a-jwt", "id_token": _tok(None, 1, 2)}).encode()
+        got = core.harvest(body)
+        self.assertEqual([(t["sub"], t["sid"], t["exp"]) for t in got], [("user_a", "sess_a", 2), ("user_b", None, 2)])
+        self.assertEqual(core.harvest(b"<html>" + a.encode()), [])          # not JSON
+        deep = {"jwt": a}
+        for _ in range(40):
+            deep = {"x": deep}
+        self.assertEqual(core.harvest(json.dumps(deep).encode()), [])        # bounded depth
+
+    def t(self, sub="user_a", iat=10, exp=None, ts="t"):
+        return {"jwt": "j%s%s%s" % (sub, iat, ts), "sub": sub, "iat": iat, "exp": self.NOW + 60 if exp is None else exp, "ts": ts}
+
+    def test_limits(self):
+        ok = self.t()
+        self.assertEqual(self.pick([ok]), ok)
+        self.assertIsNone(self.pick([self.t(exp=self.NOW + 3)]), "expired (within the margin)")
+        self.assertIsNone(self.pick([dict(ok, exp=None)]), "no exp")
+        self.assertIsNone(self.pick([self.t("user_b")]), "other sub")
+        self.assertIsNone(self.pick([ok], hosts=set()), "the account never sent a Bearer")
+        self.assertIsNone(self.pick([ok], host="api.other.test"), "other registrable domain")
+        self.assertEqual(self.pick([ok], host="www.x.test"), ok)            # same registrable domain
+        self.assertEqual(self.pick([ok], host=None), ok)
+
+    def test_newest(self):
+        old, new = self.t(iat=10), self.t(iat=20)
+        self.assertEqual(self.pick([new, old]), new)
+        a, b = self.t(iat=None, ts="1"), self.t(iat=None, ts="2")
+        self.assertEqual(self.pick([b, a]), b)
+
+    def test_bearer_hosts(self):
+        fl = lambda host, auth: {"host": host, "headers": [["Authorization", auth]]}
+        flows = [fl("api.x.test", "Bearer " + _tok("user_a", 1, 2)), fl("b.x.test", "Bearer " + _tok("user_b", 1, 2)),
+                 fl("c.x.test", "Basic " + _tok("user_a", 1, 2))]
+        self.assertEqual(core.bearer_hosts(flows, {"user_a"}), {"api.x.test"})
+
+    def client(self):
+        """A Clerk-like /v1/client answer listing both accounts of one browser."""
+        sess = lambda who, n: {"object": "session", "id": "sess_" + who, "last_active_token": {"jwt": _tok("user_" + who, 1, 2, "sess_" + who)},
+                               "user": {"id": "user_" + who, "email_addresses": [{"id": "idn_%d" % n, "email_address": who + "@x.test"}]}}
+        body = json.dumps({"response": {"sessions": [sess("a", 1), sess("b", 2)]}}).encode()
+        return {"ts": "10", "host": "clerk.x.test", "headers": [["Cookie", "__client=" + "c" * 24]], "body": body}
+
+    def test_multi_session_identify(self):
+        flows = [self.client()]
+        self.assertEqual(core.resolve_subs(flows, "a@x.test"), {"user_a"})
+        self.assertEqual(core.resolve_subs(flows, "b@x.test"), {"user_b"})
+        self.assertEqual(core.resolve_subs(flows, "user_b"), {"user_b"})        # the user id itself
+        # linked by the session id only (no JWT in the object): a token's sid claim
+        body = json.dumps([{"session": "sess_b", "email": "b@x.test"}]).encode()
+        renew = {"ts": "11", "host": "clerk.x.test", "headers": [], "body": json.dumps({"jwt": _tok("user_b", 3, 4, "sess_b")}).encode()}
+        self.assertEqual(core.resolve_subs([renew, dict(self.client(), body=body)], "b@x.test"), {"user_b"})
+        # a JWT whose claims hold the text
+        claim = {"ts": "12", "host": "x.test", "headers": [], "body": json.dumps({"t": "x", "jwt": _jwt_email("user_e", "e@x.test")}).encode()}
+        self.assertEqual(core.resolve_subs([claim], "e@x.test"), {"user_e"})
+
+    def test_ambiguous_identify_refused(self):
+        with self.assertRaises(core.SessionError) as cm:
+            core.resolve_subs([self.client()], "@x.test")
+        self.assertIn("matches 2 different users", str(cm.exception))
+        self.assertNotIn("user_", str(cm.exception))
+
+    def test_as_session_uses_resolved_subs(self):
+        """One browser, both accounts: the list answer identifies each; the Bearer requests decide the session."""
+        api = lambda who, n: {"ts": "2%d" % n, "host": "api.x.test", "headers": [["Authorization", "Bearer " + _tok("user_" + who, n, n + 1)]], "body": b"[]"}
+        flows = [self.client(), api("a", 1), api("b", 2)]
+        for who in "ab":
+            sess, _ = core.as_session(flows, who + "@x.test", None, other_subs={"user_" + ("b" if who == "a" else "a")})
+            self.assertEqual(core.jwt_subs(sess), {"user_" + who})
+        with self.assertRaises(core.SessionError):
+            core.as_session(flows, "a@x.test", None, other_subs={"user_a"})
+
+
+def _jwt_email(sub, email):
+    enc = lambda o: core.base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")
+    return ".".join([enc({"alg": "none"}), enc({"sub": sub, "email": email}), "sig"])
+
+
 def _helper_module():
     """container/bin/bounty-ac, imported by path (its mitmproxy reads are replaced in the test)."""
     import importlib.machinery
@@ -294,7 +388,8 @@ class FromFlowsHelper(unittest.TestCase):
             return self.h.session_from_flows("test-acme", who, ident, 24.0)
 
     def test_newest_human_in_this_program(self):
-        sess, src = self.pick()
+        sess, src, subs = self.pick()
+        self.assertEqual(subs, [])
         self.assertEqual(sess, [["Cookie", "sid=" + "c" * 20]])          # not other-prog's, claude's or the tool's
         self.assertEqual((src["method"], src["url"]), ("GET", "https://app.acme.test/me?token=***"))
 

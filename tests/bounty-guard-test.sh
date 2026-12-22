@@ -783,6 +783,43 @@ for w in a b; do
   if [ $w = a ]; then want="200 (['Bearer $JA'], '$CK')"; else want="200 (['Bearer $JB2'], '$CK; __session=$JB2')"; fi
   expect "$got" "$want" "(g) --as $w sends its own Bearer, never the other account's __session ($(cat "$WS/as.err"))"
 done
+# BE-45: tokens live ~60 s and the page sends its Bearer only at load, so every Bearer the guard saw is
+# expired by the time Claude runs; the browser keeps renewing both accounts' tokens (Clerk multi-session).
+jwtx() { python3 -c 'import base64, json, sys, time
+e = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")
+t = time.time(); print(".".join([e({"alg": "none"}), e({"sub": sys.argv[1], "iat": t, "exp": t + 4}), "sigx"]))' "$1"; }
+renew() { docker exec "$C" bounty-run --actor human -- curl -s -X POST "https://acme.test/as/sessions/sess_$1/tokens?ttl=$2" | jget 'd["jwt"]'; }
+XA=$(jwtx user_alice); XB=$(jwtx user_bob)
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -H "Authorization: Bearer $XA" https://app.acme.test/as/me
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -H "Authorization: Bearer $XB" https://app.acme.test/as/me
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -H "Cookie: $CK" https://acme.test/as/v1/client   # both emails
+host/bounty ac session a --from-flows --identify alice@acme.test >/dev/null 2>&1; ra=$?
+host/bounty ac session b --from-flows --identify bob@acme.test >/dev/null 2>&1; rb=$?
+expect "$ra $rb" "0 0" "(i) each email of the multi-session list resolves to its own account"
+host/bounty ac session a --from-flows --identify @acme.test >/dev/null 2>"$WS/ff.err"; rc=$?
+grep -q "matches 2 different users" "$WS/ff.err" && [ "$rc" = 64 ] && check ok "(i) an identifier matching both accounts is refused" || check bad "(i) an identifier matching both accounts is refused (rc $rc: $(cat "$WS/ff.err"))"
+host/bounty ac session a --from-flows --identify alice@acme.test >/dev/null 2>&1
+RA=$(renew alice 40); RB=$(renew bob 40)
+sleep 3
+expect "$(req claude -H "Authorization: Bearer $XA" https://app.acme.test/as/me)" "401 " "(i) the Bearer the page sent has expired"
+for w in a b; do
+  out=$(asrun --as $w -- curl -s -m 20 -w '\n%{http_code}' https://app.acme.test/as/me 2>"$WS/as.err")
+  if [ $w = a ]; then want="200 ['Bearer $RA'] alice"; else want="200 ['Bearer $RB'] bob"; fi
+  got="$(echo "$out" | tail -1) $(tlog | jget 'd["auth"]') $(echo "$out" | head -1 | jget 'd["email"].split("@")[0]')"
+  expect "$got" "$want" "(i) --as $w: 200 with its own data, Authorization from its renewal answer"
+  grep -q "Authorization ← renewed token via acme.test [0-9:]*Z" "$WS/as.err" && check ok "(i) bounty-run says the token is a renewed one" || check bad "(i) bounty-run says the token is a renewed one ($(cat "$WS/as.err"))"
+  leaks=$( { echo "$out"; cat "$WS/as.err"; flows test-acme; } | grep -c -e "$RA" -e "$RB")
+  expect "$leaks" 0 "(i) --as $w: no token value in the client's answer, bounty-run's output or the flow log"
+done
+expect "$(flows test-acme | grep '/as/me' | tail -1 | jget 'd["as_source"]')" "renewed" "(i) flow log: source renewed"
+# A run longer than a token's life: the guard re-picks per request, so the second request carries the renewal made meanwhile.
+R1=$(renew alice 30)
+asrun --as a -- curl -s -o /dev/null -o /dev/null -m 40 --rate 3/m -w '%{http_code} ' https://app.acme.test/as/me https://app.acme.test/as/me >"$WS/long.out" 2>/dev/null &
+sleep 6
+R2=$(renew alice 60)
+wait
+got="$(cat "$WS/long.out")$(docker exec "$T" sh -c 'grep "\"/as/me" /tmp/requests.log | tail -2' | python3 -c 'import json,sys; print([json.loads(l)["auth"][0][7:] for l in sys.stdin])')"
+expect "$got" "200 200 ['$R1', '$R2']" "(i) two requests across a renewal: each with the newest token then"
 printf 'Cookie: sid=%s\n' "$SB" | host/bounty ac session b >/dev/null 2>&1
 
 echo "== (r) curated exposure checks on mapped live hosts (CONTRACTS §10.6)"
