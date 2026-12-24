@@ -6,10 +6,11 @@ can add. Four sources of suggestions, never added on their own:
     isn't in scope (apex -> www), read from the guard's flow log when you list them;
   - calls: a same-organisation host your browser's in-scope pages called (XHR/fetch) and the guard
     refused as not in scope (flow log: dest, referer);
-  - js: a same-organisation host named in an app config/env script `recon js` saved (file, line).
+  - js: a same-organisation host named in an app config/env script `recon js` saved (file, line), or
+    used as a URL in any other script it saved from an in-scope host (with an excerpt, BE-46).
 A host without a quote of its own gets the sentence that names it by a subdomain label (a vendor or
 backend: "the backend is provided through Clerk" for clerk.x.com). Listed strongest evidence first:
-redirect, quoted, page call, js; alphabetical within each.
+redirect, quoted, page call, config script, other script; alphabetical within each.
 
   program scope [suggestions] [--handle H] [--json]
   program scope approve HOST [--handle H]       human only: the copilot is refused
@@ -127,9 +128,10 @@ def vendor_quote(host, words, gp):
 
 
 def rank(s):
-    """Sort key, strongest evidence first: redirect, quoted (text or vendor), page call, js; then host."""
+    """Sort key, strongest evidence first: redirect, quoted (text or vendor), page call, config script,
+    other script; then host."""
     e = s.get("evidence") or {}
-    return (0 if "location" in e else 1 if s.get("quote") else 2 if "url" in e else 3, s["host"])
+    return (0 if "location" in e else 1 if s.get("quote") else 2 if "url" in e else 4 if "excerpt" in e else 3, s["host"])
 
 
 def from_redirects(profile, records):
@@ -208,30 +210,46 @@ _CONFIG_FILE = re.compile(r"(^|[-_.])(env|environment|config|settings|runtime-co
 
 def from_js(profile, js_dir):
     """Hosts named in the app config/env scripts `recon js` saved (work/<h>/js/<host>/…, §10.7), e.g.
-    env-prod.js listing api/hasura/kyc hosts: same organisation, not in scope.
-    [{host, entry, evidence: {file, line}}], the first mention per host."""
+    env-prod.js listing api/hasura/kyc hosts, or used as a URL in any other script of an in-scope host
+    (libraries left out): same organisation, not in scope. [{host, entry, evidence: {file, line}}], the
+    first mention per host; a host no config script names also has evidence.excerpt (bundles are one line)."""
     gp = _gp()
     ins, outs = _compiled(profile, gp)
-    org, found = _org(profile, gp), {}
+    org, found, bundled = _org(profile, gp), {}, {}
+    # "//host" or its JSON-escaped form; anchored on the org's domains to stay fast on 100s of MB
+    url_host = re.compile(r"/\\?/((?:[a-z0-9-]+\.)*(?:%s))(?![\w-]|\.\w)" % "|".join(map(re.escape, sorted(org))), re.I)
     for root, dirs, files in os.walk(js_dir):
         dirs.sort()
+        parts = os.path.relpath(root, js_dir).split(os.sep)
+        app = "node_modules" not in parts and _standing(parts[0], ins, outs, gp) == "in"
         for name in sorted(files):
-            if not name.endswith((".js", ".mjs", ".json")) or not _CONFIG_FILE.search(name.rsplit(".", 1)[0]):
+            config = _CONFIG_FILE.search(name.rsplit(".", 1)[0])
+            if not name.endswith((".js", ".mjs", ".json") if config else (".js", ".mjs")) or not (config or app):
                 continue
             p = os.path.join(root, name)
             try:
                 with open(p, encoding="utf-8", errors="replace") as f:
-                    lines = f.read(2 << 20).splitlines()
+                    text = f.read(2 << 20 if config else 20 << 20)   # 20 MB: bounty-js's per-file cap
             except OSError:
                 continue
-            for no, line in enumerate(lines, 1):
+            if not config:
+                for m in url_host.finditer(text):
+                    host = gp.norm_host(m.group(1))
+                    if host not in bundled and _sibling(host, ins, outs, gp, org):
+                        near = " ".join(text[max(0, m.start() - 40):m.end() + 60].split())
+                        bundled[host] = {"host": host, "entry": {"type": "domain", "value": host},
+                                         "evidence": {"file": os.path.relpath(p, js_dir),
+                                                      "line": text.count("\n", 0, m.start()) + 1,
+                                                      "excerpt": "".join(c for c in near if c.isprintable())}}
+                continue
+            for no, line in enumerate(text.splitlines(), 1):
                 for m in _MENTION.finditer(line):
                     host = gp.norm_host(m.group(1))
                     if host not in found and host.rsplit(".", 1)[-1] not in FILE_EXTS \
                             and _sibling(host, ins, outs, gp, org):
                         found[host] = {"host": host, "entry": {"type": "domain", "value": host},
                                        "evidence": {"file": os.path.relpath(p, js_dir), "line": no}}
-    return list(found.values())
+    return list(found.values()) + [s for h, s in bundled.items() if h not in found]
 
 
 def _found(ws, handle, profile, records):
@@ -334,7 +352,8 @@ def evidence_text(e):
     if "location" in e:
         return "%s answered %s -> %s" % (e.get("from"), e.get("status"), e.get("location"))
     if "file" in e:
-        return "named in %s line %s (recon js)" % (e.get("file"), e.get("line"))
+        return "named in %s line %s (recon js)%s" % (e.get("file"), e.get("line"),
+                                                     ": …%s…" % e["excerpt"] if e.get("excerpt") else "")
     return "called at %s from %s: %s" % (e.get("ts"), e.get("referer") or "(no referer, XHR/fetch)", e.get("url"))
 
 
