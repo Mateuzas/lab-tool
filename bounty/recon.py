@@ -502,18 +502,23 @@ def exposures_cmd(ws, limit=None, run=subprocess.call):
 # -- js (CONTRACTS §10.7) ----------------------------------------------------------------------
 
 def js_seeds(policy, records):
-    """From flow-log records: in-scope scripts that answered 200 (the runtime and entry bundles
-    are among them), out-of-scope ones (never fetched), and every path requested on the program."""
+    """From flow-log records: scripts that answered 200 and are in scope now (the runtime and entry
+    bundles are among them; one logged as a page asset counts once its host is approved), the target
+    ones that aren't (never fetched), and every path requested on the program."""
     scripts, skipped, visited = [], [], set()
     for r in records:
         url = r.get("url")
-        if r.get("category") != "target" or not isinstance(url, str):
+        if not isinstance(url, str):
             continue
-        p = urllib.parse.urlsplit(url)
-        visited.add(p.path or "/")
+        p, target = urllib.parse.urlsplit(url), r.get("category") == "target"
+        if target:
+            visited.add(p.path or "/")
         if r.get("decision") == "allowed" and r.get("status") == 200 and r.get("method") == "GET" \
                 and p.path.lower().endswith((".js", ".mjs")):
-            (scripts if classify(policy, (p.hostname or "").lower()) == "in-scope" else skipped).append(url)
+            if policy.url_in_scope(url):
+                scripts.append(url)
+            elif target:
+                skipped.append(url)
     return {"scripts": list(dict.fromkeys(scripts)), "skipped": sorted(set(skipped)), "visited": sorted(visited)}
 
 
@@ -521,7 +526,7 @@ def js_cmd(ws, limit=None, run=subprocess.call, by_claude=None, hosts=(), refres
     """JavaScript reverse engineering of the guard's active program (bounty-js in kali-bounty).
     Started from the copilot (CLAUDECODE=1) it runs as `--actor claude`, so its traffic is labelled
     claude and bounty-run refuses it when the program forbids AI use. Exit: bounty-js's own code;
-    1 no scripts in the flows yet; 64 a --host outside the scope; 3/5/6 as _active."""
+    1 no scripts in the flows yet (from any --host); 64 a --host outside the scope; 3/5/6 as _active."""
     if by_claude is None:
         by_claude = os.environ.get("CLAUDECODE") == "1"
     cfg, handle, profile, policy = _active(ws)
@@ -536,6 +541,13 @@ def js_cmd(ws, limit=None, run=subprocess.call, by_claude=None, hosts=(), refres
     if not seeds["scripts"]:
         raise BountyError("nothing", "no in-scope JavaScript in %s's flows yet: browse the app through the guard "
                           "(Burp's browser) first" % handle, 1)
+    seen = {urllib.parse.urlsplit(u).hostname for u in seeds["scripts"]}
+    missing = [h for h in hosts if h not in seen]
+    if missing:
+        msg = "no scripts from %s in the flows: reload a page that uses them in Burp's browser" % ", ".join(missing)
+        if len(missing) == len(hosts):
+            raise BountyError("nothing", msg, 1)
+        sys.stderr.write("bounty: %s\n" % msg)
     write_json(os.path.join(ws, "work", handle, "js", "seeds.json"), seeds)
     # your browser's scripts from the guard's flow store, for bot-protected hosts (root reads, hunter gets)
     guard._docker(["exec", cfg["container"], "bounty-ac", "js-flows", "--handle", handle])
