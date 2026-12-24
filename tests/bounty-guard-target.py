@@ -15,6 +15,7 @@ import json
 import ssl
 import sys
 import threading
+import time
 
 CERT, KEY, LOG = sys.argv[1], sys.argv[2], sys.argv[3]
 lock = threading.Lock()
@@ -100,19 +101,43 @@ def ac_answer(method, path, cookie):
     return 404, b"{}"
 
 
+EMAILS = {"user_alice": "alice@acme.test", "user_bob": "bob@acme.test"}
+
+
+def jwt(sub, ttl):
+    """A fake unsigned JWT made at runtime (no token-shaped literal in the repo: gitleaks)."""
+    enc = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")
+    t = time.time()
+    return ".".join([enc({"alg": "none"}), enc({"sub": sub, "sid": "sess_" + sub[5:], "iat": t, "exp": t + ttl}),
+                     "sig%d" % (t * 1000)])
+
+
 def as_answer(path, auth, cookie=""):
     """BE-43 (bounty-run --as): /as/me and /as/ping need `Authorization: Bearer <JWT>` whose sub is a
-    known user; the answer echoes the token (and sets it as a cookie) so the test sees redaction.
-    BE-44: /as/client (like Clerk's /v1/client) knows the user from a `__session` cookie JWT instead."""
+    known user (and, when it has one, an exp not passed); the answer echoes the token (and sets it as
+    a cookie) so the test sees redaction. BE-44: /as/client (like Clerk's /v1/client) knows the user
+    from a `__session` cookie JWT instead. BE-45: /as/v1/client lists both accounts of one browser
+    (Clerk multi-session, their last tokens expired); POST /as/sessions/sess_<name>/tokens?ttl=N
+    renews: {"object": "token", "jwt": a token for user_<name> living N s}."""
+    if path.startswith("/as/v1/client"):
+        body = {"response": {"sessions": [{"object": "session", "id": "sess_" + u[5:], "last_active_token": {"jwt": jwt(u, -100)},
+                                           "user": {"id": u, "email_addresses": [{"id": "idn_" + u[5:], "email_address": e}]}}
+                                          for u, e in sorted(EMAILS.items())]}}
+        return 200, json.dumps(body).encode(), {}
+    if path.startswith("/as/sessions/"):
+        sub = "user_" + path.split("/")[3][5:]
+        ttl = float(path.split("ttl=", 1)[1]) if "ttl=" in path else 60
+        return (200, json.dumps({"object": "token", "jwt": jwt(sub, ttl)}).encode(), {}) if sub in EMAILS else (404, b"{}", {})
     tok = auth[7:] if auth.startswith("Bearer ") else ""
     if path.startswith("/as/client"):
         tok = dict(p.strip().split("=", 1) for p in cookie.split(";") if "=" in p).get("__session", "")
     try:
         part = tok.split(".")[1]
-        sub = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))).get("sub")
+        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        sub = claims.get("sub") if claims.get("exp", time.time() + 1) > time.time() else None
     except (IndexError, ValueError, AttributeError):
         sub = None
-    email = {"user_alice": "alice@acme.test", "user_bob": "bob@acme.test"}.get(sub)
+    email = EMAILS.get(sub)
     if not email:
         return 401, b'{"error":"log in"}', {}
     body = {"email": email, "token": tok, "note": "you sent " + tok} if path.startswith(("/as/me", "/as/client")) else {"ok": True, "seen": tok}

@@ -341,6 +341,31 @@ hosts and times only: `session from your newest request as A (Authorization ← 
 Cookie ← clerk.x.com 18:03:30Z)`. `ac session --from-flows` stores the same merged session; its
 `from` is the newest flow it took a header from.
 
+Renewed tokens (BE-45, user decision 2026-12-22): the page sends its Bearer only at load, while the
+browser renews every signed-in session's token every ~55 s (e.g. Clerk's `POST
+…/v1/client/sessions/<id>/tokens` → `{"object":"token","jwt":…}`), so by the time Claude runs every
+Bearer the guard saw in a request has expired. **Harvest**: from your (human) answered 2xx JSON
+target answers only (never claude, tool or `--as` flows), the JWTs at keys `jwt`, `access_token`,
+`id_token`, `token` (any depth up to 32, answers up to 1 MiB), each with its sub, exp, iat, host and
+time. **Use**: Authorization becomes `Bearer <token>` for the newest (iat, else time) harvested
+token that (a) has an exp more than 5 s away (none: not used), (b) is for one of the account's subs,
+(c) goes to a host the account sent an `Authorization: Bearer` to in the window, or one under the
+same registrable domain (none such: never); otherwise the session above is unchanged. Picked **per
+request in the guard**: `as-grant` puts the account's subs, its Bearer hosts and the unexpired
+harvested tokens from the flow store in the grant; the guard adds the tokens it harvests from the
+answers it proxies (memory only, dropped once expired, at most 256), so a run longer than a token's
+life follows the renewals. The token is an injected value (redacted as above); flow log `as_source:
+renewed`. bounty-run's line says `Authorization ← renewed token via clerk.x.com 21:28:24Z` when the
+pick at start is a renewed token. **Identify** (`--identify`, both commands): the text may be the
+user id (a JWT sub) itself; else, over the flows whose answer shows it (or a JWT in it whose claims
+do), the subs its JSON links to the text (a JWT whose claims hold it, else the innermost object
+holding it that holds a JWT, or an id equal to a known token's sub or `sid`: in a multi-session list
+each account's email links to its own user), else the request's token headers' subs; only when no
+flow gives either, its cookies' JWT subs. More than one sub: refused (exit 64, "'TEXT' matches N
+different users (JWT subs) …: use a more specific identifier … or its user id", no values). The
+resolved subs are stored with the session (`subs`) and used when the identifier no longer shows in
+the window; rule (d) above is unchanged.
+
 ## 4. Ranking (ADR 007)
 
 `host/bounty programs rank [--json] [--top N] [--explain <handle>] [--include-no-bounty] [--include-join]`
@@ -398,7 +423,7 @@ verification failure, server_connect refusal) also has `"error": "<text>"` and
 
 `actor` comes from the `X-Bounty-Actor` request header, which `bounty-run` sets and the guard
 **strips** before forwarding. `bounty-run --as` requests (§3.8) are `claude as a|b` (`claude as a
-write` with `--write`) with `"as_source": "browser|stored"`; no header value is ever logged. Requests without it are `human` (Burp, the terminal). `egress_ip` is
+write` with `--write`) with `"as_source": "browser|stored|renewed"`; no header value is ever logged. Requests without it are `human` (Burp, the terminal). `egress_ip` is
 looked up once per guard start via a `recon-source` and logged on every line.
 
 ## 6. CLI: `host/bounty`

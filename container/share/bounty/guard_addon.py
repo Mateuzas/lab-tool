@@ -105,6 +105,7 @@ class BountyGuard(object):
         self.asset_hosts = {}   # host -> monotonic expiry (§3.6 assets, §3.7 third parties)
         self.pins = {}          # srv.address host -> the IP server_connect checked for it
         self.live = {}          # upstream connection id -> (host, pinned IP), while it may be reused
+        self.renewed = []       # BE-45: unexpired tokens from your browser's answers (memory only), for --as
         self._getaddrinfo = None
         self.egress_ip = None
         self.egress_error = None
@@ -359,9 +360,15 @@ class BountyGuard(object):
             self.asset_hosts = {h: t for h, t in self.asset_hosts.items() if t > mono}
             self.asset_hosts[d.host] = mono + ASSET_TTL
         if grant and d.category == "target":
-            for name, value in grant["headers"]:
+            sess = grant["headers"]
+            # BE-45: re-picked per request, so a run longer than a token's life follows the browser's renewals.
+            tok = ac.pick_token(grant.get("tokens", []) + [t for t in self.renewed if t["handle"] == policy.handle],
+                                set(grant.get("subs") or ()), d.host, grant.get("bearer_hosts"), time.time(), gp.registrable_domain)
+            if tok:
+                sess = [p for p in sess if p[0].lower() != "authorization"] + [["Authorization", "Bearer " + tok["jwt"]]]
+            for name, value in sess:
                 req.headers[name] = value   # replaces the command's own header of that name, never merged
-            meta["as_values"], meta["as_source"] = ac.session_values(grant["headers"]), grant.get("source")
+            meta["as_values"], meta["as_source"] = ac.session_values(sess), "renewed" if tok else grant.get("source")
         if d.category == "target":
             for name, value in policy.ident.headers(req.headers.get("User-Agent")).items():
                 req.headers[name] = value   # replaces any existing header of that name
@@ -404,7 +411,23 @@ class BountyGuard(object):
         meta = flow.metadata.get("bounty") or {}
         if meta.get("as_values"):
             self._redact(flow, meta)
+        elif meta.get("actor") == "human" and meta.get("category") == "target" and meta.get("decision") == "allowed":
+            self._harvest(flow, meta)
         self._log(flow)
+
+    def _harvest(self, flow, meta):
+        """BE-45: tokens your browser's 2xx JSON answers carry (a session-token renewal), kept in memory
+        only while unexpired: bounty-run --as uses one when it was the account's (CONTRACTS §3.8)."""
+        resp, t = flow.response, time.time()
+        if not 200 <= resp.status_code < 300 or len(resp.raw_content or b"") > ac.MAX_BODY:
+            return
+        try:
+            got = ac.harvest(resp.get_content(strict=False))
+        except ValueError:
+            return
+        keep = [x for x in self.renewed if (x["exp"] or 0) > t]
+        keep += [dict(x, host=meta.get("host"), ts=now_iso(), handle=meta.get("program")) for x in got if (x["exp"] or 0) > t]
+        self.renewed = keep[-256:]
 
     def _redact(self, flow, meta):
         """An answer to bounty-run --as reaches the client (and the flow store) only redacted (BE-43)."""

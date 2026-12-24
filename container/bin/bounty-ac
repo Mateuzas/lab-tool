@@ -4,13 +4,15 @@
   session-set --who a|b         stdin: {"headers": "<pasted lines, cURL or raw request>", "markers": [...]}
   session-set --who a|b --from-flows [--since H]   stdin: {"identify": "<text>", "markers": [...]}: the
                                 session of the account whose answer shows <text> (any method; JWT
-                                subs, newer tokens merged with its cookies: as as-grant, BE-44)
+                                subs, newer tokens merged with its cookies: as as-grant, BE-44); <text>
+                                may be the user id (JWT sub); its resolved subs are stored (BE-45)
   session-clear --who a|b
   as-grant --who a|b --id ID --pid PID [--write] [--host H]   for bounty-run --as (BE-43, BE-44): the
                                 session of the newest human requests for that account (as session-set
                                 --from-flows, following refreshed JWTs by sub, requests to H first),
-                                else the stored one, in a grant only root and the guard read; prints
-                                {"who", "source", "ts", "from": {header name: {"host", "ts"}}}, never a value
+                                else the stored one, in a grant only root and the guard read, with the
+                                unexpired tokens of its renewal answers (BE-45); prints {"who", "source",
+                                "ts", "from": {header name: {"host", "ts"[, "renewed"]}}}, never a value
   status                        JSON: per account header names, marker count, set_at (never values)
   candidates [--since H] [--limit N]   JSON rows of A's replayable flows
   replay --ids ID,... [--unsafe ID,...]   B + no-session replays through the guard as tool:ac-check
@@ -90,15 +92,15 @@ def load_session(handle, who):
     return load_json(sess_path(handle, who))
 
 
-def account_session(handle, who, ident, stored, since_hours, near=None, mine=None):
-    """BE-44: ac.as_session over your flows for one account -> (session, {name: flow}) or None. The
-    other account is told apart by the sub of its own identified request and by the parts of its
-    stored session the two don't share with `mine` (default `stored`; one browser can hold both
-    accounts' Clerk cookies)."""
+def account_session(handle, who, ident, stored, since_hours, near=None, mine=None, subs=()):
+    """BE-44: ac.as_session over your flows for one account -> ((session, {name: flow}) or None,
+    the flows). The other account is told apart by its subs (its identifier, else the ones stored
+    with it: BE-45) and by the parts of its stored session the two don't share with `mine` (default
+    `stored`; one browser can hold both accounts' Clerk cookies)."""
     o, mine = load_session(handle, "b" if who == "a" else "a") or {}, mine or stored
     flows = list(human_flows(handle, since_hours))
-    osubs = ac.account_subs(flows, o.get("identify"), o.get("headers"), (ac.distinct(mine, o.get("headers")),))[1]
-    return ac.as_session(flows, ident, stored, (ac.distinct(o.get("headers"), mine),), near, osubs)
+    osubs = ac.account_subs(flows, o.get("identify"), o.get("headers"), (ac.distinct(mine, o.get("headers")),), o.get("subs"))[1]
+    return ac.as_session(flows, ident, stored, (ac.distinct(o.get("headers"), mine),), near, osubs, subs), flows
 
 
 def session_from_flows(handle, who, ident, since_hours):
@@ -107,13 +109,13 @@ def session_from_flows(handle, who, ident, since_hours):
     session is never taken."""
     if not isinstance(ident, str) or len(ident.strip()) < 4 or any(c in ident for c in "\r\n"):
         raise Usage("--identify needs one line of at least 4 characters that this account's pages show (its email)")
-    got = account_session(handle, who, ident.strip(), None, since_hours, mine=(load_session(handle, who) or {}).get("headers"))
+    got = account_session(handle, who, ident.strip(), None, since_hours, mine=(load_session(handle, who) or {}).get("headers"))[0]
     if not got:
         raise Usage("no request of yours in the last %g h shows '%s' in its answer and carries a session: log in as "
                     "account %s and open a page that shows it, through the guard" % (since_hours, ident.strip(), who.upper()))
     src = max(got[1].values(), key=lambda f: f.get("ts") or "")
     fl = src["fl"]
-    return got[0], {"ts": src["ts"], "method": fl.request.method, "url": ac.redact_url(fl.request.pretty_url)}
+    return got[0], {"ts": src["ts"], "method": fl.request.method, "url": ac.redact_url(fl.request.pretty_url)}, sorted(ac.jwt_subs(got[0]))
 
 
 def human_flows(handle, since_hours):
@@ -124,12 +126,12 @@ def human_flows(handle, since_hours):
 
 
 def cmd_session_set(a):
-    source, ident = None, None
+    source, ident, subs = None, None, []
     try:
         data = json.loads(sys.stdin.read() or "{}")
         markers = [m for m in data.get("markers") or [] if isinstance(m, str) and m.strip()]
         if a.from_flows:
-            headers, source = session_from_flows(a.handle, a.who, data.get("identify"), a.since)
+            headers, source, subs = session_from_flows(a.handle, a.who, data.get("identify"), a.since)
             ident = data["identify"].strip()
             if a.who == "a" and ident not in markers:   # A's identifier is exactly what a marker is
                 markers.append(ident)
@@ -142,7 +144,7 @@ def cmd_session_set(a):
     p = sess_path(a.handle, a.who)
     fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump({"headers": headers, "markers": markers, "set_at": now(), "identify": ident}, f)
+        json.dump({"headers": headers, "markers": markers, "set_at": now(), "identify": ident, "subs": subs}, f)
     os.replace(p + ".tmp", p)
     out = {"who": a.who, "names": [n for n, _ in headers], "markers": len(markers)}
     if source:
@@ -159,14 +161,24 @@ def cmd_as_grant(a):
     near = None
     if host:   # BE-44: the command's one target host; anything else: no preference
         near = lambda h: 2 if h == host else int(gp.registrable_domain(h or "") == gp.registrable_domain(host))
-    got = account_session(a.handle, a.who, s.get("identify"), s.get("headers"), a.since, near) if (s.get("identify") or s.get("headers")) else None
+    got, flows = account_session(a.handle, a.who, s.get("identify"), s.get("headers"), a.since, near, subs=s.get("subs")) \
+        if (s.get("identify") or s.get("headers")) else (None, [])
     src = {}
     if got:
         headers, source = got[0], "browser"
         src = {n: {"host": f.get("host"), "ts": f.get("ts")} for n, f in got[1].items()}
-        ts = max(v["ts"] or "" for v in src.values())
     else:
-        headers, source, ts = s.get("headers"), ("stored" if s.get("headers") else None), s.get("set_at")
+        headers, source = s.get("headers"), ("stored" if s.get("headers") else None)
+    # BE-45: unexpired tokens of the account's renewal answers; the guard picks per request (with its own).
+    subs = sorted(ac.jwt_subs(headers or []) or s.get("subs") or [])
+    hosts = sorted(h for h in ac.bearer_hosts(flows, subs) if h)
+    clock = time.time()
+    toks = sorted((dict(t, host=f.get("host"), ts=f.get("ts")) for f in flows for t in ac.harvest(f.get("body"))
+                   if t["sub"] in subs and (t["exp"] or 0) > clock), key=lambda t: (t["iat"] or 0, t["ts"] or ""))[-16:]
+    t = ac.pick_token(toks, subs, host or None, hosts, clock, gp.registrable_domain)
+    if t and headers:
+        src["Authorization"] = {"host": t["host"], "ts": t["ts"], "renewed": True}
+    ts = max(v["ts"] or "" for v in src.values()) if src else s.get("set_at")
     gid = grp.getgrnam("guard").gr_gid
     if not os.path.isdir(GRANTS):
         os.mkdir(GRANTS, 0o750)
@@ -182,7 +194,7 @@ def cmd_as_grant(a):
     os.fchown(fd, 0, gid)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump({"who": a.who, "write": a.write, "pid": a.pid, "handle": a.handle, "headers": headers,
-                   "source": source}, f)
+                   "source": source, "subs": subs, "bearer_hosts": hosts, "tokens": toks}, f)
     os.replace(p + ".tmp", p)
     print(json.dumps({"who": a.who, "source": source, "ts": ts, "from": src}))
     return 0
