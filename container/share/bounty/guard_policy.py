@@ -620,6 +620,12 @@ class Policy(object):
                 return None, "target"
         return "not-in-scope", "target"
 
+    def url_in_scope(self, url):
+        """Whether the scope covers this URL now, whatever its flow was logged as when it was made."""
+        p = urlsplit(url)
+        return self.scope_decision(p.hostname or "", p.scheme, p.port or (443 if p.scheme == "https" else 80),
+                                   p.path or "/") == (None, "target")
+
     # -- step 5 ----------------------------------------------------------------------------
     def address_decision(self, ips):
         """Resolved addresses of an allowed host -> reason or None."""

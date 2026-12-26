@@ -39,7 +39,7 @@ type Scope = { suggestions: ScopeGap[]; approved: ScopeGap[] };
 function gapSource(g: ScopeGap): [string, string] {
   const e = g.evidence ?? {};
   const ev = !g.evidence ? "" : "location" in e ? `${e.from} answered ${e.status} → ${e.location}`
-    : "file" in e ? `Named in ${e.file}, line ${e.line}` : `Your browser called ${e.url} from ${e.referer ?? "an in-scope page (XHR)"}`;
+    : "file" in e ? `Named in ${e.file}, line ${e.line}${e.excerpt ? `: …${e.excerpt}…` : ""}` : `Your browser called ${e.url} from ${e.referer ?? "an in-scope page (XHR)"}`;
   const src = "location" in e ? "redirect" : g.vendor ? `names ${g.vendor}` : g.quote ? (g.source === "rules" ? "rules text" : "scope note")
     : "file" in e ? "recon js" : "page call";
   return [src, ev];
@@ -300,7 +300,7 @@ export function setupLookHere(opts: {
     $("lh-gap-keys").hidden = !gaps.length;
     const t = $("lh-gaps-title");
     t.replaceChildren(
-      n ? `${n} ${n === 1 ? "host" : "hosts"} the program names but doesn't list` : rv ? "Your scope additions" : "Scope",
+      n ? `${n} ${n === 1 ? "host" : "hosts"} found that the scope doesn't list` : rv ? "Your scope additions" : "Scope",
       el("span", "", rv ? ` · ${rv} to check again after a program change` : n ? " · only you can add them to the scope" : ""));
     const list = $("lh-gaps-list");
     list.replaceChildren(...gaps.map((g, i) => {

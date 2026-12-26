@@ -127,14 +127,17 @@ scope, an IP literal or already decided is never suggested):
 - **call**: your (`human`) request refused `not-in-scope` with `Sec-Fetch-Dest: empty` or a Referer
   from an in-scope page, to a host of the scope's organisation (§3.7) → `{ts, referer, url}`.
 - **js**: a same-organisation host in a config/env script `recon js` saved (`work/<h>/js/**`, file name
-  with `env`/`environment`/`config`/`settings`) → `{file, line}`.
+  with `env`/`environment`/`config`/`settings`) → `{file, line}`; or used as a URL (`//host`, also
+  JSON-escaped) in any other script saved from a host in scope now, `node_modules` left out (BE-46) →
+  `{file, line, excerpt}`. Being named in code doesn't mean the program allows testing the host.
 Redirect, call and js suggestions are computed when listed (flow log read via docker exec; none when
 the guard is down). Vendor/backend evidence (BE-41): a suggestion without a quote of its own gets
 the first sentence of the scope notes/rules text that has a word (4+ letters, case-insensitive, not
 part of a host name) equal to one of its labels left of the registrable domain (`clerk.x.com` +
 "the backend is provided through Clerk") as `quote`/`source` plus `vendor: "<word>"`; your refused
 same-org request to such a host is a **call** suggestion even without XHR/Referer. Order (CLI and
-app): redirect evidence, then quoted (text or vendor), then call, then js; alphabetical within each.
+app): redirect evidence, then quoted (text or vendor), then call, then js (config scripts, then the
+ones with an `excerpt`); alphabetical within each.
 `host/bounty program scope [suggestions] [--handle H] [--json]` →
 `{handle, suggestions: [{host, entry, quote, source, evidence}], approved: [... , review], rejected: [...]}`.
 `program scope approve|reject HOST [--handle H]`: **human only**, refused (exit 64) when `CLAUDECODE=1`
@@ -721,7 +724,10 @@ confirm by hand before reporting.
 refused up front when the profile forbids automation), on an explicit command only. The Mac side
 reads the program's flow log (`guard.flow_records`) and writes `work/<h>/js/seeds.json`
 `{"scripts": [in-scope GET .js/.mjs URLs that answered 200], "skipped": [out-of-scope ones],
-"visited": [every requested target path]}`; exit 1 when there are no scripts (browse first), 64 when a
+"visited": [every requested target path]}`. The scope **now** decides (host, path, port), not the logged
+category: a script loaded as a page asset (§3.6) counts once its host is approved, and an asset still
+outside the scope isn't listed (BE-46). Exit 1 when there are no scripts, or none from any `--host`
+(browse first; a note when only some have none), 64 when a
 `--host` is not in scope (bounty-js checks it again with the guard's matcher). Then
 `docker exec … bounty-run --actor human|claude -- bounty-js`: `claude` when started from the
 copilot (`CLAUDECODE=1`; refused, exit 6, when `ai_use` is forbidden), else `human`. `bounty-js` is
@@ -773,7 +779,7 @@ host's entry scripts changes. `--host H` (repeatable) runs only those hosts and 
 last results in `js.json`; `--refresh` ignores the manifests (they are rewritten).
 Bot-protected hosts (BE-42): before bounty-js, the Mac side runs `docker exec … bounty-ac js-flows
 --handle H` (root reads the guard's `.mitm` store via bounty-ac's reader, last 24 h, `actor` human, GET
-200, path `.js`/`.mjs`/`.map`), keeps a body only when `js_core.flow_body` accepts it — a script with
+200, path `.js`/`.mjs`/`.map`, any logged category, URL in scope now), keeps a body only when `js_core.flow_body` accepts it — a script with
 `Content-Type` `application/javascript`, `text/javascript` or `application/x-javascript`, or a `.map`
 whose JSON has `version` and `mappings` (only then may it be `application/json`); never HTML or other
 JSON — runs the Burp-MCP redaction (`container/share/bounty/redact_core.py`, shared with
