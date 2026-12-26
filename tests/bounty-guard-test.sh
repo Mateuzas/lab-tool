@@ -965,6 +965,25 @@ expect "$(req human -H "Sec-Fetch-Dest: script" -H "Referer: https://evil.test/"
 expect "$(req claude "${A[@]}" https://shop.other.test/ast-5.js)" "403 not-in-scope" "Claude can't use the asset path"
 expect "$(req human -X POST -d x=1 "${A[@]}" https://shop.other.test/ast-6.js)" "403 not-in-scope" "POST never an asset"
 expect "$(req human "${A[@]}" https://community.acme.test/ast-7.js)" "403 out-of-scope" "out-of-scope asset host still refused"
+# BE-46: scripts loaded as assets before their host came into scope, one of them outside the scope's path.
+for pth in static/js/main.js bot/app.js; do req human "${A[@]}" "https://shop.other.test/rjs/$pth" >/dev/null; done
+sleep 1
+env -u CLAUDECODE host/bounty recon js --host shop.other.test >/dev/null 2>&1; rc=$?
+expect "$rc" 64 "recon js still refuses an asset host that isn't in scope"
+edit_profile 'p["scope"]["in"].append({"type": "url", "value": "https://shop.other.test/rjs/static"})'
+for _ in $(seq 1 30); do got=$(req claude https://shop.other.test/rjs/static/x); [ "$got" = "200 " ] && break; sleep 0.5; done
+before=$(flows test-acme | wc -l)
+env -u CLAUDECODE host/bounty recon js --host shop.other.test >"$WS/js3.out" 2>&1; rc=$?
+sleep 1
+got=$(flows test-acme | tail -n +"$((before + 1))" | python3 -c '
+import json, sys
+print([r["url"] for r in map(json.loads, sys.stdin) if r["url"].endswith((".js/", ".js"))])')
+S="$WS/work/test-acme/js/shop.other.test/rjs"
+[ -s "$S/static/js/main.js" ] && got="$got saved"; [ -e "$S/bot/app.js" ] && got="$got outside-path"
+expect "$rc $got" "0 [] saved" "host in scope since: its earlier page-asset scripts come from the flow store, not the one outside the scope's path ($(tail -2 "$WS/js3.out"))"
+edit_profile 'p["scope"]["in"].pop()'
+for _ in $(seq 1 30); do got=$(req claude https://shop.other.test/rjs/static/y); [ "$got" = "403 not-in-scope" ] && break; sleep 0.5; done
+expect "$got" "403 not-in-scope" "asset host out of scope again"
 
 echo "== (s3) your browser's traffic to unrelated third parties (CONTRACTS §3.7)"
 got=$(req human -X POST -d x=1 https://unrelated.test/tp-1)

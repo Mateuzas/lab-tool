@@ -51,6 +51,7 @@ SESS = "/dev/shm/bounty-ac"
 GRANTS = "/dev/shm/bounty-guard/as"   # bounty-ctl init makes the parent root:guard 0750
 FLOWS = "/var/lib/bounty-guard/flows"
 WORK = "/bounty/work"
+PROGRAMS = "/bounty/programs"
 PROXY = ("127.0.0.1", 8080)
 ACTOR = "tool:ac-check"
 HUNTER = 1000
@@ -220,8 +221,8 @@ def cmd_status(a):
 
 # -- flows ----------------------------------------------------------------------------------------
 
-def log_index(handle, since_hours):
-    """flow_id -> flow-log record for allowed target flows with a 2xx answer, newer than since."""
+def log_index(handle, since_hours, category="target"):
+    """flow_id -> flow-log record for allowed flows of a category (None: any) with a 2xx answer, newer than since."""
     cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=since_hours)).strftime("%Y-%m-%dT%H:%M:%S")
     idx = {}
     for path in sorted(glob.glob(os.path.join(FLOWS, handle, "*.jsonl"))):
@@ -232,7 +233,7 @@ def log_index(handle, since_hours):
                 except ValueError:
                     continue
                 st = r.get("status")
-                if (r.get("decision") == "allowed" and r.get("category") == "target" and isinstance(st, int)
+                if (r.get("decision") == "allowed" and category in (None, r.get("category")) and isinstance(st, int)
                         and 200 <= st < 300 and (r.get("ts") or "") >= cutoff and r.get("actor") != ACTOR):
                     idx[r.get("flow_id")] = r
     return idx
@@ -310,9 +311,12 @@ def cmd_candidates(a):
 
 def cmd_js_flows(a):
     """For recon js on bot-protected hosts (BE-42): your browser's newest 200 GET of each script or
-    source map, filtered and redacted by jc.flow_body, staged where only hunter reads it."""
-    idx = {fid: r for fid, r in log_index(a.handle, a.since).items()
-           if r.get("actor") == "human" and r.get("method") == "GET" and r.get("status") == 200}
+    source map, filtered and redacted by jc.flow_body, staged where only hunter reads it. In scope now
+    is what counts: a host approved after the load was logged as a page asset (BE-46)."""
+    policy = gp.Policy(gp.read_profile(os.path.join(PROGRAMS, a.handle)), "check", None, a.handle)
+    idx = {fid: r for fid, r in log_index(a.handle, a.since, None).items()
+           if r.get("actor") == "human" and r.get("method") == "GET" and r.get("status") == 200
+           and policy.url_in_scope(r.get("url") or "")}
     bodies = {}
     for fid, fl in sorted(read_flows(a.handle, set(idx), a.since).items(), key=lambda kv: idx[kv[0]].get("ts") or ""):
         url = fl.request.pretty_url

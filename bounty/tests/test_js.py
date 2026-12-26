@@ -364,6 +364,17 @@ class JsCmd(Base):
         self.assertEqual(s["skipped"], ["https://community.acme.test/x.js"])
         self.assertEqual(s["visited"], ["/api/v1/me", "/static/js/main.js", "/x.js"])
 
+    def test_asset_seeds_follow_todays_scope(self):
+        # BE-46: loaded as page assets, their host approved (path-limited) or not since
+        p = profile()
+        p["browse"] = {"scope": {"new.acme.org": {"status": "approved", "entry": {"type": "url", "value": "new.acme.org/app/*"}}}}
+        policy = recon._policy_module().Policy(p, "check", None, "test-acme")
+        urls = ["https://new.acme.org/app/a.js", "https://new.acme.org/other/b.js", "https://cdn.test/c.js",
+                "https://community.acme.test/d.js"]                  # approved path, other path, not in scope, scope.out
+        s = recon.js_seeds(policy, [{"category": "asset", "decision": "allowed", "status": 200, "method": "GET", "url": u}
+                                    for u in urls])
+        self.assertEqual(s, {"scripts": urls[:1], "skipped": [], "visited": []})
+
     def _js(self, by_claude, recs=None):
         ran = []
         with mock.patch.object(recon.guard, "running", return_value=True), \
@@ -410,6 +421,10 @@ class JsCmd(Base):
             with self.assertRaises(BountyError) as cm:
                 recon.js_cmd(self.ws, None, run=lambda a: 0, by_claude=False, hosts=["community.acme.test"])
             self.assertEqual(cm.exception.exit_code, 64)
+            with self.assertRaises(BountyError) as cm:      # in scope, nothing loaded from it: not a normal "done"
+                recon.js_cmd(self.ws, None, run=lambda a: 0, by_claude=False, hosts=["deep.app.acme.test"])
+            self.assertEqual(cm.exception.exit_code, 1)
+            self.assertIn("no scripts from deep.app.acme.test", str(cm.exception))
 
     def test_list_count(self):
         self.put("hosts.jsonl", [{"host": "app.acme.test", "scope": "in-scope", "first_seen": "2026-01-01T00:00:00Z"}])

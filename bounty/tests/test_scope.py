@@ -128,11 +128,34 @@ class Suggestions(unittest.TestCase):
         with open(os.path.join(d, "env-prod.js"), "w") as f:
             f.write('window.env={\n api:"https://hasura.x.com/v1/graphql",\n cdn:"https://cdn.other.test",\n'
                     ' self:"https://x.com",\n old:"legacy.x.com"};\n')
-        with open(os.path.join(d, "main.js"), "w") as f:
-            f.write('fetch("https://notconfig.x.com")')
         got = scope.from_js(self.profile(), os.path.join(self.ws, "work", "test-acme", "js"))
         self.assertEqual([(s["host"], s["evidence"]) for s in got],
                          [("hasura.x.com", {"file": "x.com/static/env-prod.js", "line": 2})])
+
+    def test_from_js_ordinary_scripts(self):
+        # BE-46: a URL in any script of an in-scope host; weaker than a config script, which wins for its host
+        js = os.path.join(self.ws, "work", "test-acme", "js")
+        for path, text in (
+                ("x.com/a/chunk.js", 'x;\nfetch("https://api.x.com/v1");a="https:\\/\\/esc.x.com\\/q";b="https://hasura.x.com";'
+                                     'c="bare.x.com";d="https://cdn.other.test";e="https://x.com.evil.test";f="https://x.com/"'),
+                ("x.com/z/env.js", 'u="https://hasura.x.com"'),
+                ("x.com/src/node_modules/lib/i.js", 'u="https://lib.x.com"'),
+                ("elsewhere.x.com/main.js", 'u="https://fromoutside.x.com"')):
+            os.makedirs(os.path.join(js, os.path.dirname(path)), exist_ok=True)
+            with open(os.path.join(js, path), "w") as f:
+                f.write(text)
+        got = {s["host"]: s["evidence"] for s in scope.from_js(self.profile(), js)}
+        self.assertEqual(sorted(got), ["api.x.com", "esc.x.com", "hasura.x.com"])
+        self.assertEqual(got["hasura.x.com"], {"file": "x.com/z/env.js", "line": 1})
+        self.assertEqual((got["api.x.com"]["file"], got["api.x.com"]["line"]), ("x.com/a/chunk.js", 2))
+        self.assertIn('fetch("https://api.x.com/v1")', got["api.x.com"]["excerpt"])
+        shown = lambda: [s["host"] for s in scope.suggestions(self.ws, "test-acme", records=[])["suggestions"]]  # noqa: E731
+        self.assertEqual(shown()[-3:], ["hasura.x.com", "api.x.com", "esc.x.com"])
+        scope.decide(self.ws, "api.x.com", False, "test-acme", io.StringIO(), records=[])
+        self.assertNotIn("api.x.com", shown())
+        out = io.StringIO()
+        scope.list_cmd(self.ws, "test-acme", out=out, records=[])
+        self.assertIn("chunk.js line 2 (recon js): …", out.getvalue())
 
     def test_order_and_vendor_quote(self):
         # BE-41: redirect, quoted (text or a vendor label), page call, js; alphabetical within a group
