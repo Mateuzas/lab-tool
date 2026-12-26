@@ -186,6 +186,29 @@ class TestSync(unittest.TestCase):
         self.assertEqual(idx["counts"]["detail_errors"], 1)
         self.assertEqual(idx["errors"][0]["handle"], "intigriti-acme")
 
+    def test_scope_value_that_is_no_url_does_not_stop_the_sync(self):
+        recs, det, acts = world()
+        det["p-a"] = fx.detail(recs[0], [fx.entry("Url", "api.acme[-sandbox].com", "Tier 1",
+                                                   "api.acme[-sandbox].com, also www.acme.com")])
+        idx = sync.run(make_client(FakeAPI(recs, det, acts)), self.ws, now=NOW, log=lambda m: None)
+        self.assertEqual((idx["errors"], idx["counts"]["detail_ok"]), ([], 1))
+        prog = read_json(os.path.join(self.ws, "programs", "intigriti-acme", "program.json"))
+        self.assertEqual([s["host"] for s in prog["scope_suggestions"]], ["www.acme.com"])
+
+    def test_failed_suggestions_are_recorded_and_the_sync_goes_on(self):
+        with mock.patch.object(sync.scope, "from_text", side_effect=ValueError("boom")):
+            idx = sync.run(make_client(FakeAPI(*world())), self.ws, now=NOW, log=lambda m: None)
+        self.assertEqual([(e["handle"], e["code"]) for e in idx["errors"]], [("intigriti-acme", "parse")])
+        self.assertEqual((idx["counts"]["detail_ok"], len(idx["handles"])), (1, 3))
+
+    def test_aborted_sync_leaves_its_work_for_the_next(self):
+        api = FakeAPI(*world())
+        with mock.patch.object(sync, "write_bytes", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                sync.run(make_client(api), self.ws, now=NOW, log=lambda m: None)
+        self.assertEqual(sync.Store(self.ws).activities(), [])
+        self.assertIsNone(sync.Store(self.ws).last_detail_time("intigriti-acme"))
+
 
 class TestTokenNeverLeaks(unittest.TestCase):
     def run_cli(self, argv, env):

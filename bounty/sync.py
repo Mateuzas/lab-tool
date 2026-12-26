@@ -217,7 +217,6 @@ def run(client, ws, handle=None, now=None, log=None, full=False):
     known_acts = store.activities()
     known = set(activity_key(a) for a in known_acts)
     new_acts = fetch_new_activities(client, known)
-    append_jsonl(store.activities_path(), new_acts)
     firsts = first_seen(known_acts + new_acts)
     act_pids = set(a.get("programId") for a in new_acts if _activity_triggers(a))
 
@@ -248,7 +247,7 @@ def run(client, ws, handle=None, now=None, log=None, full=False):
         raw_files = {"list.json": dumps(r).encode("utf-8")}
         prev = prevs[h]
         status = (normalise._value(r.get("status")) or "").lower()
-        detail, state = None, "not-fetched"
+        detail, state, resp = None, "not-fetched", None
         if status == "open":
             counts["open"] += 1
         if h in plan:
@@ -280,8 +279,6 @@ def run(client, ws, handle=None, now=None, log=None, full=False):
                 else:
                     state = "error"
                     errors.append({"handle": h, "code": "api", "message": "detail HTTP %d" % resp.status})
-            if resp is not None:
-                store.mark_detail_checked(h, ts, resp.status)
             log("progress: %d/%d %s" % (done, total, h))
         fs = firsts.get(r.get("id"))
         try:
@@ -290,8 +287,11 @@ def run(client, ws, handle=None, now=None, log=None, full=False):
             errors.append({"handle": h, "code": "parse", "message": "normalise: %s" % type(e).__name__})
             prog = normalise.program(h, r, None, "error", fx, synced_at, iso_from_unix(fs), prev)
             state = "error"
-        if prog.get("scope"):
-            prog["scope_suggestions"] = scope.from_text(prog)   # BE-39: hosts its text names, never added
+        try:
+            if prog.get("scope"):
+                prog["scope_suggestions"] = scope.from_text(prog)   # BE-39: hosts its text names, never added
+        except Exception as e:  # one program's odd text never stops the sync
+            errors.append({"handle": h, "code": "parse", "message": "scope suggestions: %s" % type(e).__name__})
         if state == "not-fetched" and status == "open":
             counts["detail_kept"] += 1
             state = prog["detail"] if prog["detail"] in ("ok", "needs-join") else state
@@ -300,6 +300,8 @@ def run(client, ws, handle=None, now=None, log=None, full=False):
         counts[key] += 1
         data = dumps(prog).encode("utf-8")
         write_bytes(store.program_path(h), data)
+        if resp is not None:
+            store.mark_detail_checked(h, ts, resp.status)   # only once saved: an aborted sync fetches it again
         # CONTRACTS §11.2: a snapshot + raw/<ts>/ only when the profile or raw records changed.
         if _changed_since_last_snapshot(store, h, prog, raw_files):
             write_bytes(store.snapshot_path(h, ts), data)
@@ -308,6 +310,7 @@ def run(client, ws, handle=None, now=None, log=None, full=False):
                 write_bytes(os.path.join(raw, name), body)
             snapshots.append(h)
         handles.append(h)
+    append_jsonl(store.activities_path(), new_acts)   # last: after an aborted sync they still count as new
 
     index = {
         "ts": ts,

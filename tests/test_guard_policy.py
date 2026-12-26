@@ -596,6 +596,13 @@ class ScopeForms(unittest.TestCase):
         ("wildcard", "*.x.com/api/*", [("a.x.com", 443, "/api/1", True), ("a.x.com", 443, "/", False)]),
     ]
 
+    def test_square_brackets_are_a_policy_error(self):
+        # urlsplit reads '[' as IPv6 and raises ValueError, which no caller catches (TrueLayer's scope)
+        for typ in ("url", "wildcard"):
+            for out in (False, True):
+                with self.assertRaises(gp.PolicyError):
+                    gp.compile_entry({"type": typ, "value": "https://api.acme[-sandbox].com/"}, out)
+
     def test_forms(self):
         for typ, value, checks in self.FORMS:
             p = pol(profile(ins=[{"type": typ, "value": value}], outs=[]))
