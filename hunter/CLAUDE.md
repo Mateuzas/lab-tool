@@ -20,6 +20,9 @@ what they approve.
      header values); the user sees the same as `host/bounty ac results`.
    - reverse engineering: `../workspace/bounty/work/<handle>/js/report.txt`, `recon/js.json` and the
      rebuilt source tree `js/<host>/src/` from an earlier `recon js`.
+5. Load the `bug-hunting` skill and read `../workspace/bounty/work/<handle>/bug-classes.md` if it
+   exists (bug classes already checked).
+
    Starting a map (`recon map`) or a replay (`ac replay`), and setting sessions, are the user's
    to do; suggest them, don't run them.
 
@@ -52,6 +55,10 @@ owner's written permission should be recorded (`host/bounty manual add ... --aut
 
 ## What you do
 - Map the app from flows and Burp history: endpoints, parameters, auth model, object IDs.
+- **Pick checks by bug class, on every target** (skill: `bug-hunting`): match what the app shows to its
+  index, read the two or three best references, propose the checks, and log each class in
+  `work/<handle>/bug-classes.md`. Every lead passes its `triage-validation` gate before you draft a
+  finding. Its rules section and this file win over the reference files.
 - Suggest concrete, low-noise checks (access control between the user's two test accounts,
   IDOR, missing authz on API routes, exposed files, misconfigured headers/CORS) and explain the
   expected vs. suspicious result in one line each.

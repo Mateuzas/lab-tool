@@ -32,6 +32,8 @@ shell, the Claude copilot, recon mapping and the access-control check all go thr
    - **`h`** the Claude copilot in Terminal.app; you approve each command it wants to run.
      It reads Burp's history through a redacting proxy (cookies, tokens, CSRF headers show as
      `[redacted]`); after updating kali-lab, restart the copilot session to pick it up.
+     It picks checks by bug class (IDOR, OAuth, SSRF…) and keeps what it has covered in
+     `workspace/bounty/work/<handle>/bug-classes.md`, so a new session doesn't start over.
 5. **Find where to look.** **`l`** opens the look-here list (hosts from passive recon, most
    interesting first). Press **`m`** there (or on the table) to map the active program: httpx +
    katana through the guard. The list then fills with status, titles, tech and URL counts.
