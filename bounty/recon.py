@@ -88,14 +88,19 @@ def _policy_module():
     return gp
 
 
-def load_profile(ws, handle):
+def read_profile(ws, handle):
+    """The profile with your approvals, not checked for enforceability (load_profile does that)."""
     gp = _policy_module()
     if not isinstance(handle, str) or not gp.HANDLE_RE.match(handle):
         raise BountyError("usage", "bad handle %r" % handle, 64)
     try:
-        profile = gp.read_profile(os.path.join(ws, "programs", handle))   # with approved additions (BE-39)
+        return gp.read_profile(os.path.join(ws, "programs", handle))   # with approved additions (BE-39)
     except (OSError, ValueError):
         raise BountyError("usage", "no program %s (programs sync, or manual add)" % handle, 64)
+
+
+def load_profile(ws, handle):
+    gp, profile = _policy_module(), read_profile(ws, handle)
     try:
         policy = gp.Policy(profile, "check", None, handle)
     except gp.PolicyError as e:

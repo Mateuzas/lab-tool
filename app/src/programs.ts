@@ -59,7 +59,7 @@ const COLS: Col[] = [
   { key: "surface", label: "Surf", title: "Scope surface (5 per wildcard, 2 per CIDR, 1 per domain or URL)", num: true, sort: "desc", cls: "wide" },
   { key: "scope", label: "Scope", title: "Days since the scope last changed", num: true, sort: "asc", cls: "wide" },
   { key: "conf", label: "Access", title: "pub = public, reg = registered, app = application", sort: "asc" },
-  { key: "flags", label: "Flags", title: "join = join first, hdr = header or user agent required, no-auto = automation forbidden", sort: "asc" },
+  { key: "flags", label: "Flags", title: "join = join first, hdr = header or user agent required, no-auto = automation forbidden, scope-gap = web hosts only in its text, approve them with l", sort: "asc" },
   { key: "link", label: "", title: "Open on Intigriti" },
 ];
 

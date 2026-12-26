@@ -142,7 +142,9 @@ ones with an `excerpt`); alphabetical within each.
 `{handle, suggestions: [{host, entry, quote, source, evidence}], approved: [... , review], rejected: [...]}`.
 `program scope approve|reject HOST [--handle H]`: **human only**, refused (exit 64) when `CLAUDECODE=1`
 and denied in hunter/.claude/settings.json. Approve needs a current suggestion (or an earlier approval:
-re-approving confirms it); out-of-scope hosts are refused. Stored in `programs/<h>/browse.json` under
+re-approving confirms it); out-of-scope hosts are refused. Listing and deciding don't need an
+enforceable profile, so a program whose `scope.in` is all prose can get its first host (BE-49); the
+guard refuses to run it until then, and `approve` says so if another entry still blocks it. Stored in `programs/<h>/browse.json` under
 `"scope": {host: {"status": "approved"|"rejected", "entry": {type, value}, "quote", "source",
 "evidence", "by", "at", "basis": [scope.version, rules.version]}}` (the §3.5 overlay; `browse allow`
 keeps this key) and appended to `programs/<h>/history.jsonl` as `scope-approved` / `scope-rejected`
@@ -391,7 +393,8 @@ total = w.payout·payout + w.findability·findability + w.competition·(1 − co
 
 Hard filters (shown in a separate "excluded" list with the reason): `max_eur == 0` (`no-bounty`,
 unless `--include-no-bounty`), `safe_harbour == false` (`no-safe-harbour`), no enforceable web entry
-in scope (`no-web-scope`). Programs without detail (`needs-join`, `error`) are ranked on list fields: payout without
+in scope and no host named in its text (`no-web-scope`). With hosts only in the text (`text_hosts` =
+number of `scope_suggestions`) the program is ranked and flagged `scope-gap` (BE-49). Programs without detail (`needs-join`, `error`) are ranked on list fields: payout without
 `paid_share`, competition, and **assumed** findability 0.5 and friction 0.15 (shown in `--explain`).
 They are marked `join` and listed after the others unless `--include-join` mixes them in.
 A "web entry" is `wildcard`, `domain` or `url`. In `--json`, excluded programs have `total` and
@@ -543,7 +546,7 @@ type RankedProgram = {
   inputs: { max_eur: number | null; min_eur: number | null; surface: number | null;
             days_since_scope_change: number | null; confidentiality: string | null;
             rate_limit_rps: number | null; [k: string]: unknown };
-  flags: string[];                      // "join", "hdr", "no-auto", …
+  flags: string[];                      // "join", "hdr", "no-auto", "scope-gap", …
   excluded: string | null;              // "no-bounty" | "no-safe-harbour" | "no-web-scope" | null
 };
 type SyncEvent =
