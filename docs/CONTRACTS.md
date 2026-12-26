@@ -556,7 +556,7 @@ type ChangeEvent = { ts: string; handle: string; kind: string; detail: Record<st
 CLI additions behind this (BE-12):
 - `programs sync` is **incremental** by default: list + new activities, then detail only for programs
   that are new, changed in the list record (status, bounty, confidentiality), have a new domains /
-  rules / status activity since the last sync, have no detail yet, or whose detail is > 7 days old.
+  rules / status activity since the last finished sync, have no detail yet, or whose detail is > 7 days old.
   `--full` re-fetches every open program's detail. Still ≤ 1 request/second.
 - Progress on stderr, one line per detail request: `bounty: progress: <done>/<total> <handle>`.
 - `programs status --json` → `Ranking.status`.

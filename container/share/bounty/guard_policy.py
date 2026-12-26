@@ -231,11 +231,11 @@ def _parse_url_value(value, out=False):
     v = value.strip()
     if "://" not in v:
         v = "//" + v
-    parts = urlsplit(v)
     try:
+        parts = urlsplit(v)   # raises on '[': read as an IPv6 address ("api.x[-sandbox].com")
         port = parts.port
-    except ValueError:
-        raise PolicyError("bad port in url scope entry %r" % value)
+    except ValueError as e:
+        raise PolicyError("bad url scope entry %r (%s)" % (value, e))
     host = (parts.hostname or "").rstrip(".")
     if "*" not in host:
         host = norm_host(host)
