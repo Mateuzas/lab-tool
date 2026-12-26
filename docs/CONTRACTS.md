@@ -846,6 +846,10 @@ Local, traffic-free commands the copilot may run without asking: `program show`,
 `flows`, `programs list`. Denied: `recon map|exposures|passive`, `ac session|replay`,
 `programs sync`, `payouts`, `scripts/secrets.sh` (they'd run as the user's tools or need the token).
 Findings are drafted with `finding new` so they carry §7's front matter.
+Skills are vendored in `hunter/.claude/skills/` (sources and cuts in each VENDORED.md) and required by
+CLAUDE.md: `reverse-engineering` (§10.7) and `bug-hunting` (BE-47: bug-class index, 50 references, the
+validation gate). It logs classes checked in `work/<h>/bug-classes.md`, one line each: date, class,
+endpoint, `clean|lead|finding|needs user`.
 
 ### 12.3 Tauri commands
 - `bounty_open_shell()` → `()`: Terminal.app `do script` running `<repo>/host/bounty shell`
