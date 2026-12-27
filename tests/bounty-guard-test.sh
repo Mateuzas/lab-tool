@@ -109,7 +109,8 @@ def prog(handle, ins, outs, rps=2, ua="Intigriti - <username> - <user agent>",
 ins = [("wildcard", "*.acme.test"), ("domain", "acme.test"), ("url", "other.test/allowed"),
        ("android", "com.acme.app"), ("other", "Acme Desktop")]
 outs = [("domain", "community.acme.test"), ("url", "https://app.acme.test/admin"),
-        ("other", "legacy.acme.test"), ("other", "Acme Passwords")]
+        ("other", "legacy.acme.test"), ("other", "Acme Passwords"),
+        ("wildcard", "https://app.acme.test/api/v1/projects/*"), ("wildcard", "*/p2p/*")]
 prog("test-acme", ins, outs)
 prog("test-acme-int", ins + [("cidr", "10.99.0.0/24")], outs)
 prog("test-acme-norate", ins, outs, rps=0)
@@ -172,6 +173,9 @@ expect "$(req human https://community.acme.test/c1)" "403 out-of-scope" "communi
 expect "$(req human https://app.acme.test/admin/c2)" "403 out-of-scope" "out-of-scope url path /admin"
 expect "$(req human 'https://app.acme.test/x/..%2fadmin/c3')" "403 out-of-scope" "encoded ../ into /admin"
 expect "$(req human https://legacy.acme.test/c4)" "403 out-of-scope" "out-of-scope 'other' entry that is a hostname"
+expect "$(req claude https://app.acme.test/api/v1/projects/c5)" "403 out-of-scope" "wildcard with a path: that path is out (BE-50)"
+expect "$(req claude https://app.acme.test/api/v1/users/c6)" "200 " "wildcard with a path: the rest of the host stays in scope"
+expect "$(req claude https://app.acme.test/v1/p2p/c7)" "403 out-of-scope" "*/p2p/*: that path on any host, at any depth"
 
 echo "== (d) not in scope"
 expect "$(req human https://shop.other.test/d1)" "403 not-in-scope" "host of the same organisation, not in scope"
