@@ -95,6 +95,15 @@ class Suggestions(unittest.TestCase):
         self.assertEqual(s["source"], "scope: *.shop.x.com")
         self.assertEqual(got["login.x.com"]["entry"], {"type": "domain", "value": "login.x.com"})
 
+    def test_whole_host_mention_beats_a_path_and_applies_without_a_sync(self):
+        p = prof([{"type": "other", "value": "Web app", "description":
+                   "Keys: https://www.x.com/dashboard/keys. Everything on `https://www.x.com`: see www.x.com/docs. API: api.x.com/v1."}])
+        p["scope_suggestions"] = []   # the sync copy is older than the code or your approvals
+        self.write(p)
+        d = scope.suggestions(self.ws, "test-acme", records=[])["suggestions"]
+        self.assertEqual([(s["entry"]["type"], s["entry"]["value"]) for s in d], [("url", "api.x.com/v1"), ("domain", "www.x.com")])
+        self.assertIn("Everything on", d[1]["quote"])   # the sentence that names the whole host
+
     def test_from_redirects(self):
         recs = [
             {"decision": "allowed", "category": "target", "status": 301, "url": "https://x.com/", "host": "x.com",

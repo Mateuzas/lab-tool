@@ -121,7 +121,8 @@ scope, an IP literal or already decided is never suggested):
   `source` = `scope: <entry value>` or `rules`). Not suggested: the platforms' and reference domains
   (`NON_TARGETS` in bounty/scope.py: intigriti, hackerone, bugcrowd, yeswehack, example.*, owasp,
   mitre, first, nist), email domains (`@host`), file names (`app.js`). `entry` is `url` (the named
-  path/port, e.g. `search-bff.x.com/api/*`) or `domain`.
+  path/port, e.g. `search-bff.x.com/api/*`) or `domain`; a mention of the whole host beats one with a
+  path (BE-51). Listing and deciding read the text fresh; the stored copy is for `rank`.
 - **redirect**: an allowed in-scope target answered 301/302/303/307/308 with a `Location` on another
   host of the same registrable domain (§3.7) → evidence `{from, status, location, ts}`.
 - **call**: your (`human`) request refused `not-in-scope` with `Sec-Fetch-Dest: empty` or a Referer
