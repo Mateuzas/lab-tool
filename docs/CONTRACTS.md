@@ -600,7 +600,7 @@ CLI additions behind this (BE-12):
 | `bounty_guard_status()` | `host/bounty guard status --json` (exit 5 / container missing → `running: false`) | `GuardStatus` |
 | `bounty_use(handle)` | `host/bounty guard start` if `kali-bounty` isn't running (it stops `kali-lab`), then `scripts/secrets.sh exec intigriti -- host/bounty program use <handle>` | `GuardStatus` after the switch; `Err(message)` with the CLI's `bounty: <code>: <message>` text |
 | `bounty_guard_stop()` | `host/bounty guard stop` (never `--purge`) | `()` |
-| `bounty_open_burp()` | `host/bounty burp` | `()`; the CLI's warning line (Burp already open) comes back as `Ok` with a note → return `string | null` |
+| `bounty_open_burp()` | `host/bounty burp` | `()`; the CLI's warning line (Burp already open, MCP extension missing, leftover Burp Browser) comes back as `Ok` with a note; Burp updating itself is an `Err` → return `string | null` |
 | `start_lab()` (existing) | now first runs `host/bounty guard stop` if `kali-bounty` is running | unchanged |
 
 `handle` must match `^intigriti-[a-z0-9-]{1,100}$` before anything is spawned.
