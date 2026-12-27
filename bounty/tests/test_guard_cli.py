@@ -58,6 +58,23 @@ class ProgramUse(unittest.TestCase):
         with mock.patch.object(guard, "running", return_value=False):
             self.assertEqual(self.code("acme", {"INTIGRITI_USERNAME": "tester"}), 5)
 
+    def test_approved_host_makes_a_prose_scope_usable(self):
+        write_profile(self.ws, "intigriti-acme")
+        d = os.path.join(self.ws, "programs", "intigriti-acme")
+        with open(os.path.join(d, "program.json")) as f:
+            p = json.load(f)
+        p["scope"]["in"] = [{"type": "other", "value": "Web app"}]
+        with open(os.path.join(d, "program.json"), "w") as f:
+            json.dump(p, f)
+        entry = {"type": "domain", "value": "api.acme.test"}
+        # 4: refused by the check on the Mac; 5: past it, only the guard isn't running
+        for status, want in ((None, 4), ("rejected", 4), ("approved", 5)):
+            if status:
+                with open(os.path.join(d, "browse.json"), "w") as f:
+                    json.dump({"scope": {"api.acme.test": {"status": status, "entry": entry}}}, f)
+            with mock.patch.object(guard, "running", return_value=False):
+                self.assertEqual(self.code("acme", {"INTIGRITI_USERNAME": "tester"}), want, status)
+
 
 class Purge(unittest.TestCase):
     def test_purge_needs_yes(self):

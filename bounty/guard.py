@@ -29,7 +29,7 @@ import subprocess
 import sys
 import time
 
-from bounty.util import REPO_ROOT, BountyError, read_json, write_bytes
+from bounty.util import REPO_ROOT, BountyError, write_bytes
 
 USERNAME_ENV = "INTIGRITI_USERNAME"
 VAR = "/var/lib/bounty-guard"
@@ -277,11 +277,13 @@ def program_use(ws, handle, out=sys.stdout):
     if not gp.HANDLE_RE.match(h):
         raise BountyError("usage", "%r is not a program handle" % handle, 64)
     def load(handle_):
-        path = os.path.join(ws, "programs", handle_, "program.json")
+        path = os.path.join(ws, "programs", handle_)
         try:
-            return read_json(path)
+            return gp.read_profile(path)   # with the hosts you approved, as the guard loads it
+        except FileNotFoundError:
+            return None
         except ValueError as e:
-            raise BountyError("parse", "%s is not valid JSON (%s): not activated" % (path, e), 4)
+            raise BountyError("parse", "%s/program.json is not valid JSON (%s): not activated" % (path, e), 4)
     profile = load(h)
     if profile is None and not h.startswith("intigriti-"):
         alt = load("intigriti-" + h)
