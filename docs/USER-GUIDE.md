@@ -151,7 +151,7 @@ is active.
 | `guard status [--json]` | active program, rate, automation, egress IP, last refusals |
 | `guard stop` | remove the container; flows, CA and hunter's home stay in their volumes |
 | `guard stop --purge --yes` | also delete both volumes (every flow log and the CA): export evidence first |
-| `burp` | launch Burp with upstream proxy `127.0.0.1:8081`; warns if Burp is already open |
+| `burp` | launch Burp with upstream proxy `127.0.0.1:8081` and the installed MCP extension (Claude reads your history through it, redacted). Says so when Burp is already open, when that Burp has no MCP extension, when the extension isn't installed, or when an old Burp Browser is still open. Exit 5 while Burp is updating itself: try again in a minute. Never quits anything for you |
 | `shell [--handle H]` | login shell as `hunter` in `/bounty/work/<active>`; `--handle` changes only the work dir, never the policy |
 | `flows [--handle H] [--tail N] [--json]` | the flow log (default: active program, last 50) |
 | `flows export H DIR` | copy H's flows (`.jsonl` + `.mitm`) to a Mac folder for report evidence |

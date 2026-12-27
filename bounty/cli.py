@@ -23,7 +23,7 @@ from bounty import sync as sync_mod
 from bounty.config import load_ranking
 from bounty.intigriti import Client
 from bounty.store import Store
-from bounty.util import BountyError, parse_time, utcnow, workspace_dir
+from bounty.util import BountyError, parse_time, utcnow, workspace_dir, write_json
 
 TOKEN_ENV = "INTIGRITI_TOKEN"
 
@@ -390,18 +390,45 @@ def cmd_burp(args, ws):
     """Launch Burp with every request going through the scope guard (host/burp/bounty-*.json).
 
     A Burp that is already open keeps its old settings: quit it first. Burp's startup screen
-    still needs Next / Start Burp; the settings from these files are preselected."""
+    still needs Next / Start Burp; the settings from these files are preselected.
+    Burp forgets the MCP extension the copilot reads history through (BE-54), so the installed jar is
+    passed too: in its own file, so an entry Burp rejects can't take the guard's proxy settings with it."""
+    import glob
+    import socket
     import subprocess
     if not os.path.isdir(BURP_APP):
         raise BountyError("burp", "Burp Suite isn't installed in /Applications", 5)
-    running = subprocess.run(["pgrep", "-f", "Burp Suite.app"], stdout=subprocess.DEVNULL).returncode == 0
-    if running:
-        _err("burp: Burp is already open; quit it first if it isn't using the guard (Settings > Network > Upstream proxy)")
+    procs = [p.strip() for p in subprocess.run(["/bin/ps", "-axo", "args="], stdout=subprocess.PIPE, encoding="utf-8",
+                                               errors="replace").stdout.splitlines()]
+    exe = [p.split(" -", 1)[0] for p in procs]   # the program only: a shell command may mention these names
+    if any("bgupdater.app/" in x or ("singleBundleAutoUpdater" in p and x.endswith(("/java", "/JavaApplicationStub")))
+           for x, p in zip(exe, procs)):
+        raise BountyError("burp", "Burp is updating itself: try again in a minute", 5)
+    jars = sorted(glob.glob(os.path.expanduser("~/.BurpSuite/bapps/*/burp-mcp-all.jar")), key=os.path.getmtime)
+    notes = []
+    if any(p.startswith(BURP_APP + "/Contents/MacOS/") for p in procs):
+        notes.append("Burp is already open; quit it first if it isn't using the guard (Settings > Network > Upstream proxy)")
+        try:
+            socket.create_connection(("127.0.0.1", 9876), 0.5).close()
+        except OSError:
+            notes.append("its MCP extension isn't loaded, so Claude can't read your history: quit Burp and open it again")
+    elif any(p.startswith(BURP_APP + "/") and "Burp Browser" in p for p in procs):
+        notes.append("a Burp Browser from an earlier Burp is still open: quit it and use the new one")
+    if not jars:
+        notes.append("the MCP extension isn't installed, so Claude can't read your history: Burp > Extensions > "
+                     "BApp Store > MCP Server")
+    if notes:
+        _err("burp: " + "; ".join(notes))   # one line: the app shows the last one
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     cfg = os.path.join(root, "host", "burp")
-    subprocess.run(["/usr/bin/open", "-a", BURP_APP, "--args",
-                    "--user-config-file=" + os.path.join(cfg, "bounty-user-options.json"),
-                    "--config-file=" + os.path.join(cfg, "bounty-project-options.json")], check=True)
+    options = [os.path.join(cfg, "bounty-user-options.json")]
+    if jars:
+        options.insert(0, os.path.join(ws, "burp-extension.json"))
+        write_json(options[0], {"user_options": {"extender": {"extensions": [
+            {"errors": "ui", "extension_file": jars[-1], "extension_type": "java", "loaded": True,
+             "name": "MCP Server", "output": "ui"}]}}})
+    subprocess.run(["/usr/bin/open", "-a", BURP_APP, "--args"] + ["--user-config-file=" + o for o in options]
+                   + ["--config-file=" + os.path.join(cfg, "bounty-project-options.json")], check=True)
     print("Burp launching with upstream proxy 127.0.0.1:8081 (the guard). "
           "Check: host/bounty guard status")
     return 0
