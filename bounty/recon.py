@@ -508,7 +508,8 @@ def exposures_cmd(ws, limit=None, run=subprocess.call):
 
 def js_seeds(policy, records):
     """From flow-log records: scripts that answered 200 and are in scope now (the runtime and entry
-    bundles are among them; one logged as a page asset counts once its host is approved), the target
+    bundles are among them; one logged as a page asset counts once its host is approved) or on a host you
+    approved for browsing (BE-55: bounty-js reads your browser's copy, never requests it), the target
     ones that aren't (never fetched), and every path requested on the program."""
     scripts, skipped, visited = [], [], set()
     for r in records:
@@ -520,7 +521,7 @@ def js_seeds(policy, records):
             visited.add(p.path or "/")
         if r.get("decision") == "allowed" and r.get("status") == 200 and r.get("method") == "GET" \
                 and p.path.lower().endswith((".js", ".mjs")):
-            if policy.url_in_scope(url):
+            if policy.url_readable(url):
                 scripts.append(url)
             elif target:
                 skipped.append(url)
@@ -539,8 +540,8 @@ def js_cmd(ws, limit=None, run=subprocess.call, by_claude=None, hosts=(), refres
         raise BountyError("ai-forbidden", "%s forbids AI use: Claude may read and suggest, not run recon js" % handle, 6)
     hosts = [h.strip().lower().rstrip(".") for h in hosts]
     for h in hosts:
-        if classify(policy, h) != "in-scope":
-            raise BountyError("usage", "--host %s is not in %s's scope: recon js only fetches in-scope hosts" % (h, handle), 64)
+        if classify(policy, h) != "in-scope" and policy.browse_decision(h, "GET", "human"):
+            raise BountyError("usage", "--host %s is not in %s's scope, nor approved for your browsing" % (h, handle), 64)
     _h, recs = guard.flow_records(handle)
     seeds = js_seeds(policy, recs)
     if not seeds["scripts"]:

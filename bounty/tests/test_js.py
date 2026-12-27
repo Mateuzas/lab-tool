@@ -132,6 +132,12 @@ class Policy(object):
     def host_decision(self, h):
         return (None, "target") if h.endswith("acme.test") else ("not-in-scope", "target")
 
+    def url_readable(self, url):    # cdn.test: approved for your own browsing
+        return "acme.test/" in url or url.startswith("https://cdn.test/")
+
+    def browse_decision(self, host, _method, _actor):
+        return None if host == "cdn.test" else "not-in-scope"
+
 
 class Site(object):
     """A fake guard + target: url -> body (200, with an ETag), a bot wall (403) for `walled`, anything
@@ -247,6 +253,28 @@ class Incremental(unittest.TestCase):
         self.assertEqual((st["from_flows"], st["blocked"], st["routes"]), (1, [], 1))
         with open(os.path.join(self.d, ".manifests", "new.acme.test.json")) as f:
             self.assertEqual(json.load(f)["urls"][u]["source"], "flows")
+
+    def test_browse_host_read_from_your_loads_never_requested(self):
+        # BE-55: a chunk map, one of its chunks loaded; the other chunk, a named map and other hosts weren't
+        N = "https://cdn.test/"
+        body = {N + "rt.js": b'r.u=e=>"js/"+e+"."+{1:"a",2:"b"}[e]+".js";r.p="/";var q="/from-cdn";\n//# sourceMappingURL=rt.js.map',
+                N + "js/1.a.js": b'var r="/chunk-one";'}
+        flows = {}
+        for i, (u, b) in enumerate(body.items()):
+            flows[u] = os.path.join(self.d, "staged%d" % i)
+            with open(flows[u], "wb") as f:
+                f.write(b)
+        self.site.files.update({u: b"never" for u in (N, N + "js/2.b.js", N + "rt.js.map", N + "js/1.a.js.map")})
+        for kw in ({"flows": flows}, {}, {"refresh": True, "flows": flows}):    # {}: a later run, from disk
+            run, d = self.go([N + "rt.js", "https://evil.test/x.js", B + "static/js/runtime.js"], **kw)
+            self.assertEqual([u for u in self.urls() if "acme.test" not in u], [])
+            st = d["hosts"]["cdn.test"]
+            self.assertEqual(sorted(st["not_loaded"]), [N + "js/2.b.js", N + "rt.js.map"])
+            self.assertEqual((st["never_visited"], st["failed"], st["blocked"]), (["/chunk-one", "/from-cdn"], [], []))
+            self.assertEqual(st["from_flows"] + st["reused"], 2)
+            self.assertEqual(run.skipped, ["https://evil.test/x.js"])
+        self.assertNotIn("not_loaded", d["hosts"]["app.acme.test"])
+        self.assertIn("2 not loaded by your browser", self.bj.report(d))
 
     def test_stage_index_names_only_hashes(self):
         d = os.path.join(self.d, "stage", "p")
@@ -372,6 +400,15 @@ class JsCmd(Base):
         urls = ["https://new.acme.org/app/a.js", "https://new.acme.org/other/b.js", "https://cdn.test/c.js",
                 "https://community.acme.test/d.js"]                  # approved path, other path, not in scope, scope.out
         s = recon.js_seeds(policy, [{"category": "asset", "decision": "allowed", "status": 200, "method": "GET", "url": u}
+                                    for u in urls])
+        self.assertEqual(s, {"scripts": urls[:1], "skipped": [], "visited": []})
+
+    def test_browse_host_seeds(self):
+        # BE-55: loaded from a host you approved for browsing; scope.out and unapproved hosts stay out
+        p = dict(profile(), browse={"hosts": {"cdn.test": {"methods": "read"}, "community.acme.test": {"methods": "read"}}})
+        policy = recon._policy_module().Policy(p, "check", None, "test-acme")
+        urls = ["https://cdn.test/a.js", "https://community.acme.test/x.js", "https://other-cdn.test/b.js"]
+        s = recon.js_seeds(policy, [{"category": "browse", "decision": "allowed", "status": 200, "method": "GET", "url": u}
                                     for u in urls])
         self.assertEqual(s, {"scripts": urls[:1], "skipped": [], "visited": []})
 

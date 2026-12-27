@@ -312,11 +312,12 @@ def cmd_candidates(a):
 def cmd_js_flows(a):
     """For recon js on bot-protected hosts (BE-42): your browser's newest 200 GET of each script or
     source map, filtered and redacted by jc.flow_body, staged where only hunter reads it. In scope now
-    is what counts: a host approved after the load was logged as a page asset (BE-46)."""
+    is what counts: a host approved after the load was logged as a page asset (BE-46). Hosts you approved
+    for browsing only count too (BE-55): saved copies, nothing is sent."""
     policy = gp.Policy(gp.read_profile(os.path.join(PROGRAMS, a.handle)), "check", None, a.handle)
     idx = {fid: r for fid, r in log_index(a.handle, a.since, None).items()
            if r.get("actor") == "human" and r.get("method") == "GET" and r.get("status") == 200
-           and policy.url_in_scope(r.get("url") or "")}
+           and policy.url_readable(r.get("url") or "")}
     bodies = {}
     for fid, fl in sorted(read_flows(a.handle, set(idx), a.since).items(), key=lambda kv: idx[kv[0]].get("ts") or ""):
         url = fl.request.pretty_url

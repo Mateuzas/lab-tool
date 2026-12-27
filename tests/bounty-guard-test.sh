@@ -924,6 +924,16 @@ line=$(flows test-acme | grep '/brw-1' | tail -1)   # the polling loop's earlier
 expect "$(echo "$line" | jget '(d["decision"], d["category"])')" "('allowed', 'browse')" "browse traffic logged as category browse"
 got=$(body human https://shop.other.test/brw-5 | jget 'd["headers"].get("X-Intigriti-Username")')
 expect "$got" "None" "no program identification headers sent to a browse-only host"
+# BE-55: recon js reads the scripts your browser loaded from it, and asks the host for nothing.
+for pth in index-D1 vendor-B1; do req human "https://shop.other.test/vite/assets/$pth.js" >/dev/null; done
+sleep 1
+before=$(flows test-acme | wc -l)
+env -u CLAUDECODE host/bounty recon js --host shop.other.test >"$WS/js4.out" 2>&1; rc=$?
+sleep 1
+got=$(flows test-acme | tail -n +"$((before + 1))" | grep -c "shop.other.test")
+expect "$rc $got" "0 0" "recon js on a browse-only host: no request to it ($(tail -2 "$WS/js4.out"))"
+got=$(python3 -c 'import json,sys; h=json.load(open(sys.argv[1]))["hosts"]["shop.other.test"]; print(h["from_flows"], "/vite/vendor-B1-route" in h["never_visited"], "https://shop.other.test/vite/assets/Lazy-L1.js" in h["not_loaded"], h["refused"])' "$WS/work/test-acme/recon/js.json" 2>&1)
+expect "$got" "2 True True []" "its loaded scripts are read; the ones your browser didn't load are listed"
 host/bounty program browse allow shop.other.test --any-method --handle test-acme >/dev/null 2>&1
 for _ in $(seq 1 30); do got=$(req human -X POST -d x=1 https://shop.other.test/brw-6); [ "$got" = "200 " ] && break; sleep 0.5; done
 expect "$got" "200 " "--any-method allows POST"

@@ -686,6 +686,17 @@ class Policy(object):
         return self.scope_decision(p.hostname or "", p.scheme, p.port or (443 if p.scheme == "https" else 80),
                                    p.path or "/") == (None, "target")
 
+    def url_readable(self, url):
+        """Whether tools and Claude may read a copy your browser already loaded (BE-55): in scope now, or on
+        a host you approved for your own browsing. Never a reason to send: they stay refused there (§3.5)."""
+        try:
+            p = urlsplit(url)
+            reason, _ = self.scope_decision(p.hostname or "", p.scheme, p.port or (443 if p.scheme == "https" else 80),
+                                            p.path or "/")
+        except ValueError:
+            return False    # e.g. "https://host:${port}/" found in a script
+        return self.url_in_scope(url) or (reason != "out-of-scope" and self.browse_decision(p.hostname, "GET", "human") is None)
+
     # -- step 5 ----------------------------------------------------------------------------
     def address_decision(self, ips):
         """Resolved addresses of an allowed host -> reason or None."""

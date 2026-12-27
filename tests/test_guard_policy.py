@@ -60,6 +60,20 @@ def decide(policy, host, path="/", actor="human", scheme="https", port=443, sni=
 
 class Browse(unittest.TestCase):
     """CONTRACTS §3.5: approved browse-only hosts."""
+    def test_saved_copies_readable(self):   # BE-55: nothing about sending changes
+        hosts = {h: {"methods": "read"} for h in ("cdn.other.com", "blog.acme.com", "paths.other.com")}
+        p = pol(dict(profile(outs=[{"type": "domain", "value": "blog.acme.com"}, {"type": "url", "value": "paths.other.com/private"},
+                                     {"type": "wildcard", "value": "*/p2p/*"}]),
+                     browse={"hosts": hosts}))
+        for url, ok in (("https://app.acme.com/a.js", True), ("https://cdn.other.com/a.js", True), ("https://CDN.other.com:443/a.js", True),
+                        ("https://blog.acme.com/a.js", False), ("https://paths.other.com/private/a.js", False),
+                        ("https://cdn.other.com/p2p/a.js", False), ("https://cdn.other.com:${p}/a.js", False), ("https://[x/a.js", False),
+                        ("https://else.other.com/a.js", False), ("nope", False)):
+            self.assertEqual(p.url_readable(url), ok, url)
+        self.assertFalse(p.url_in_scope("https://cdn.other.com/a.js"))
+        for actor in ("claude", "tool:bounty-js"):
+            self.assertEqual(decide(p, "cdn.other.com", "/a.js", actor=actor).reason, "browse-human-only")
+
 
     def setUp(self):
         p = profile()
