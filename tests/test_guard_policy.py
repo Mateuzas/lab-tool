@@ -579,6 +579,58 @@ class RunAs(unittest.TestCase):
         self.assertIn("--write", gp.refusal_body("as-write"))
 
 
+class Exceptions(unittest.TestCase):
+    """BE-53: one path you opened inside a scope.out path exclusion (browse.json "exceptions", CONTRACTS §2.3)."""
+    OUT = {"type": "wildcard", "value": "https://www.x.com/api/v1/projects/*", "description": "Reading public data only."}
+    REC = {"of": OUT["value"], "note": OUT["description"], "by": "me", "at": "2026-12-27T00:00:00Z"}
+    MINE = "www.x.com/api/v1/projects/alice"
+
+    def policy(self, exceptions=None, out=None, more_out=(), ins=None):
+        p = profile(ins=ins or [{"type": "domain", "value": "www.x.com"}], outs=[out or self.OUT] + list(more_out))
+        return pol(dict(p, browse={"exceptions": {self.MINE: self.REC} if exceptions is None else exceptions}))
+
+    def test_only_that_path_opens(self):
+        p = self.policy()
+        for path in ("/api/v1/projects/alice", "/api/v1/projects/alice/", "/api/v1/projects/alice/p1?x=../y", "/api/v1/projects/alice/a%20b"):
+            for method in ("GET", "POST", "DELETE"):
+                self.assertTrue(gp.decide(p, *["www.x.com"] * 3, True, "https", 443, path, "claude", None, method).allowed, path)
+        base = "/api/v1/projects/"
+        for path in ["/api/v1/projects", base, base + "bob", base + "tags", base + "alice2", base + "Alice", base + "%61lice", "/API/v1/projects/alice"] + [
+                base + "alice" + t for t in ("/../bob", "/%2e%2e/bob", "/..%2fbob", "/%252e%252e/bob", "/%25252e%25252e%25252fbob", "/..;/bob",
+                                             ";/../bob", "%3b/x", "\\..\\bob", "%5c..%5cbob", "/.%00./bob", "%2f..%2fbob", "//bob", "/./../bob",
+                                             "%3f/../bob", "/..%3fbob", "/%2e%2e%3f", "%23/../bob", "#/../bob", "/%c0%ae%c0%ae/bob", "/\u202e", "%09", "/..")]:
+            for actor in ("human", "claude"):
+                self.assertEqual(decide(p, "www.x.com", path, actor=actor).reason, "out-of-scope", path)
+
+    def test_removed_or_changed_exclusion_closes_it(self):
+        ok = lambda p: decide(p, "www.x.com", "/api/v1/projects/alice").allowed  # noqa: E731
+        self.assertTrue(ok(self.policy()))
+        self.assertFalse(ok(self.policy({})))
+        self.assertFalse(ok(self.policy(out=dict(self.OUT, description="Everything here is out."))))
+        self.assertFalse(ok(self.policy(out=dict(self.OUT, value="https://www.x.com/api/v1/*"))))
+        self.assertFalse(ok(self.policy(more_out=[{"type": "url", "value": "www.x.com/api/v1/projects/alice"}])))   # another exclusion wins
+        self.assertFalse(ok(self.policy(more_out=[{"type": "wildcard", "value": "*/alice/*"}])))
+        p = self.policy(ins=[{"type": "domain", "value": "a.x.com"}])
+        self.assertEqual(decide(p, "www.x.com", "/api/v1/projects/alice").reason, "not-in-scope")   # never adds a host
+
+    def test_unusable_exceptions_open_nothing(self):
+        host = dict(self.OUT, value="www.x.com")
+        anyhost = dict(self.OUT, value="*/projects/*")
+        for url, rec, out in [("www.x.com/api/v1/projects", self.REC, None), ("www.x.com/api/v1/projects/", self.REC, None),
+                              ("www.x.com/", self.REC, None), ("www.x.com/api/v1/projects/*", self.REC, None),
+                              ("www.x.com/api/v1/projects/a*", self.REC, None), ("www.x.com/api/v1/projects/a/../b", self.REC, None),
+                              ("www.x.com/api/v1/projects/a;b", self.REC, None), ("www.x.com:8443/api/v1/projects/alice", self.REC, None),
+                              ("a.x.com/api/v1/projects/alice", self.REC, None), ("*.x.com/api/v1/projects/alice", self.REC, None),
+                              ("www.x.com/admin", self.REC, None), (self.MINE, "x", None), (self.MINE, {}, None),
+                              (self.MINE, dict(self.REC, note=""), dict(self.OUT, description="")),
+                              ("www.x.com/a", dict(self.REC, of="www.x.com"), host),
+                              ("www.x.com/projects/alice", dict(self.REC, of="*/projects/*"), anyhost), ("[", self.REC, None)]:
+            p = self.policy({url: rec}, out=out)
+            self.assertEqual(p.exceptions, {}, url)
+        self.assertEqual(self.policy("nope").exceptions, {})
+        self.assertEqual(self.policy().describe()["exceptions"], [self.MINE])
+
+
 class ScopeForms(unittest.TestCase):
     """BE-39: every form a scope entry comes in; bounty/tests/test_scope.py checks recon agrees."""
     FORMS = [  # (type, value, [(host, port, path, allowed)])

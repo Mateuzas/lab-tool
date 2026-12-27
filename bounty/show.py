@@ -25,7 +25,7 @@ def summary(ws, handle):
     try:   # local files only: no flow-log read here (redirect/call suggestions: program scope)
         sg = scope_mod.suggestions(ws, handle, records=[])
     except BountyError:
-        sg = {"suggestions": [], "approved": []}
+        sg = {"suggestions": [], "approved": [], "exceptions": []}
     return {
         "handle": handle, "name": profile.get("name"), "platform": profile.get("platform"),
         "url": profile.get("url"), "status": profile.get("status"), "detail": profile.get("detail"),
@@ -37,6 +37,7 @@ def summary(ws, handle):
                   "out": [(e.get("type"), e.get("value")) for e in scope.get("out") or []]},
         "scope_additions": [{"host": a["host"], "value": a["entry"]["value"], "by": a.get("by"), "at": a.get("at"),
                              "review": a.get("review")} for a in sg["approved"]],
+        "scope_exceptions": sg["exceptions"],
         "scope_suggestions": len(sg["suggestions"]),
         "application": app,
         "recon": {"hosts": len(ins), "live": sum(1 for r in ins if r["live"]),
@@ -77,6 +78,8 @@ def show(ws, handle=None, as_json=False, out=sys.stdout):
             w("  %-9s %s\n" % (t, v))
     for a in s["scope_additions"]:
         w("  added    %s (approved by %s %s)%s\n" % (a["value"], a["by"], a["at"], "  REVIEW: " + a["review"] if a["review"] else ""))
+    for x in s["scope_exceptions"]:
+        w("  " + scope_mod.exception_text(x))
     if s["scope_suggestions"]:
         w("scope suggestions: %d (program scope)\n" % s["scope_suggestions"])
     rc = s["recon"]

@@ -309,8 +309,21 @@ def _profile(ws, handle):
     return profile
 
 
+def _exceptions(profile):
+    """Your exceptions with `review`: why one doesn't apply any more, or None."""
+    gp, rows = _gp(), []
+    for url, rec in gp.exceptions(profile):
+        try:
+            gp.compile_exception(url, rec, (profile.get("scope") or {}).get("out") or [])
+            why = None
+        except gp.PolicyError as e:
+            why = e.message
+        rows.append(dict(rec, path=url, review=why))
+    return rows
+
+
 def suggestions(ws, handle, records=None):
-    """{"handle", "suggestions": [...], "approved": [... with "review"], "rejected": [...]}."""
+    """{"handle", "suggestions": [...], "approved": [... with "review"], "rejected": [...], "exceptions": [...]}."""
     profile = _profile(ws, handle)
     decided = _load(ws, handle).get("scope") or {}
     sugg = {}
@@ -333,7 +346,8 @@ def suggestions(ws, handle, records=None):
     # a suggestion is shown until decided, and only while it is still outside the scope
     shown = sorted((dict(s, evidence=s.get("evidence")) for h, s in sugg.items()
                     if h not in decided and not _standing(h, ins, outs, gp)), key=rank)
-    return {"handle": handle, "suggestions": shown, "approved": approved, "rejected": rejected}
+    return {"handle": handle, "suggestions": shown, "approved": approved, "rejected": rejected,
+            "exceptions": _exceptions(profile)}
 
 
 def list_cmd(ws, handle=None, as_json=False, out=sys.stdout, records=None):
@@ -355,7 +369,14 @@ def list_cmd(ws, handle=None, as_json=False, out=sys.stdout, records=None):
                                                "  REVIEW: " + a["review"] if a.get("review") else ""))
     for a in d["rejected"]:
         w("rejected %-31s by %s at %s\n" % (a["host"], a.get("by"), a.get("at")))
+    for x in d["exceptions"]:
+        w(exception_text(x))
     return 0
+
+
+def exception_text(x):
+    return "exception %s is open inside %s, by %s at %s%s\n" % (
+        x["path"], x.get("of"), x.get("by"), x.get("at"), "  NOT APPLIED: " + x["review"] if x["review"] else "")
 
 
 def evidence_text(e):
@@ -414,4 +435,53 @@ def decide(ws, host, approve, handle=None, out=sys.stdout, records=None):
         out.write("%s is now in scope for %s as %s (you approved it); %s\n" % (host_n, h, rec["entry"]["value"], then))
     else:
         out.write("%s rejected for %s%s\n" % (host_n, h, ": no longer in scope" if prev and prev.get("status") == "approved" else ""))
+    return 0
+
+
+def exception(ws, url, add, handle=None, out=sys.stdout):
+    """except / unexcept URL (CONTRACTS §2.3, BE-53): open one path inside a scope.out path exclusion whose
+    own note allows it (your account's part of an API), or close it again. Every method, that path only."""
+    _human_only()
+    h, gp = findings.default_handle(handle), _gp()
+    profile, over = _profile(ws, h), _load(ws, h)
+    try:
+        p = urllib.parse.urlsplit(url if "://" in url else "//" + url)
+        key = gp.norm_host(p.netloc) + p.path.rstrip("/")
+    except ValueError:
+        raise BountyError("usage", "%r is not a URL" % url, 64)
+    exc = over.get("exceptions") if isinstance(over.get("exceptions"), dict) else {}
+    if add:
+        outs = (profile.get("scope") or {}).get("out") or []
+        hits = []
+        for e in outs:
+            try:
+                x = gp.compile_entry(e, True)
+            except gp.PolicyError:
+                continue
+            if x is not None and gp.entry_matches(x, gp.norm_host(p.hostname), None, None, p.path, True):
+                hits.append(e)
+        if len(hits) != 1:
+            raise BountyError("usage", "%s is inside %d exclusions of %s; an exception needs exactly one" % (key, len(hits), h), 64)
+        rec = {"of": hits[0]["value"], "note": hits[0].get("description") or "", "by": getpass.getuser(), "at": iso(utcnow())}
+        try:
+            if p.query or p.fragment:
+                raise gp.PolicyError("give a path without a query")
+            gp.compile_exception(key, rec, outs)
+        except gp.PolicyError as e:
+            raise BountyError("usage", "no exception for %s: %s" % (key, e.message), 64)
+        exc[key] = rec
+    else:
+        rec = exc.pop(key, None)
+        if rec is None:
+            raise BountyError("usage", "%s has no exception for %s" % (h, key), 64)
+    write_json(browse.path(ws, h), dict(over, exceptions=exc))
+    append_jsonl(os.path.join(ws, "programs", h, "history.jsonl"),
+                 [{"ts": iso(utcnow()), "kind": "scope-exception-added" if add else "scope-exception-removed",
+                   "detail": dict(rec, path=key)}])
+    if add:
+        out.write("%s is open for %s: every method, for you, tools and Claude; the rest of %s stays refused\n"
+                  "the program's note: \"%s\"\nonly for your own test accounts: the guard can't check whose path this is\n"
+                  % (key, h, rec["of"], rec["note"]))
+    else:
+        out.write("%s is closed again for %s\n" % (key, h))
     return 0

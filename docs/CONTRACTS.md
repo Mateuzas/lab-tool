@@ -160,6 +160,26 @@ review approval stays applied (scope.out still wins in the guard) and shows in `
 `guard_policy.in_entries` for the guard (§3.1), recon (§10.1) and bounty-map/bounty-exposures (§10.2).
 `{Username}` in templates is replaced with `INTIGRITI_USERNAME` at `program use` time.
 
+## 2.3 Exceptions inside a path exclusion (BE-53)
+User decision 2026-12-27: some programs exclude a path but say in its note that part of it is in scope
+(SimScale: `/api/v1/projects/*`, "Reading public (Community) project data only. Write operations and private
+projects are in scope."). You can open one path inside it, e.g. your own account's:
+`program scope except URL [--handle H]`, closed again with `program scope unexcept URL`. **Human only**
+(exit 64 when `CLAUDECODE=1`, denied in hunter/.claude/settings.json). Stored in `browse.json` as
+`"exceptions": {"host/path": {"of": <scope.out value>, "note", "by", "at"}}`, logged in `history.jsonl` as
+`scope-exception-added` / `scope-exception-removed`. Rules (`guard_policy.compile_exception`):
+- only inside a path exclusion of one named host (never a whole host or `*/p2p/*`), at least one segment
+  deeper than it, and only when the exclusion has a note; exactly one exclusion may match the path;
+- it opens that path and below, every method and actor; the host must still be in scope, other exclusions
+  still win, and §3.1 steps 3–7 still apply;
+- read strictly: segment boundary, case-sensitive, every decoded form below it, and refused when the path has
+  `..`, `;`, `\`, `//`, `%25`, an encoded `?` or `#`, control or non-ASCII characters (servers read those
+  differently);
+- tied to the exclusion's value and note: if the program changes either, the exclusion is whole again and
+  `program scope` / `program show` say `NOT APPLIED: <reason>` (`exceptions[].review` in `--json`).
+`guard status` lists the active ones (`exceptions`). The guard sees the path, not who owns it: open only your
+own test accounts' paths.
+
 ## 2.1 Manual targets (ADR 010)
 
 A system you were **authorised by its owner** to test directly, outside any platform.
@@ -180,7 +200,8 @@ header. **All three must agree** (case-insensitive, trailing dot removed), other
 `refused: host-mismatch`. Then, in order:
 
 1. no active profile → `no-profile`
-2. host matches any `scope.out` entry → `out-of-scope`
+2. host (and path, for a path exclusion) matches any `scope.out` entry → `out-of-scope`, unless you
+   opened that path with an exception (§2.3)
 3. host is in `recon-sources.json` → allow, category `recon-source` (no header, own rate limit)
 4. no `scope.in` entry matches → `not-in-scope`, unless the host is an approved browse host (§3.5),
    a page asset (§3.6) or, for the human actor only, an unrelated third party (§3.7)
@@ -447,6 +468,7 @@ looked up once per guard start via a `recon-source` and logged on every line.
 | `programs changes [--since TS]` | diff of the last two syncs, appended to each `history.jsonl` | 0, 1 if nothing changed |
 | `program use H` | write `active`, `docker exec … bounty-ctl reload` | 0, 5 if the container is not running |
 | `program scope [suggestions\|approve\|reject] [HOST] [--handle H] [--json]` | §2.2; approve/reject human only | 0, 64 |
+| `program scope except\|unexcept URL [--handle H]` | §2.3; human only | 0, 64 |
 | `program show [H] [--json]` | profile, scope, rules, legal basis, application, recon/findings/time summary; H defaults to the guard's active program | 0, 64 |
 | `guard start` / `guard stop [--purge]` | start `kali-bounty` (stops `kali-lab`) / remove it (`--purge` also the guard volume) | 0, 5 Docker not running |
 | `guard status [--json]` | `guard.json` via docker exec | 0, 5 |

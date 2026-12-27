@@ -271,6 +271,43 @@ class Suggestions(unittest.TestCase):
             scope.suggestions(self.ws, "test-acme", records=[])
         self.assertIn("needs-join", e.exception.message)
 
+    def test_exception_add_list_review_remove(self):
+        note = "Reading public data only. Private projects are in scope."
+        outs = [{"type": "wildcard", "value": "https://www.x.com/api/projects/*", "description": note},
+                {"type": "domain", "value": "old.x.com", "description": "Retired."}, {"type": "url", "value": "www.x.com/forum/users"}]
+        self.write(prof([{"type": "domain", "value": "www.x.com"}], outs))
+        url, out = "https://www.x.com/api/projects/alice/", io.StringIO()
+        ok = lambda: recon.load_profile(self.ws, "test-acme")[1].scope_decision("www.x.com", "https", 443, "/api/projects/alice/p")[0] is None  # noqa: E731
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
+            with self.assertRaises(BountyError):
+                scope.exception(self.ws, url, True, "test-acme", out)
+        for bad in ("https://www.x.com/api/projects/", "https://www.x.com/shop", "https://old.x.com/a", "https://www.x.com/forum/users/a",
+                    "https://www.x.com/api/projects/alice?x=1", "https://www.x.com:8443/api/projects/alice", "nope", "https://["):
+            with self.assertRaises(BountyError):
+                scope.exception(self.ws, bad, True, "test-acme", out)
+        self.assertEqual(scope._load(self.ws, "test-acme"), {})
+        self.assertFalse(ok())
+        browse.allow(self.ws, ["cdn.other.test"], handle="test-acme", out=io.StringIO())
+        scope.exception(self.ws, url, True, "test-acme", out)
+        self.assertTrue(ok())
+        self.assertIn(note, out.getvalue())
+        self.assertIn("cdn.other.test", browse.load(self.ws, "test-acme"))
+        e = scope.suggestions(self.ws, "test-acme", records=[])["exceptions"]
+        self.assertEqual([(x["path"], x["of"], x["review"]) for x in e], [("www.x.com/api/projects/alice", outs[0]["value"], None)])
+        self.assertEqual(show.summary(self.ws, "test-acme")["scope_exceptions"], e)
+        outs[0]["description"] = "All of it is out."   # the program changed its mind: closed, and said so
+        self.write(prof([{"type": "domain", "value": "www.x.com"}], outs))
+        self.assertFalse(ok())
+        listed = io.StringIO()
+        scope.list_cmd(self.ws, "test-acme", out=listed, records=[])
+        self.assertIn("NOT APPLIED: the program changed", listed.getvalue())
+        scope.exception(self.ws, url, False, "test-acme", out)
+        self.assertEqual(scope.suggestions(self.ws, "test-acme", records=[])["exceptions"], [])
+        with self.assertRaises(BountyError):
+            scope.exception(self.ws, url, False, "test-acme", out)   # nothing to remove
+        with open(os.path.join(self.ws, "programs", "test-acme", "history.jsonl")) as f:
+            self.assertEqual([json.loads(x)["kind"] for x in f], ["scope-exception-added", "scope-exception-removed"])
+
     def test_copilot_refused(self):
         with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
             with self.assertRaises(BountyError):

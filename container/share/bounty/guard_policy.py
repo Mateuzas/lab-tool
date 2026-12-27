@@ -376,6 +376,37 @@ def approved_additions(overlay):
     return out
 
 
+# What servers read differently ('..', ';', '\\', '//', double encoding, non-ASCII): never part of an exception.
+_ODD_PATH = re.compile(r"[^ -~]|[;\\%#?*]|//|/\.{1,2}(/|$)")
+
+
+def exceptions(profile):
+    """browse.json "exceptions" (BE-53, CONTRACTS §2.3): [("host/path" you opened, its record)]."""
+    d = (profile.get("browse") or {}).get("exceptions")
+    return sorted((u, r) for u, r in d.items() if isinstance(r, dict)) if isinstance(d, dict) else []
+
+
+def compile_exception(url, rec, outs):
+    """The url Entry an exception opens inside the scope.out entry rec["of"], or PolicyError with the reason
+    it doesn't apply (then it opens nothing). Tied to the note you read: if the program changes the entry or
+    its note, the exclusion is whole again. Only for a path exclusion of one host, only deeper than it."""
+    hits = [e for e in outs if isinstance(e, dict) and rec.get("of") and e.get("value") == rec["of"]]
+    if not hits or any((e.get("description") or "") != rec.get("note") for e in hits):
+        raise PolicyError("the program changed or removed this exclusion or its note")
+    if not rec["note"].strip():
+        raise PolicyError("the exclusion has no note that would allow it")
+    x = compile_entry({"type": "url", "value": url}, False)
+    for e in hits:
+        o = compile_entry(e, True)
+        if o is None or entry_whole_host(o) or "*" in o.host:
+            raise PolicyError("only an exclusion of a path on one host can have an exception")
+        base = o.path.rstrip("*/") + "/"
+        if (x is None or x.host != o.host or x.port is not None or _ODD_PATH.search(url)
+                or not x.path.startswith(base) or not x.path[len(base):].strip("/")):
+            raise PolicyError("not a plain path below %s%s" % (o.host, base))
+    return x
+
+
 def in_entries(profile):
     """What the guard enforces as in scope: scope.in plus the approved additions."""
     return list((profile.get("scope") or {}).get("in") or []) + approved_additions(profile.get("browse"))
@@ -573,6 +604,13 @@ class Policy(object):
         self.scope_out = [x for x in (compile_entry(e, True) for e in outs) if x is not None]
         if not self.scope_in:
             raise PolicyError("%s has no enforceable in-scope web entry" % h)
+        self.exceptions = {}   # scope.out value -> the url entries you opened inside it (BE-53)
+        for url, rec in exceptions(profile):
+            try:
+                x = compile_exception(url, rec, outs)
+                self.exceptions.setdefault(rec["of"].strip(), []).append(x)
+            except PolicyError:
+                continue   # the exclusion stays whole; `program scope` says why
         rps = rules.get("rate_limit_rps")
         if rps is None:
             self.rps = DEFAULT_RPS
@@ -624,10 +662,16 @@ class Policy(object):
         return "not-in-scope", "target"
 
     # -- request level (steps 2-4) -------------------------------------------------------
+    def _excepted(self, entry, host, path):
+        """An exception opens this path in this exclusion. Read strictly: every decoded form below it,
+        case-sensitive, and nothing servers read differently."""
+        plain = not _ODD_PATH.search(unquote((path or "").split("?", 1)[0]))
+        return plain and any(host == x.host and path_matches(x.path, path) for x in self.exceptions.get(entry.source.strip(), ()))
+
     def scope_decision(self, host, scheme, port, path):
         h = norm_host(host)
         for e in self.scope_out:
-            if entry_matches(e, h, scheme, port, path, True):
+            if entry_matches(e, h, scheme, port, path, True) and not self._excepted(e, h, path):
                 return "out-of-scope", "target"
         if h in self.recon["hosts"]:
             return None, "recon-source"
@@ -722,6 +766,7 @@ class Policy(object):
                 "automation": "allowed" if self.automation else "forbidden",
                 "ai_use_forbidden": self.ai_forbidden, "identification": self.ident.describe(),
                 "scope_in": len(self.scope_in), "scope_out": len(self.scope_out),
+                "exceptions": sorted(x.host + x.path for xs in self.exceptions.values() for x in xs),
                 "listed_networks": [str(n) for n in self.listed_networks],
                 "recon_sources": len(self.recon["hosts"])}
 
