@@ -109,7 +109,11 @@ and bounty-map (`named_hosts`). Case and trailing dots don't matter. `x.com/*` i
 `x.com:8443` and `http://x.com:8080/path/*` add the port (and scheme). A `wildcard`-typed value with a
 path or port (`www.x.com/api/*`, `*.x.com:8443`) is limited like a `url` entry. In `scope.in` only a
 trailing `*` of a path is a wildcard (one inside the path matches nothing); in `scope.out` the path
-is cut at its first `*` (excludes more, never less). A path or port still names the host, so recon
+is cut at its first `*` (excludes more, never less). User decision 2026-12-27 (BE-50): in `scope.out`
+a `wildcard`-typed value with a path excludes that path, not the whole host; no path, `/*` or only a
+port is still the whole host. `x.com/api*` also excludes `/api-v2`; a `*` touching the path (`*/p2p/*`,
+`api.*/p2p/*`) excludes that path at any depth, and `*/p2p/*` names no host or organisation (§3.5,
+§3.7). The scheme of an exclusion is ignored (`wss://x.com/live` excludes `/live`). A path or port still names the host, so recon
 lists and maps it; the guard keeps the limit.
 
 ## 2.2 Scope gaps: suggestions you approve (BE-39)

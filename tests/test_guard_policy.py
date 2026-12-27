@@ -617,6 +617,58 @@ class ScopeForms(unittest.TestCase):
         self.assertEqual(decide(p, "x.com", "/a/q").reason, "out-of-scope")   # cut at the first "*"
         self.assertTrue(decide(p, "x.com", "/shop").allowed)
 
+    # BE-50: a path in scope.out excludes that path, whatever the entry's type; never less than it says
+    OUT_FORMS = [  # (type, value, [refused (host, path)], [allowed (host, path)])
+        ("wildcard", "https://www.x.com/api/v1/projects/*",
+         [("www.x.com", p) for p in ("/api/v1/projects", "/api/v1/projects/7", "/API/v1/Projects/7", "/api/v1/%70rojects/7",
+                                     "/a/..%2fapi/v1/projects/7", "//api/v1/projects")],
+         [("www.x.com", "/"), ("www.x.com", "/api/v1/users"), ("www.x.com", "/api/v1/projectsx"), ("a.x.com", "/api/v1/projects/7")]),
+        ("wildcard", "www.x.com/forum/users/*.json", [("www.x.com", "/forum/users/a.json"), ("www.x.com", "/forum/users/a")],
+         [("www.x.com", "/forum/t/1")]),
+        ("wildcard", "*/p2p/*", [("a.x.com", "/p2p"), ("a.x.com", "/p2p/1"), ("www.x.com", "/v1/P2P/pay"), ("a.x.com", "/v1/x/..%2fp2p/1")],
+         [("a.x.com", "/"), ("a.x.com", "/p2px/1"), ("a.x.com", "/xp2p/1")]),
+        ("url", "*/p2p/*", [("a.x.com", "/v1/p2p/pay")], [("a.x.com", "/v1")]),
+        ("wildcard", "a.*/p2p/*", [("a.x.com", "/v1/p2p/pay")], [("a.x.com", "/v1"), ("b.x.com", "/p2p/1")]),
+        ("wildcard", "*.a.x.com/adm/*", [("b.a.x.com", "/adm/1"), ("a.x.com", "/adm/1")], [("b.a.x.com", "/"), ("www.x.com", "/adm/1")]),
+        ("wildcard", "www.x.com/api*", [("www.x.com", "/api"), ("www.x.com", "/api-v2/q"), ("www.x.com", "/api/q")], [("www.x.com", "/v/api")]),
+        ("url", "www.x.com/api*", [("www.x.com", "/api-v2/q")], [("www.x.com", "/shop")]),
+        ("wildcard", "wss://www.x.com/live/*", [("www.x.com", "/live/1")], [("www.x.com", "/")]),
+        ("url", "wss://www.x.com/live", [("www.x.com", "/live/1")], [("www.x.com", "/")]),
+        # still the whole host
+        ("wildcard", "www.x.com/*", [("www.x.com", "/"), ("www.x.com", "/a")], [("a.x.com", "/")]),
+        ("wildcard", "www.x.com/*/admin", [("www.x.com", "/"), ("www.x.com", "/a")], [("a.x.com", "/")]),
+        ("wildcard", "www.x.com:8443", [("www.x.com", "/")], [("a.x.com", "/")]),
+        ("wildcard", "*x.com/*", [("www.x.com", "/"), ("a.x.com", "/a")], []),
+    ]
+
+    def test_out_forms(self):
+        for typ, value, refused, allowed in self.OUT_FORMS:
+            p = pol(profile(ins=[{"type": "wildcard", "value": "*.x.com"}], outs=[{"type": typ, "value": value}]))
+            for host, path in refused:
+                self.assertEqual(decide(p, host, path).reason, "out-of-scope", "%s %s: %s%s" % (typ, value, host, path))
+            for host, path in allowed:
+                self.assertTrue(decide(p, host, path).allowed, "%s %s: %s%s" % (typ, value, host, path))
+
+    def test_out_path_on_any_host_names_no_organisation(self):
+        p = pol(profile(ins=[{"type": "wildcard", "value": "*.x.com"}], outs=[{"type": "wildcard", "value": "*/p2p/*"}]))
+        self.assertTrue(p.third_party("cdn.other.test"))
+        self.assertFalse(p.third_party("y.x.com"))
+        over = {"hosts": {"idp.other.test": {"methods": "read"}}}
+        p = pol(dict(profile(ins=[{"type": "wildcard", "value": "*.x.com"}], outs=[{"type": "wildcard", "value": "*/p2p/*"}]), browse=over))
+        self.assertTrue(decide(p, "idp.other.test", "/login").allowed)
+        self.assertEqual(decide(p, "idp.other.test", "/v1/p2p/x").reason, "out-of-scope")
+        p = pol(profile(ins=[{"type": "wildcard", "value": "*.x.com"}], outs=[{"type": "wildcard", "value": "*.acme.*/p/*"}]))
+        self.assertFalse(p.third_party("www.acme.test"))   # a glob that names one still does
+
+    def test_brand_tld_glob_is_the_organisation(self):
+        p = pol(profile(ins=[{"type": "domain", "value": "x.com"}, {"type": "wildcard", "value": "*.dhl"}], outs=[]))
+        self.assertFalse(p.third_party("www.dhl"))
+
+    def test_in_scope_star_never_widens(self):
+        p = pol(profile(ins=[{"type": "url", "value": "x.com/a/**"}, {"type": "url", "value": "x.com/b*"}], outs=[]))
+        for path in ("/a/zz", "/bc"):
+            self.assertEqual(decide(p, "x.com", path).reason, "not-in-scope", path)
+
     def test_named_hosts(self):
         bases, hosts = gp.named_hosts([{"type": "wildcard", "value": "*.x.com"}, {"type": "url", "value": "http://y.com:8080/p/*"},
                                        {"type": "wildcard", "value": "z.com/*"}, {"type": "cidr", "value": "10.0.0.0/8"}])

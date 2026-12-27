@@ -170,10 +170,11 @@ def _path_variants(raw_path):
     return out
 
 
-def path_matches(prefix, raw_path, out=False):
+def path_matches(prefix, raw_path, out=False, anywhere=False):
     """Path-prefix match on segment boundaries: /paper matches /paper and /paper/x, not /paperclip.
     In-scope (out=False): every decoded form must match, case-sensitive, so /paper/%2e%2e/admin
-    does not count as /paper. Out-of-scope (out=True): any form matching, ignoring case, is enough."""
+    does not count as /paper. Out-of-scope (out=True): any form matching, ignoring case, is enough;
+    a prefix ending in '*' (/paper*) also covers /paperclip, and anywhere finds /paper deeper in the path."""
     pre = (prefix or "").split("?", 1)[0]
     if not pre.startswith("/"):
         pre = "/" + pre
@@ -183,8 +184,10 @@ def path_matches(prefix, raw_path, out=False):
     variants = _path_variants(raw_path)
 
     def m(v):
-        a, b = (v.lower(), base.lower()) if out else (v, base)
-        return a == b or a.startswith(b + "/")
+        a, b = v + "/", base[:-1] if out and base.endswith("*") else base + "/"
+        if out:
+            a, b = a.lower(), b.lower()
+        return b in a if anywhere else a.startswith(b)
     return any(m(v) for v in variants) if out else all(m(v) for v in variants)
 
 
@@ -227,7 +230,8 @@ def _parse_url_value(value, out=False):
     """'https://Host:8443/path' or 'host/path' -> (scheme, host, port, path). Host keeps a '*'.
     A path wildcard names a prefix (BE-39): 'x.com/*' is the whole host, 'x.com/api/*' is /api/.
     In scope only a trailing '*' goes (a '*' inside the path stays literal: matches nothing, fails
-    closed); out of scope the path is cut at its first '*' (excludes more, never less)."""
+    closed); out of scope the path is cut at its first '*' (excludes more, never less: 'x.com/api*'
+    keeps the star, so /api-v2 is excluded too)."""
     v = value.strip()
     if "://" not in v:
         v = "//" + v
@@ -240,7 +244,11 @@ def _parse_url_value(value, out=False):
     if "*" not in host:
         host = norm_host(host)
     path = parts.path or ""
-    path = path.split("*", 1)[0] if out else (path[:-1] if path.endswith("*") else path)
+    if out:
+        head, star, _ = path.partition("*")
+        path = head if head.endswith("/") else head + star
+    elif path.endswith("*"):
+        path = path[:-1]
     return parts.scheme.lower(), host, port, path
 
 
@@ -268,8 +276,9 @@ def compile_entry(e, out):
         h = v.lower().rstrip(".")
         if "://" in h or "/" in h or ":" in h:
             scheme, host, port, path = _parse_url_value(v, out)
-            if not out and (port is not None or path.strip("/")):
-                # 'x.com/api/*', '*.x.com:8443': limited to that path/port, like a url entry (BE-39)
+            if path.strip("/") or (port is not None and not out):
+                # 'x.com/api/*', '*.x.com:8443': limited to that path/port, like a url entry (BE-39). Out of
+                # scope only a path limits it (BE-50): a port alone still excludes the whole host
                 return compile_entry({"type": "url", "value": v}, out)
             h = host
         if h.startswith("*.") and "*" not in h[2:] and HOSTNAME_RE.match(h[2:]):
@@ -290,7 +299,7 @@ def compile_entry(e, out):
         scheme, host, port, path = _parse_url_value(v, out)
         if not host:
             raise PolicyError("url scope entry without host %r" % val)
-        if scheme and scheme not in ("http", "https"):
+        if scheme and scheme not in ("http", "https") and not out:   # 'wss://' out: the path is excluded
             return None
         if "*" in host:
             if host.startswith("*.") and "*" not in host[2:]:
@@ -334,12 +343,18 @@ def entry_matches(entry, host, scheme, port, path, out):
             return False
         if entry.port is not None and port is not None and entry.port != port:
             return False
-    return path_matches(entry.path, path, out=out)
+    # a '*' touching the path ('*/p2p/*', 'api.*/p2p/*') may stand for 'host/v1': that path at any depth
+    return path_matches(entry.path, path, out=out, anywhere=out and entry.host.endswith("*"))
 
 
 def entry_whole_host(entry):
     """An out-of-scope entry that excludes the whole host (no path part)."""
     return entry.kind != "url" or not entry.path or entry.path == "/"
+
+
+def entry_any_host(entry):
+    """'*/p2p/*' out of scope: puts no host and no organisation out of scope by itself (BE-50)."""
+    return entry.host == "*" and not entry_whole_host(entry)
 
 
 def approved_additions(overlay):
@@ -582,11 +597,12 @@ class Policy(object):
         # §3.7 "same organisation": every host the scope names, in or out. scope.in is read the way
         # scope.out is, so hostnames under "other" and globs like "*acme*" count too (if unsure, same org).
         self.org_globs, self.org_domains = [], set()
-        for e in [x for x in (compile_entry(e, True) for e in ins) if x is not None] + self.scope_out:
+        for e in ([x for x in (compile_entry(e, True) for e in ins) if x is not None]
+                  + [e for e in self.scope_out if not entry_any_host(e)]):
             base = e.host[2:] if e.host.startswith("*.") else e.host
-            if e.kind == "glob":
+            if e.kind == "glob" or "*" in base:
                 self.org_globs.append(e)
-            elif base and "*" not in base and not is_ip_literal(base):
+            elif base and not is_ip_literal(base):
                 self.org_domains.add(registrable_domain(base))
 
     # -- host level (CONNECT, server connect) -------------------------------------------
@@ -660,7 +676,7 @@ class Policy(object):
         if mode is None:
             return "not-in-scope"
         for e in self.scope_out:
-            if entry_matches_host(e, h, True):
+            if entry_matches_host(e, h, True) and not entry_any_host(e):   # scope_decision checked its path
                 return "out-of-scope"
         if actor != "human":
             return "browse-human-only"
