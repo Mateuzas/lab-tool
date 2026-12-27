@@ -956,6 +956,27 @@ expect "$got" "403 not-in-scope" "rejected: refused again"
 got=$(grep -c '"scope-approved"\|"scope-rejected"' "$WS/programs/test-acme/history.jsonl")
 expect "$got" 2 "approve and reject logged in history.jsonl"
 
+echo "== an exception inside a path exclusion (CONTRACTS §2.3)"
+X=https://app.acme.test/api/v1/projects/alice
+edit_profile '[e.update(description="Public data only.") for e in p["scope"]["out"] if "projects" in e["value"]]'
+CLAUDECODE=1 host/bounty program scope except "$X" --handle test-acme >/dev/null 2>&1; rc=$?
+expect "$rc" 64 "the copilot can't add an exception"
+expect "$(req human -X POST -d x=1 "$X")" "403 out-of-scope" "no exception yet: refused"
+env -u CLAUDECODE host/bounty program scope except "$X" --handle test-acme >/dev/null 2>&1; rc=$?
+expect "$rc" 0 "program scope except"
+for _ in $(seq 1 30); do got=$(req human -X POST -d x=1 "$X"); [ "$got" = "200 " ] && break; sleep 0.5; done
+expect "$got" "200 " "the excepted path is open (autoreload picked browse.json up)"
+expect "$(req claude "$X/p1")" "200 " "and what is below it, for Claude too"
+expect "$(req claude https://app.acme.test/api/v1/projects/bob)" "403 out-of-scope" "another account's path stays refused"
+expect "$(req claude --path-as-is "$X/..%2fbob")" "403 out-of-scope" "encoded ../ out of the exception refused"
+got=$(host/bounty guard status | grep -c "exception: app.acme.test/api/v1/projects/alice ")
+expect "$got" 1 "guard status lists the exception"
+edit_profile '[e.update(description="All of it.") for e in p["scope"]["out"] if "projects" in e["value"]]'
+for _ in $(seq 1 30); do got=$(req claude "$X/p2"); [ "$got" = "403 out-of-scope" ] && break; sleep 0.5; done
+expect "$got" "403 out-of-scope" "the program changed its note: the exclusion is whole again"
+env -u CLAUDECODE host/bounty program scope unexcept "$X" --handle test-acme >/dev/null 2>&1; rc=$?
+expect "$rc" 0 "program scope unexcept"
+
 echo "== (s2) page assets for your browser (CONTRACTS §3.6)"
 A=(-H "Sec-Fetch-Dest: script" -H "Referer: https://app.acme.test/page")
 got=$(req human "${A[@]}" https://shop.other.test/ast-1.js)

@@ -95,8 +95,10 @@ def build_parser():
     pb.add_argument("--json", action="store_true")
     psc = prs.add_parser("scope", help="hosts the program names outside its scope list (text, redirects, calls, "
                                        "recon js): list them; only you approve or reject (CONTRACTS §2.2)")
-    psc.add_argument("action", nargs="?", choices=("suggestions", "approve", "reject"), default="suggestions")
-    psc.add_argument("host", nargs="?", metavar="HOST")
+    psc.add_argument("action", nargs="?", choices=("suggestions", "approve", "reject", "except", "unexcept"),
+                     default="suggestions", help="except/unexcept URL: open one path inside an excluded one whose "
+                                                 "note allows it, or close it again (CONTRACTS §2.3)")
+    psc.add_argument("host", nargs="?", metavar="HOST|URL")
     psc.add_argument("--handle", help="default: the guard's active program")
     psc.add_argument("--json", action="store_true")
     ap = prs.add_parser("apply-state", help="record where your application to a private program stands")
@@ -270,7 +272,9 @@ def cmd_scope(args, ws):
             raise BountyError("usage", "to approve: program scope approve HOST", 64)
         return scope_mod.list_cmd(ws, args.handle, args.json)
     if not args.host:
-        raise BountyError("usage", "give the HOST to %s" % args.action, 64)
+        raise BountyError("usage", "give the HOST or URL to %s" % args.action, 64)
+    if args.action.endswith("except"):
+        return scope_mod.exception(ws, args.host, args.action == "except", args.handle)
     return scope_mod.decide(ws, args.host, args.action == "approve", args.handle)
 
 

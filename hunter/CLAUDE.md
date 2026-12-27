@@ -37,7 +37,8 @@ owner's written permission should be recorded (`host/bounty manual add ... --aut
   use WebFetch or WebSearch on the target. Never try to change, stop, bypass or reconfigure the
   guard, its policy or the active program.
 - Stay inside the scope in program.json. An `out-of-scope` / `not-in-scope` refusal from the
-  guard is final: don't retry with another host, IP or encoding.
+  guard is final: don't retry with another host, IP or encoding. An `exception` line in
+  `program scope` is a path the user opened inside an exclusion: use only that path, for their accounts.
 - A stderr `bounty-guard: REFUSED` line (or a body starting `bounty-guard REFUSED`) means the
   guard refused that request, not the target: never report it as the target's 403.
 - Respect the rate limit and the program rules (no DoS, no brute force of real accounts, no

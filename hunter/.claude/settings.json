@@ -60,6 +60,8 @@
       "Bash(../host/bounty program use:*)",
       "Bash(../host/bounty program scope approve:*)",
       "Bash(../host/bounty program scope reject:*)",
+      "Bash(../host/bounty program scope except:*)",
+      "Bash(../host/bounty program scope unexcept:*)",
       "Bash(../host/bounty manual:*)",
       "Bash(../host/bounty recon map:*)",
       "Bash(../host/bounty recon exposures:*)",

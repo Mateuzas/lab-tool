@@ -249,6 +249,8 @@ def guard_status(as_json=False, out=sys.stdout):
         out.write("identification: %s\n" % ", ".join(
             x for x in [ident.get("request_header") and "header " + ident["request_header"],
                         ident.get("user_agent") and "User-Agent template"] if x))
+    for x in st.get("exceptions") or []:
+        out.write("exception: %s is open inside an exclusion (yours: program scope)\n" % x)
     if st.get("egress_ip") or st.get("egress_error"):
         out.write("egress ip: %s\n" % (st.get("egress_ip") or "unknown (%s)" % st.get("egress_error")))
     if st.get("last_error"):

@@ -424,6 +424,7 @@ def compose(firewall, guard, restarts, pid):
         "automation": pol.get("automation") if pol else None,
         "identification": pol.get("identification") if pol else None,
         "listed_networks": pol.get("listed_networks") if pol else [],
+        "exceptions": pol.get("exceptions") if pol else [],
         "firewall": firewall,                  # locked | broken
         "guard": "up" if alive else guard,     # up | down | starting
         "guard_pid": pid if alive else None,
