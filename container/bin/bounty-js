@@ -22,7 +22,9 @@ remembered until one of its entry scripts changes. --host limits the run to thos
 and keeps the others' last results; --refresh ignores the manifests. On bot-protected hosts, a URL
 it reaches that your browser loaded (200, last 24 h) is taken from the guard's flow store instead of
 requested (staged by `bounty-ac js-flows`: JavaScript and real source maps only, redacted;
-`source: flows`); a 403/429/challenge answer is listed under `blocked`, not `failed`.
+`source: flows`); a 403/429/challenge answer is listed under `blocked`, not `failed`. Hosts you approved for
+your own browsing only (BE-55) are read from those loads alone: nothing is requested, what your browser
+didn't load is listed under `not_loaded`.
 
 Writes js/<host>/<url path> (scripts, chunks, maps, pages), js/<host>/src/ (the rebuilt tree),
 js/report.txt and recon/js.json. Progress on stderr: `bounty: progress: <done>/<total> <url>`.
@@ -216,14 +218,17 @@ class Run(object):
         if url in self.done:
             return None
         self.done.add(url)
-        if not self.allowed(url):
+        ok = self.allowed(url)
+        if not ok and not self.policy.url_readable(url):
             self.skipped.append(url)
             return None
         h, st = self.host(url)
         if self.only and h not in self.only:
             return None
+        if not ok:      # approved for your own browsing (BE-55): your browser's copies only, never a request
+            st.setdefault("not_loaded", [])
         m = self.manifest(h)
-        old = None if self.refresh else m["urls"].get(url)
+        old = None if self.refresh and ok else m["urls"].get(url)
         path = local_path(self.js_dir, url)
         body = on_disk(path, old)
         # sticky: a file first reached as a chunk stays one when recon js's own fetches come back as seeds
@@ -239,6 +244,12 @@ class Run(object):
         staged = _read(self.flows.get(url))
         if staged is not None:      # your browser loaded it: no request, so no bot wall either
             status, data, refused, gerr, rh = 200, staged, None, None, {}
+        elif not ok:
+            if body is None:
+                st["not_loaded"].append(url)
+            else:
+                st["reused"] += 1
+            return body
         elif self.requests >= self.limit:
             return None
         else:
@@ -292,7 +303,7 @@ def run_all(run, seeds):
     queue = [u for u in dict.fromkeys(seeds.get("scripts") or []) if not run.only or run.host(u)[0] in run.only]
     entries, maps, probe = set(queue), [], set()
     # Each script host's start page: its <script type="module"> entries and modulepreload links.
-    for page in dict.fromkeys(urllib.parse.urljoin(u, "/") for u in list(queue)):
+    for page in dict.fromkeys(urllib.parse.urljoin(u, "/") for u in list(queue) if run.allowed(u)):
         body = run.fetch(page, len(queue), entry=True)
         for u in jc.html_scripts(page, body.decode("utf-8", "replace")) if body else []:
             if u not in queue:
@@ -341,6 +352,8 @@ def probe_map(run, script, total):
     if h in run.maps_off or (not run.refresh and run.manifest(h)["no_maps"] and h not in run.changed):
         return False
     m = script.split("?")[0] + ".map"
+    if not run.allowed(script) and m not in run.flows and m not in run.manifest(h)["urls"]:
+        return False    # a guess your browser didn't load either
     body = run.fetch(m, total)
     if body is not None and add_map(run, m, body, script):
         run.misses[h] = 0
@@ -428,6 +441,10 @@ def report(d):
             lines.append("  refused by the guard: %s (%s)" % (r["url"], r["reason"]))
         if st.get("from_flows"):
             lines.append("  %d taken from your browser's loads (guard flow store)" % st["from_flows"])
+        if "not_loaded" in st:
+            lines.append("  approved for your browsing only: read from your browser's loads, nothing requested; "
+                         "%d not loaded by your browser%s" % (len(st["not_loaded"]), " (e.g. %s): use that part of the app in "
+                         "Burp's browser and re-run" % st["not_loaded"][0] if st["not_loaded"] else ""))
         if st.get("blocked"):
             lines.append("  %s: %d (e.g. %s)" % (BLOCKED, len(st["blocked"]), st["blocked"][0]["url"]))
     if d["skipped"]:
@@ -462,7 +479,7 @@ def main(argv):
         return 1
     only = [gp.norm_host(h) for h in args.host]
     for h in only:
-        if policy.host_decision(h) != (None, "target"):
+        if policy.host_decision(h) != (None, "target") and policy.browse_decision(h, "GET", "human"):
             log("usage: --host %s is not in %s's scope" % (_clean(h, 100), handle))
             return 64
     js_dir, recon_dir = os.path.join(WORK, handle, "js"), os.path.join(WORK, handle, "recon")

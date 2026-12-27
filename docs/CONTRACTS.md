@@ -820,6 +820,13 @@ writes it like a fetched file (manifest `"source": "flows"`, host count `"from_f
 the stage when it ends. A target 403/429 or `cf-mitigated: challenge` answer goes to the host's
 `"blocked": [{"url","status","reason":"blocked by the target's bot protection: browse the page in Burp
 and re-run"}]`, not `failed`.
+Browse-only hosts (BE-55, user decision 2026-12-27): `Policy.url_readable` = in scope now, or on a host
+approved with `program browse allow` (§3.5) and not out of scope. Their scripts your browser loaded are
+seeds, are staged by `js-flows` (same filter and redaction) and may be named with `--host`; bounty-js reads
+the staged or saved copy and **never requests anything** there: no start page, chunk, source map or map
+guess (the guard would refuse it anyway, `browse-human-only`). So Claude reads code from a host it may not
+contact. Such a host has `"not_loaded": [url]` (chunks and referenced maps your browser didn't load) in
+`js.json`, and the report says so. Unapproved asset and third-party hosts stay skipped.
 In the list (§10.3) every row has `"js_never_visited": int` (0 without a `recon js`); the app does
 not show it yet (Frontender). The copilot may run `recon js` with a per-run approval
 (hunter/.claude/settings.json `ask`) and uses the vendored `reverse-engineering` skill

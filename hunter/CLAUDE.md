@@ -39,6 +39,8 @@ owner's written permission should be recorded (`host/bounty manual add ... --aut
 - Stay inside the scope in program.json. An `out-of-scope` / `not-in-scope` refusal from the
   guard is final: don't retry with another host, IP or encoding. An `exception` line in
   `program scope` is a path the user opened inside an exclusion: use only that path, for their accounts.
+  A host in the `recon js` report marked "approved for your browsing only" is code to read, not a host to
+  send to: for missing scripts, ask the user to open that part of the app in Burp's browser.
 - A stderr `bounty-guard: REFUSED` line (or a body starting `bounty-guard REFUSED`) means the
   guard refused that request, not the target: never report it as the target's 403.
 - Respect the rate limit and the program rules (no DoS, no brute force of real accounts, no
