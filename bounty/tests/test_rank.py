@@ -128,6 +128,14 @@ class TestFilters(unittest.TestCase):
         self.assertIsNone(res["nobounty"]["excluded"])
         self.assertIsNotNone(res["nobounty"]["total"])
 
+    def test_scope_only_in_text_is_ranked_with_a_flag(self):
+        p = prog("prose", entries=[{"type": "other", "value": "Web app", "tier": "tier-1"}])
+        self.assertEqual(R.score([p], W, NOW)[0]["excluded"], "no-web-scope")
+        p["scope_suggestions"] = [{"host": "api.x.example"}]
+        r = R.score([p, prog("web")], W, NOW)
+        self.assertEqual({x["handle"]: (x["excluded"], x["flags"]) for x in r},
+                         {"prose": (None, ["scope-gap"]), "web": (None, [])})
+
     def test_join_ordering(self):
         progs = [prog("full-low", max_eur=100, min_eur=0, rps=0),
                  prog("join-rich", max_eur=50000, min_eur=1000, detail="needs-join"),

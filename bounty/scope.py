@@ -298,9 +298,19 @@ def review_reason(profile, approval, ins=None, outs=None):
     return None
 
 
+def _profile(ws, handle):
+    """Not load_profile: a program whose scope.in is all prose has nothing the guard can enforce until
+    you approve its first host (BE-49). The guard still refuses to run it before that."""
+    profile = recon.read_profile(ws, handle)
+    if not isinstance(profile.get("scope"), dict):
+        raise BountyError("profile", "%s has no scope (detail: %s); run programs sync after joining"
+                          % (handle, profile.get("detail")), 4)
+    return profile
+
+
 def suggestions(ws, handle, records=None):
     """{"handle", "suggestions": [...], "approved": [... with "review"], "rejected": [...]}."""
-    profile, _policy = recon.load_profile(ws, handle)
+    profile = _profile(ws, handle)
     decided = _load(ws, handle).get("scope") or {}
     sugg = {}
     for s in _found(ws, handle, profile, records):
@@ -370,7 +380,7 @@ def decide(ws, host, approve, handle=None, out=sys.stdout, records=None):
     host_n = gp.norm_host(host or "")
     if not gp.HOSTNAME_RE.match(host_n) or gp.is_ip_literal(host_n):
         raise BountyError("usage", "%r is not a host name" % host, 64)
-    profile, _policy = recon.load_profile(ws, h)
+    profile = _profile(ws, h)
     over = _load(ws, h)
     decided = over.get("scope") if isinstance(over.get("scope"), dict) else {}
     prev = decided.get(host_n) if isinstance(decided.get(host_n), dict) else None
@@ -395,8 +405,12 @@ def decide(ws, host, approve, handle=None, out=sys.stdout, records=None):
                  [{"ts": rec["at"], "kind": "scope-approved" if approve else "scope-rejected",
                    "detail": dict(rec, host=host_n)}])
     if approve:
-        out.write("%s is now in scope for %s as %s (you approved it); the guard picks it up within a few seconds\n"
-                  % (host_n, h, rec["entry"]["value"]))
+        try:
+            recon.load_profile(ws, h)
+            then = "the guard picks it up within a few seconds"
+        except BountyError as e:   # another entry the guard can't read
+            then = "but the guard still refuses the program: " + e.message
+        out.write("%s is now in scope for %s as %s (you approved it); %s\n" % (host_n, h, rec["entry"]["value"], then))
     else:
         out.write("%s rejected for %s%s\n" % (host_n, h, ": no longer in scope" if prev and prev.get("status") == "approved" else ""))
     return 0

@@ -62,7 +62,7 @@ def inputs(p, now):
         "following": bool(p.get("following")),
         "first_seen_at": p.get("first_seen_at"),
         "days_since_first_seen": _days_since(p.get("first_seen_at"), now),
-        "paid_share": None, "surface": None, "web_entries": None,
+        "paid_share": None, "surface": None, "web_entries": None, "text_hosts": None,
         "scope_changed_at": None, "days_since_scope_change": None,
         "safe_harbour": None, "rate_limit_rps": None, "automation": None,
         "intigriti_me": None, "user_agent": None, "request_header": None,
@@ -73,6 +73,7 @@ def inputs(p, now):
             inp["paid_share"] = sum(1 for e in ins if e.get("tier") in PAID_TIERS) / float(len(ins))
         inp["surface"] = sum(SURFACE_WEIGHT.get(e.get("type"), 0.0) for e in ins)
         inp["web_entries"] = sum(1 for e in ins if e.get("type") in WEB_TYPES)
+        inp["text_hosts"] = len(p.get("scope_suggestions") or [])
         inp["scope_changed_at"] = scope.get("changed_at")
         inp["days_since_scope_change"] = _days_since(scope.get("changed_at"), now)
     if rules is not None:
@@ -87,7 +88,7 @@ def exclusion(inp, include_no_bounty=False):
         return "no-bounty"
     if inp["safe_harbour"] is False:
         return "no-safe-harbour"
-    if inp["detail"] == "ok" and not inp["web_entries"]:
+    if inp["detail"] == "ok" and not inp["web_entries"] and not inp["text_hosts"]:
         return "no-web-scope"
     return None
 
@@ -139,6 +140,8 @@ def score(programs, weights, now, include_no_bounty=False, include_join=False):
             flags.append("join")
         elif inp["detail"] != "ok":
             flags.append("detail-" + str(inp["detail"]))
+        elif not inp["web_entries"] and inp["text_hosts"]:
+            flags.append("scope-gap")   # hosts only in its text: approve them first (BE-49)
         if inp["automation"] == "forbidden":
             flags.append("no-auto")
         if inp["request_header"]:

@@ -231,6 +231,37 @@ class Suggestions(unittest.TestCase):
         with self.assertRaises(BountyError):
             scope.decide(self.ws, "search-bff.x.com", True, "test-acme", io.StringIO(), records=[])
 
+    def test_first_approval_when_nothing_in_scope_is_enforceable(self):
+        self.write(prof([{"type": "other", "value": "Web app", "description": "The API is at https://api.x.com/v0."}],
+                        [{"type": "domain", "value": "old.x.com"}]))
+        with self.assertRaises(BountyError):   # the guard keeps refusing the program
+            self.profile()
+        self.assertEqual([s["host"] for s in scope.suggestions(self.ws, "test-acme", records=[])["suggestions"]], ["api.x.com"])
+        for host in ("old.x.com", "random.x.com"):   # out of scope, never suggested
+            with self.assertRaises(BountyError):
+                scope.decide(self.ws, host, True, "test-acme", io.StringIO(), records=[])
+        out = io.StringIO()
+        scope.decide(self.ws, "api.x.com", True, "test-acme", out, records=[])
+        self.assertIn("picks it up", out.getvalue())
+        pol = recon.load_profile(self.ws, "test-acme")[1]   # enforceable now: that host and path, nothing else
+        self.assertIsNone(pol.scope_decision("api.x.com", "https", 443, "/v0/runs")[0])
+        self.assertEqual(pol.scope_decision("api.x.com", "https", 443, "/admin")[0], "not-in-scope")
+        self.assertEqual(pol.host_decision("www.x.com")[0], "not-in-scope")
+
+    def test_approval_says_when_the_guard_still_refuses_the_program(self):
+        self.write(prof([{"type": "other", "value": "API", "description": "API: api.x.com"}],
+                        [{"type": "cidr", "value": "192.0.2.1 - 192.0.2.9"}]))
+        out = io.StringIO()
+        scope.decide(self.ws, "api.x.com", True, "test-acme", out, records=[])
+        self.assertIn("still refuses", out.getvalue())
+        self.assertNotIn("picks it up", out.getvalue())
+
+    def test_program_without_scope_says_join(self):
+        self.write(dict(prof([]), scope=None, detail="needs-join"))
+        with self.assertRaises(BountyError) as e:
+            scope.suggestions(self.ws, "test-acme", records=[])
+        self.assertIn("needs-join", e.exception.message)
+
     def test_copilot_refused(self):
         with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
             with self.assertRaises(BountyError):
