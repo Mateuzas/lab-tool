@@ -86,8 +86,8 @@ def _texts(profile):
 
 def from_text(profile):
     """Hosts named in the program's own text that its scope doesn't cover: [{host, entry, quote,
-    source}], one per host (the first mention; shortcut: a host named with two paths keeps the first,
-    widen by hand in the profile if a program ever needs both)."""
+    source}], one per host: the first mention without a path, else the first (shortcut: a host only
+    named with two paths keeps the first, widen by hand in the profile if a program ever needs both)."""
     gp = _gp()
     ins, outs = _compiled(profile, gp)
     found = {}
@@ -95,12 +95,14 @@ def from_text(profile):
         for sentence in _SENTENCE.split(text):
             for m in _MENTION.finditer(sentence):
                 host = gp.norm_host(m.group(1))
-                if host in found or host.rsplit(".", 1)[-1] in FILE_EXTS or not gp.HOSTNAME_RE.match(host):
+                path = (m.group(3) or "").rstrip(".:!?")
+                limited = path.strip("/*") != "" or m.group(2)
+                if host in found and (limited or found[host]["entry"]["type"] == "domain"):
+                    continue
+                if host.rsplit(".", 1)[-1] in FILE_EXTS or not gp.HOSTNAME_RE.match(host):
                     continue
                 if gp.registrable_domain(host) in NON_TARGETS or _standing(host, ins, outs, gp):
                     continue
-                path = (m.group(3) or "").rstrip(".:!?")
-                limited = path.strip("/*") != "" or m.group(2)
                 value = host + (m.group(2) or "") + (path if path.strip("/*") else "")
                 found[host] = {"host": host, "entry": {"type": "url" if limited else "domain", "value": value},
                                "quote": sentence.strip()[:300], "source": source}
@@ -256,8 +258,7 @@ def _found(ws, handle, profile, records):
     """Every machine-found suggestion, text first (its quote is the best basis); one without a quote
     gets the sentence that names its vendor label, if any."""
     recs = _flow_records(handle) if records is None else records
-    text = profile.get("scope_suggestions")
-    found = ((from_text(profile) if text is None else text) + from_redirects(profile, recs)
+    found = (from_text(profile) + from_redirects(profile, recs)   # fresh, not the sync copy
              + from_calls(profile, recs) + from_js(profile, os.path.join(ws, "work", handle, "js")))
     gp, words = _gp(), vendor_words(profile)
     for s in found:
@@ -388,7 +389,7 @@ def decide(ws, host, approve, handle=None, out=sys.stdout, records=None):
     if approve and _standing(host_n, [], outs, gp) == "out":
         raise BountyError("usage", "%s is out of scope for %s: it can't be approved" % (host_n, h), 64)
     found = None
-    for s in _found(ws, h, dict(profile, scope_suggestions=None), records):   # fresh, not the sync copy
+    for s in _found(ws, h, profile, records):
         found = found or (s if s["host"] == host_n else None)
     if found is None and prev is None:
         raise BountyError("usage", "%s is not a scope suggestion for %s (program scope suggestions)" % (host_n, h), 64)
