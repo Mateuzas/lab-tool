@@ -848,7 +848,7 @@ rec=$(flows test-acme | grep '/as/key"' | tail -1)
 expect "$(jget '(d["actor"], d["as_source"])' <<<"$rec")" "('claude as a', 'key')" "flow log: source key"
 ev=$(docker exec "$C" bounty-evidence --handle test-acme --ids "$(jget 'd["flow_id"]' <<<"$rec")")
 stream=$(asrun --as a -- curl -s -m 20 https://app.acme.test/as/key/stream 2>&1)
-case "$stream" in data:*'[redacted]'*) check ok "an event stream arrives whole and redacted";; *) check bad "an event stream arrives whole and redacted (got: $stream)";; esac
+case "$stream" in *'data: {"ok"'*'[redacted]'*) check ok "an event stream arrives whole and redacted";; *) check bad "an event stream arrives whole and redacted (got: $stream)";; esac
 case "$ev" in *"/as/key"*) check ok "evidence of the key request renders";; *) check bad "evidence of the key request renders";; esac
 expect "$(leaks "$all$(cat "$WS/as.err")$stream$ev$(flows test-acme)$(host/bounty ac status)$(host/bounty ac status --json)")" 0 "the key is in no answer, header, stream, evidence, flow log or status"
 expect "$(host/bounty ac status --json | jget '(d["keys"]["a"]["name"], d["keys"]["a"]["hosts"], d["keys"]["b"])')" "('X-API-Key', ['app.acme.test'], None)" "ac status: header name and hosts"
