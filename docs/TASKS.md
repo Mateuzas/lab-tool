@@ -123,6 +123,8 @@ per approach (`time.jsonl` + `/v1/payouts`) after 3–4 weeks and tune the ranki
 | BE-52 | Architect | `program use` checks the profile with your approved hosts, as the guard loads it: a program whose only enforceable entries are approvals (SimScale) can be activated (completes BE-49) | done |
 | BE-53 | Architect | `program scope except URL`: you open one path inside a path exclusion whose own note allows it (SimScale: your account under `/api/v1/projects/`; user decision 2026-12-27). Human only, strict path matching, closes by itself when the program changes the exclusion or its note (CONTRACTS §2.3) | done |
 | BE-54 | Architect | `host/bounty burp`: passes the installed MCP extension to Burp (own options file, so the guard's proxy settings can't be lost with it), says when an open Burp has no MCP extension, refuses to start while Burp's updater runs, names a leftover Burp Browser | done |
+| BE-55 | Architect | `recon js` also reads scripts your browser already loaded from approved browse-only hosts, out of the guard's store; it never requests those hosts (CONTRACTS §10.7) | done |
+| BE-56 | Architect | `flows export` is human only: it copies raw requests with session values to the Mac, and the copilot's `flows` allow rule covered it | done |
 | FE-11 | Frontender | Approve browse-only hosts from the app: candidates in the refusals panel (`R`), one key to approve (read) or approve for any method (§3.5) | todo |
 | FE-12 | Frontender | Guide screen (`w`, mode bar): the bounty workflow as static, scannable stages 0–7 with keys, copyable commands and what's not built yet | done |
 | BE-21b | Backender | Application state + `apply-state` + auto-accept on access-granted (CONTRACTS §11.1) | done (#31) |

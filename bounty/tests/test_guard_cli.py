@@ -159,6 +159,14 @@ class Recreate(unittest.TestCase):
 
 
 class Flows(unittest.TestCase):
+    def test_export_is_human_only(self):
+        """BE-56: raw flows hold session values; the copilot's `flows` allow rule must not reach them."""
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}), \
+                mock.patch.object(guard, "_docker", side_effect=AssertionError("no docker in this test")), \
+                self.assertRaises(BountyError) as e:
+            guard.flows_export("test-acme", "/nonexistent")
+        self.assertEqual(e.exception.exit_code, 64)
+
     """CONTRACTS §3.7: third-party flows stay in the raw log but out of `flows`."""
 
     def test_third_party_hidden(self):

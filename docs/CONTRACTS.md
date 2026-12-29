@@ -473,7 +473,7 @@ looked up once per guard start via a `recon-source` and logged on every line.
 | `guard start` / `guard stop [--purge]` | start `kali-bounty` (stops `kali-lab`) / remove it (`--purge` also the guard volume) | 0, 5 Docker not running |
 | `guard status [--json]` | `guard.json` via docker exec | 0, 5 |
 | `flows [--handle H] [--tail N] [--json]` | the flow log via docker exec | 0, 5 |
-| `flows export <handle> <dir>` | copy that program's flows (jsonl + mitm) to a Mac folder for report evidence | 0, 5 |
+| `flows export <handle> <dir>` | copy that program's flows (jsonl + mitm, session values included) to a Mac folder; human only (`CLAUDECODE=1`: 64) | 0, 5, 64 |
 | `time start [note] [--handle H]` / `time stop` / `time status` / `time report [--since DAYS] [--json]` | §14 | 0, 64 |
 | `finding new <slug> [--title T] [--handle H]` / `finding list [--handle H] [--json]` / `finding evidence <id> FLOW_ID…` | §7 | 0; evidence 3 guard not running, 64 |
 
@@ -886,7 +886,7 @@ tools from `tools/list` and refuses calls to them, and redacts every `tools/call
 never allow; `ac session` and `ac replay` stay denied.
 Local, traffic-free commands the copilot may run without asking: `program show`, `recon list`,
 `ac status|candidates|results`, `finding list|new|evidence`, `time status`, `guard status`,
-`flows`, `programs list`. Denied: `recon map|exposures|passive`, `ac session|replay`,
+`flows`, `programs list`. Denied: `flows export` (raw session values, BE-56), `recon map|exposures|passive`, `ac session|replay`,
 `programs sync`, `payouts`, `scripts/secrets.sh` (they'd run as the user's tools or need the token).
 Findings are drafted with `finding new` so they carry §7's front matter.
 Skills are vendored in `hunter/.claude/skills/` (sources and cuts in each VENDORED.md) and required by

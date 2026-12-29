@@ -568,7 +568,9 @@ out=$(host/bounty flows --handle test-acme --tail 500 --json | jget 'sum(1 for r
 expect "$out" 1 "host/bounty flows --json reads the flow log via docker exec"
 grep -q "https://" < <(host/bounty flows --handle test-acme --tail 3) && check ok "host/bounty flows (text)" || check bad "host/bounty flows (text)"
 exp="$WS/export"
-host/bounty flows export test-acme "$exp" >/dev/null 2>&1
+CLAUDECODE=1 host/bounty flows --json export test-acme "$exp" >/dev/null 2>&1; rc=$?
+[ "$rc" = 64 ] && [ ! -e "$exp" ] && check ok "flows export refused from the copilot" || check bad "flows export refused from the copilot (rc $rc)"
+env -u CLAUDECODE host/bounty flows export test-acme "$exp" >/dev/null 2>&1
 ls "$exp"/test-acme-flows-*/"$day".jsonl "$exp"/test-acme-flows-*/"$day".mitm >/dev/null 2>&1 \
   && check ok "host/bounty flows export copies .jsonl + .mitm to a Mac folder" || check bad "host/bounty flows export copies .jsonl + .mitm to a Mac folder"
 

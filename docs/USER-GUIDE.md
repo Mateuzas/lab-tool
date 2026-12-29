@@ -154,7 +154,7 @@ is active.
 | `burp` | launch Burp with upstream proxy `127.0.0.1:8081` and the installed MCP extension (Claude reads your history through it, redacted). Says so when Burp is already open, when that Burp has no MCP extension, when the extension isn't installed, or when an old Burp Browser is still open. Exit 5 while Burp is updating itself: try again in a minute. Never quits anything for you |
 | `shell [--handle H]` | login shell as `hunter` in `/bounty/work/<active>`; `--handle` changes only the work dir, never the policy |
 | `flows [--handle H] [--tail N] [--json]` | the flow log (default: active program, last 50) |
-| `flows export H DIR` | copy H's flows (`.jsonl` + `.mitm`) to a Mac folder for report evidence |
+| `flows export H DIR` | copy H's raw flows (`.jsonl` + `.mitm`, your session values included) to a Mac folder; yours to run, not the copilot's |
 
 Inside the shell, tools pick up the proxy and actor header through `bounty-run`; `curl`, httpx,
 katana, ffuf and nuclei get the flags added for them. A tool that ignores the proxy simply can't
