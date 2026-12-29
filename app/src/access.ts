@@ -11,7 +11,8 @@ import type { SyncEvent } from "./programs";
  */
 export type AcSession = { names: string[]; markers: number; set_at: string | null; expired?: boolean };
 type AcFromFlows = { names: string[]; markers: number; from: { ts: string | null; method: string; url: string } | null };
-export type AcStatus = { handle: string | null; a: AcSession | null; b: AcSession | null };
+export type AcKey = { name: string; hosts: string[]; set_at: string | null };
+export type AcStatus = { handle: string | null; a: AcSession | null; b: AcSession | null; keys?: { a: AcKey | null; b: AcKey | null } };
 export type AcCandidate = { flow_id: string; ts: string; method: string; url: string; status: number | null; length: number | null; safe: boolean };
 export type AcVariant = {
   status: number | null; length: number | null; similarity?: number; markers?: number; a_ids?: number;
@@ -70,6 +71,7 @@ export function setupAccess(opts: {
   let note: { text: string; kind: "error" | "blocked" | "confirm" | "ok" } | null = null;
   let clearing: Who | "which" | null = null;
   let pasting: Who | null = null;
+  let keying: Who | "which" | null = null; // the API key dialog (BE-57), or its "which account" question
   let saving = false;
   let asking: Who | null = null;           // the identifier dialog is open for this account
   let fetching: Who | null = null;         // "use latest" is running for this account
@@ -79,10 +81,15 @@ export function setupAccess(opts: {
   const dialog = $("ac-paste");
   const area = $<HTMLTextAreaElement>("ac-headers");
   const marker = $<HTMLInputElement>("ac-marker");
+  const keyDlg = $("ac-key");
+  const keyValue = $<HTMLInputElement>("ac-key-value");
+  const keyHosts = $<HTMLInputElement>("ac-key-hosts");
+  const keyHeader = $<HTMLInputElement>("ac-key-header");
   const identDlg = $("ac-ident");
   const identText = $<HTMLInputElement>("ac-ident-text");
 
   const isOpen = () => !panel.hidden;
+  const has = (who: Who) => !!(status?.[who] || status?.keys?.[who]);
 
   async function load() {
     if (!handle) return;
@@ -134,6 +141,7 @@ export function setupAccess(opts: {
 
   function close() {
     cancelPaste();
+    cancelKey();
     cancelIdent();
     panel.hidden = true;
     delete document.getElementById("programs")!.dataset.lh;
@@ -197,6 +205,50 @@ export function setupAccess(opts: {
     p.textContent = text;
     p.hidden = false;
     area.focus();
+  }
+
+  // ---- An account's API key, for Claude's commands as that account (BE-57) ----
+  function openKey(who: Who) {
+    if (replay || fetching) return;
+    const k = status?.keys?.[who];
+    keying = who;
+    clearing = null;
+    $("ac-key-title").textContent = `Account ${who.toUpperCase()} API key`;
+    keyValue.value = "";
+    keyHosts.value = k?.hosts.join(" ") ?? "";
+    keyHeader.value = k?.name ?? "X-API-Key";
+    $("ac-key-error").hidden = true;
+    keyDlg.hidden = false;
+    draw();
+    keyValue.focus();
+  }
+
+  function cancelKey() {
+    keyValue.value = "";
+    keyDlg.hidden = true;
+    keying = null;
+    if (isOpen()) wrap.focus({ preventScroll: true });
+  }
+
+  async function saveKey() {
+    if (!keying || keying === "which" || saving) return;
+    const who = keying, value = keyValue.value;
+    keyValue.value = "";           // the key leaves the UI now, whatever happens next
+    saving = true;
+    try {
+      const hosts = keyHosts.value.split(/[\s,]+/).filter(Boolean);
+      await invoke("bounty_ac_set_key", { who, header: keyHeader.value.trim(), hosts, value });
+      cancelKey();
+      note = { text: `Account ${who.toUpperCase()}'s API key set for ${hosts.join(", ")}.`, kind: "ok" };
+      void load();
+    } catch (e) {
+      const err = $("ac-key-error");
+      err.textContent = `${String(e).replace(/[.\s]*$/, ".")} Nothing was saved: paste the key again.`;
+      err.hidden = false;
+      keyValue.focus();
+    } finally {
+      saving = false;
+    }
   }
 
   // ---- Use the latest session the guard saw (BE-37) ----
@@ -349,20 +401,23 @@ export function setupAccess(opts: {
     c.dataset.set = String(!!s);
     c.dataset.expired = String(!!s?.expired);
     const body = el("span", "ac-chip-body");
+    const k = status?.keys?.[who];
+    const key = k ? `key for ${k.hosts.join(", ")}` : "";
     if (s) {
       const names = el("span", "ac-names", s.names.join(", ") || "headers");
       names.title = s.names.join(", ");
       body.append(names);
-      const meta = [who === "a" && s.markers ? `${s.markers} marker${s.markers === 1 ? "" : "s"}` : "", hhmm(s.set_at) && `set ${hhmm(s.set_at)}`]
+      const meta = [who === "a" && s.markers ? `${s.markers} marker${s.markers === 1 ? "" : "s"}` : "", hhmm(s.set_at) && `set ${hhmm(s.set_at)}`, key]
         .filter(Boolean).join(", ");
       const m = el("span", "ac-meta", s.expired ? "" : meta);
       if (s.expired) m.append(el("span", "ac-expired", "expired?"), ` ${meta}`);
       if (meta || s.expired) body.append(m);
-    } else body.append(el("span", "ac-meta", loading && !status ? "checking…" : "not set"));
+    } else body.append(el("span", "ac-meta", loading && !status ? "checking…" : key ? `no session, ${key}` : "not set"));
     c.replaceChildren(el("span", "ac-who", who.toUpperCase()), body, kbd(who === "a" ? "1" : "2"));
     c.title = s?.expired
       ? `Account ${who.toUpperCase()}: replays as ${who.toUpperCase()} got 401 or a login page, so the session may have expired. Press ${who} to take the latest one`
       : s ? `Account ${who.toUpperCase()}: press ${who === "a" ? 1 : 2} to replace, c to clear` : `Press ${who === "a" ? 1 : 2} to paste account ${who.toUpperCase()}'s session headers`;
+    if (k) c.title += `. API key (${k.name}) for ${k.hosts.join(", ")}: x to replace`;
     const lb = $<HTMLButtonElement>(`ac-${who}-latest`);
     const busy = fetching === who;
     lb.disabled = !!replay || (!!fetching && !busy);
@@ -403,8 +458,9 @@ export function setupAccess(opts: {
         ? `Replaying ${Math.min(replay.done + 1, replay.total)}/${replay.total} as B and with no session: ${replay.text}`
         : "Starting the replay through the guard…";
       kind = "running";
-    } else if (clearing === "which") { text = "Clear which session? Press 1 for A or 2 for B. Esc keeps them."; kind = "confirm"; }
-    else if (clearing) { text = `Clear account ${clearing.toUpperCase()}'s session? Press y to clear it. Esc keeps it.`; kind = "confirm"; }
+    } else if (clearing === "which") { text = "Clear which account? Press 1 for A or 2 for B. Esc keeps them."; kind = "confirm"; }
+    else if (keying === "which") { text = "API key for which account? Press 1 for A or 2 for B."; kind = "confirm"; }
+    else if (clearing) { text = `Clear account ${clearing.toUpperCase()}'s ${[status?.[clearing] && "session", status?.keys?.[clearing] && "API key"].filter(Boolean).join(" and ")}? Press y to clear. Esc keeps it.`; kind = "confirm"; }
     else if (loadError) { text = loadError; kind = "error"; }
     else if (note) { text = note.text; kind = note.kind; }
     line.textContent = text;
@@ -547,6 +603,10 @@ export function setupAccess(opts: {
       if (e.key === "Escape") { cancelIdent(); return true; }
       return false; // typing; Enter submits the form
     }
+    if (!keyDlg.hidden) {
+      if (e.key === "Escape") { cancelKey(); return true; }
+      return false; // typing; Enter submits the form
+    }
     if (!dialog.hidden) {
       if (e.key === "Escape") { cancelPaste(); return true; }
       if (e.key === "Enter" && (e.target as HTMLElement) === marker) { void savePaste(); return true; }
@@ -560,6 +620,11 @@ export function setupAccess(opts: {
       else { clearing = null; draw(); }
       return true;
     }
+    if (keying) {
+      keying = null;
+      if (e.key === "1" || e.key === "2") openKey(e.key === "1" ? "a" : "b"); else draw();
+      return true;
+    }
     switch (e.key) {
       case "j": case "ArrowDown": move(1); break;
       case "k": case "ArrowUp": move(-1); break;
@@ -571,9 +636,10 @@ export function setupAccess(opts: {
       case "Tab": switchView(); break;
       case "1": openPaste("a"); break;
       case "2": openPaste("b"); break;
+      case "x": if (!replay && !fetching) { keying = "which"; draw(); } break;
       case "a": case "b": useLatest(e.key); break;
       case "A": case "B": useLatest(e.key === "A" ? "a" : "b", true); break;
-      case "c": if (!replay && (status?.a || status?.b)) { clearing = status?.a && status?.b ? "which" : status?.a ? "a" : "b"; draw(); } break;
+      case "c": if (!replay && (has("a") || has("b"))) { clearing = has("a") && has("b") ? "which" : has("a") ? "a" : "b"; draw(); } break;
       case "r": note = null; void load(); break;
       case "Escape": if (note) { note = null; draw(); } else close(); break;
       case "v": close(); break;
@@ -592,6 +658,9 @@ export function setupAccess(opts: {
   $("ac-b-latest").addEventListener("click", (e) => useLatest("b", (e as MouseEvent).shiftKey));
   $("ac-ident-cancel").addEventListener("click", cancelIdent);
   $("ac-ident-form").addEventListener("submit", (e) => { e.preventDefault(); submitIdent(); });
+  $("ac-key-cancel").addEventListener("click", cancelKey);
+  $("ac-key-form").addEventListener("submit", (e) => { e.preventDefault(); void saveKey(); });
+  $("ac-key-instead").addEventListener("click", () => { const who = pasting; cancelPaste(); if (who) openKey(who); });
   $("ac-cancel").addEventListener("click", cancelPaste);
   $("ac-paste-form").addEventListener("submit", (e) => { e.preventDefault(); void savePaste(); });
   area.addEventListener("keydown", (e) => {

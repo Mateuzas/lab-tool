@@ -242,6 +242,7 @@ function scopeDecide(host: string) {
 // (a replay stays mid-progress) | expired (B's replays got 401: B is expired?). Header values never
 // reach the mock's state: only names are kept.
 const acMode = new URLSearchParams(location.search).get("ac") ?? "set";
+let acKeys: Record<string, { name: string; hosts: string[]; set_at: string } | null> = { a: null, b: null };
 let acSessions: Record<string, { names: string[]; markers: number; set_at: string; expired?: boolean } | null> = acMode === "empty" ? { a: null, b: null } : {
   a: { names: ["Cookie", "X-Csrf-Token"], markers: 1, set_at: iso(42) },
   b: { names: ["Cookie", "X-Csrf-Token"], markers: 0, set_at: iso(38), expired: acMode === "expired" },
@@ -371,7 +372,7 @@ async function bountyRefresh(channel: { id: number }) {
     if (cmd.startsWith("bounty_ac_") && !(guard.running && guard.program)) {
       throw guard.running ? "Pick a program first." : "Start the guard first.";
     }
-    if (cmd === "bounty_ac_status") { await sleep(40); return { handle: guard.program, ...acSessions }; }
+    if (cmd === "bounty_ac_status") { await sleep(40); return { handle: guard.program, ...acSessions, keys: acKeys }; }
     if (cmd === "bounty_ac_candidates") { await sleep(80); return AC_CANDS; }
     if (cmd === "bounty_ac_results") { await sleep(60); return acResults; }
     if (cmd === "bounty_ac_set_session") {
@@ -389,7 +390,15 @@ async function bountyRefresh(channel: { id: number }) {
       acSessions = { ...acSessions, [a.who]: { names, markers: a.who === "a" ? 1 : 0, set_at: iso(0) } };
       return { names, markers: a.who === "a" ? 1 : 0, from: { ts: iso(1), method: "GET", url: "https://www.dropbox.com/2/users/get_current_account" } };
     }
-    if (cmd === "bounty_ac_clear_session") { acSessions = { ...acSessions, [args.who]: null }; return null; }
+    if (cmd === "bounty_ac_set_key") {
+      const a = args as unknown as { who: "a" | "b"; header: string; hosts: string[]; value: string };
+      await sleep(120);
+      const bad = a.hosts.find((h) => !/(^|\.)dropbox\.com$/.test(h));
+      if (bad) throw `${bad} is not a host in the program's approved scope (exact names, like api.example.com)`;
+      acKeys = { ...acKeys, [a.who]: { name: a.header, hosts: a.hosts, set_at: iso(0) } };
+      return null;
+    }
+    if (cmd === "bounty_ac_clear_session") { acSessions = { ...acSessions, [args.who]: null }; acKeys = { ...acKeys, [args.who]: null }; return null; }
     if (cmd === "bounty_ac_replay") return acReplay(args as unknown as { ids: string[]; unsafeIds: string[]; onEvent: { id: number } });
     if (cmd === "bounty_findings") { await sleep(60); const h = (args as Record<string, string | null>).handle; return findings.filter((f) => !h || f.program === h); }
     if (cmd === "bounty_time_report") { await sleep(50); return timeReport(Number((args as unknown as { sinceDays: number }).sinceDays)); }

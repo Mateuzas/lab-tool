@@ -6,14 +6,18 @@
                                 session of the account whose answer shows <text> (any method; JWT
                                 subs, newer tokens merged with its cookies: as as-grant, BE-44); <text>
                                 may be the user id (JWT sub); its resolved subs are stored (BE-45)
-  session-clear --who a|b
+  session-clear --who a|b       forgets the account's API key too
+  key-set --who a|b             stdin: {"name", "value", "hosts": [...]}: an API key bounty-run --as sends
+                                on exactly these in-scope hosts instead of the session (BE-57)
+  key-clear --who a|b
   as-grant --who a|b --id ID --pid PID [--write] [--host H]   for bounty-run --as (BE-43, BE-44): the
                                 session of the newest human requests for that account (as session-set
                                 --from-flows, following refreshed JWTs by sub, requests to H first),
                                 else the stored one, in a grant only root and the guard read, with the
                                 unexpired tokens of its renewal answers (BE-45); prints {"who", "source",
-                                "ts", "from": {header name: {"host", "ts"[, "renewed"]}}}, never a value
-  status                        JSON: per account header names, marker count, set_at (never values)
+                                "ts", "from": {header name: {"host", "ts"[, "renewed"]}}, "key": {"name", "hosts"}}, never a value
+  status                        JSON: per account header names, marker count, set_at; "keys": header
+                                name, hosts, set_at (never values)
   candidates [--since H] [--limit N]   JSON rows of A's replayable flows
   replay --ids ID,... [--unsafe ID,...]   B + no-session replays through the guard as tool:ac-check
   js-flows [--since H]          stage the scripts/source maps your browser loaded (200) for recon js in
@@ -93,6 +97,17 @@ def load_session(handle, who):
     return load_json(sess_path(handle, who))
 
 
+def save_session(handle, who, rec):
+    """Into the root-only tmpfs; `who` is a, b, or a.key / b.key for the account's API key."""
+    os.makedirs(os.path.join(SESS, handle), mode=0o700, exist_ok=True)
+    os.chmod(SESS, 0o700)
+    p = sess_path(handle, who)
+    fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(dict(rec, set_at=now()), f)
+    os.replace(p + ".tmp", p)
+
+
 def account_session(handle, who, ident, stored, since_hours, near=None, mine=None, subs=()):
     """BE-44: ac.as_session over your flows for one account -> ((session, {name: flow}) or None,
     the flows). The other account is told apart by its subs (its identifier, else the ones stored
@@ -140,13 +155,7 @@ def cmd_session_set(a):
             headers = ac.parse_session(data.get("headers") or "")
     except (ValueError, AttributeError, ac.SessionError) as e:
         raise Usage(str(e))
-    os.makedirs(os.path.join(SESS, a.handle), mode=0o700, exist_ok=True)
-    os.chmod(SESS, 0o700)
-    p = sess_path(a.handle, a.who)
-    fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump({"headers": headers, "markers": markers, "set_at": now(), "identify": ident, "subs": subs}, f)
-    os.replace(p + ".tmp", p)
+    save_session(a.handle, a.who, {"headers": headers, "markers": markers, "identify": ident, "subs": subs})
     out = {"who": a.who, "names": [n for n, _ in headers], "markers": len(markers)}
     if source:
         out["from"] = source
@@ -154,10 +163,23 @@ def cmd_session_set(a):
     return 0
 
 
+def cmd_key_set(a):
+    policy = gp.Policy(gp.read_profile(os.path.join(PROGRAMS, a.handle)), "check", None, a.handle)
+    try:
+        d = json.loads(sys.stdin.read())
+        key = ac.parse_key(d["name"].strip(), d["value"].strip(), [gp.norm_host(h) for h in d["hosts"]],
+                           lambda h: policy.host_decision(h) == (None, "target"))
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise Usage(str(e) if isinstance(e, ac.SessionError) else "bad input")
+    save_session(a.handle, a.who + ".key", key)
+    print(json.dumps({"who": a.who, "name": key["name"], "hosts": key["hosts"]}))
+    return 0
+
+
 def cmd_as_grant(a):
     """BE-43: the grant the guard injects from for one bounty-run --as run (its id and pid).
     Grants of runs that are gone are removed first."""
-    s = load_session(a.handle, a.who) or {}
+    s, key = load_session(a.handle, a.who) or {}, load_session(a.handle, a.who + ".key")
     host = gp.norm_host(a.host or "")
     near = None
     if host:   # BE-44: the command's one target host; anything else: no preference
@@ -195,17 +217,19 @@ def cmd_as_grant(a):
     os.fchown(fd, 0, gid)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump({"who": a.who, "write": a.write, "pid": a.pid, "handle": a.handle, "headers": headers,
-                   "source": source, "subs": subs, "bearer_hosts": hosts, "tokens": toks}, f)
+                   "source": source, "subs": subs, "bearer_hosts": hosts, "tokens": toks, "key": key}, f)
     os.replace(p + ".tmp", p)
-    print(json.dumps({"who": a.who, "source": source, "ts": ts, "from": src}))
+    print(json.dumps({"who": a.who, "source": source, "ts": ts, "from": src,
+                      "key": key and {"name": key["name"], "hosts": key["hosts"]}}))
     return 0
 
 
-def cmd_session_clear(a):
-    try:
-        os.unlink(sess_path(a.handle, a.who))
-    except FileNotFoundError:
-        pass
+def cmd_clear(a):
+    for who in ([a.who] if a.cmd == "session-clear" else []) + [a.who + ".key"]:
+        try:
+            os.unlink(sess_path(a.handle, who))
+        except FileNotFoundError:
+            pass
     return 0
 
 
@@ -215,6 +239,8 @@ def cmd_status(a):
         s = load_session(a.handle, who)
         out[who] = None if not s else {"names": [n for n, _ in s["headers"]], "markers": len(s.get("markers") or []),
                                        "set_at": s.get("set_at")}
+    keys = {who: load_session(a.handle, who + ".key") for who in ("a", "b")}
+    out["keys"] = {who: k and {n: k[n] for n in ("name", "hosts", "set_at")} for who, k in keys.items()}
     print(json.dumps(out))
     return 0
 
@@ -445,10 +471,10 @@ def cmd_replay(a):
 def main(argv):
     p = argparse.ArgumentParser(prog="bounty-ac")
     sub = p.add_subparsers(dest="cmd")
-    for name in ("session-set", "session-clear", "status", "candidates", "replay", "js-flows", "as-grant"):
+    for name in ("session-set", "session-clear", "key-set", "key-clear", "status", "candidates", "replay", "js-flows", "as-grant"):
         s = sub.add_parser(name)
         s.add_argument("--handle", required=True)
-        if name.startswith(("session", "as-")):
+        if name.startswith(("session", "key", "as-")):
             s.add_argument("--who", choices=("a", "b"), required=True)
         if name == "as-grant":
             s.add_argument("--id", required=True)
@@ -476,7 +502,7 @@ def main(argv):
     if a.cmd == "as-grant" and not gp.as_marker("as:%s:%s" % (a.who, a.id)):
         log("usage: bad grant id")
         return 64
-    fn = {"session-set": cmd_session_set, "session-clear": cmd_session_clear, "status": cmd_status,
+    fn = {"session-set": cmd_session_set, "session-clear": cmd_clear, "key-set": cmd_key_set, "key-clear": cmd_clear, "status": cmd_status,
           "candidates": cmd_candidates, "replay": cmd_replay, "js-flows": cmd_js_flows,
           "as-grant": cmd_as_grant}[a.cmd]
     try:

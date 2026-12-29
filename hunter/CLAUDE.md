@@ -55,6 +55,9 @@ owner's written permission should be recorded (`host/bounty manual add ... --aut
   data). Only GET/HEAD/OPTIONS go through; add `--write` (`--as a --write --`) only when the
   user asked for that state-changing test.
   `REFUSED (as-no-session)` means the user must browse as that account in Burp first.
+  If the user set an API key for the account (`../host/bounty ac status` lists its header and hosts), the
+  same command sends that key alone on those hosts: no extra option, never ask for the key itself. MCP
+  calls are POSTs, so they need `--write` even to read.
 
 ## What you do
 - Map the app from flows and Burp history: endpoints, parameters, auth model, object IDs.

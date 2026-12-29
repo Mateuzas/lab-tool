@@ -11,7 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "host"))
 import burp_redact_mcp as br  # noqa: E402
-import redact_core as rc  # noqa: E402  (on the path via burp_redact_mcp)
+import ac_core  # noqa: E402  (both on the path via burp_redact_mcp)
+import redact_core as rc  # noqa: E402
 
 FAKE_JWT = ".".join(['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiJ0ZXN0In0', 'c2lnbmF0dXJl'])  # assembled at runtime so secret scanners don't flag the fixture
 REQUEST = ("GET /api/me?id=42&access_token=SECRET1&lang=en HTTP/1.1\r\nHost: app.example.test\r\n"
@@ -29,6 +30,16 @@ class Scrub(unittest.TestCase):
         for leak in (val, "t0k", FAKE_JWT):
             self.assertNotIn(leak, out)
         self.assertIn('"note": "you are [redacted]"', out)
+
+    def test_encoded_forms(self):
+        val = "k/" + "v" * 12
+        self.assertNotIn("v" * 12, rc.scrub("%s k%%2F%s k\\/%s" % (val, val[2:], val[2:]), [val]))
+
+    def test_api_key_header_names_are_hidden(self):
+        """Every header name `ac key` accepts (BE-57) is one the redaction knows."""
+        for name in ("X-API-Key", "x-api-key", "X-Auth-Token", "X-Token", "X-My-Session"):
+            self.assertTrue(ac_core.KEY_HEADER.fullmatch(name), name)
+            self.assertNotIn("v3ry", rc.scrub("%s: v3ry-secret" % name))
 
     def test_short_values_left(self):
         self.assertEqual(rc.scrub("dark mode", ["dark"]), "dark mode")

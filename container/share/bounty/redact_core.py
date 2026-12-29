@@ -3,6 +3,7 @@ fallback (bounty-ac js-flows, BE-42) and the guard's bounty-run --as answers (BE
 
 import json
 import re
+from urllib.parse import quote
 
 R = "[redacted]"
 _HEADER = re.compile(
@@ -79,7 +80,8 @@ def redact(text):
 
 def scrub(text, values=()):
     """An answer to a bounty-run --as request (BE-43): every injected session value (8+ chars, so
-    short ones don't mangle the text) replaced, then the usual redaction."""
-    for v in sorted({v for v in values if len(v) >= 8}, key=len, reverse=True):
+    short ones don't mangle the text), also URL-encoded or with JSON's \\/, replaced, then the usual redaction."""
+    forms = {f for v in values if len(v) >= 8 for f in (v, quote(v, safe=""), v.replace("/", "\\/"))}
+    for v in sorted(forms, key=len, reverse=True):
         text = text.replace(v, R)
     return redact(text)

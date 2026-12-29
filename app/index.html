@@ -310,7 +310,7 @@
         <p class="ac-note" id="ac-note" hidden>Confirm CHECK rows by hand in Burp before reporting.</p>
         <footer class="lh-foot">
           <span><kbd>j</kbd><kbd>k</kbd> move</span><span><kbd>Space</kbd> pick</span><span><kbd>!</kbd> allow changes data</span>
-          <span><kbd>↵</kbd> replay</span><span><kbd>Tab</kbd> results</span><span><kbd>a</kbd><kbd>b</kbd> latest session A, B</span><span><kbd>1</kbd><kbd>2</kbd> paste A, B</span>
+          <span><kbd>↵</kbd> replay</span><span><kbd>Tab</kbd> results</span><span><kbd>a</kbd><kbd>b</kbd> latest session A, B</span><span><kbd>1</kbd><kbd>2</kbd> paste A, B</span><span><kbd>x</kbd> API key</span>
           <span><kbd>c</kbd> clear</span><span><kbd>r</kbd> reload</span><span><kbd>Esc</kbd> close</span>
         </footer>
         <div class="ac-paste" id="ac-paste" hidden>
@@ -329,8 +329,33 @@
             <p class="ac-paste-error" id="ac-paste-error" role="alert" hidden></p>
             <p class="ac-paste-note">Only Cookie, Authorization and X-…-Token headers are kept. Kept in the guard container's memory only, until it restarts. Never written to disk or shown again.</p>
             <div class="ac-paste-actions">
+              <button type="button" id="ac-key-instead">Set an API key</button>
               <button type="button" id="ac-cancel">Cancel <kbd>Esc</kbd></button>
               <button type="submit" class="primary" id="ac-save">Save <kbd>⌘↵</kbd></button>
+            </div>
+          </form>
+        </div>
+        <div class="ac-paste" id="ac-key" hidden>
+          <form class="ac-paste-card" id="ac-key-form" role="dialog" aria-modal="true" aria-labelledby="ac-key-title" autocomplete="off">
+            <h3 id="ac-key-title"></h3>
+            <p class="ac-paste-lead">For commands Claude runs as this account. On these hosts the guard sends the key instead of the session, and hides it from Claude.</p>
+            <label class="ac-field">
+              <span>Key</span>
+              <input id="ac-key-value" type="password" autocomplete="off" spellcheck="false" />
+            </label>
+            <label class="ac-field">
+              <span>Exact hosts, in the program's approved scope</span>
+              <input id="ac-key-hosts" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="api.example.com mcp.example.com" />
+            </label>
+            <label class="ac-field">
+              <span>Header</span>
+              <input id="ac-key-header" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+            </label>
+            <p class="ac-paste-error" id="ac-key-error" role="alert" hidden></p>
+            <p class="ac-paste-note">Use a key made for testing and delete it when you're done. Kept in the guard container's memory only, until it restarts.</p>
+            <div class="ac-paste-actions">
+              <button type="button" id="ac-key-cancel">Cancel <kbd>Esc</kbd></button>
+              <button type="submit" class="primary" id="ac-key-save">Save key <kbd>↵</kbd></button>
             </div>
           </form>
         </div>

@@ -39,6 +39,7 @@ its stored `ac session`; it prints where each header came from (names, hosts, ti
 guard re-picks Authorization per request from the account's unexpired renewal answers (`Authorization
 ← renewed token via <host> <time>`), so runs longer than a token's life keep working. The values stay in root and the guard: never in argv, env, files
 hunter reads or the output; the guard redacts the answers. Only GET/HEAD/OPTIONS unless --write.
+On the hosts of the account's API key (BE-57, `ac key`) the guard sends that key alone instead.
 Flow-log actor `claude as a` (`claude as a write`). The grant ends with this run.
 Exit: the command's own code (128+N if killed by signal N); 6 refused; 64 usage.
 """
@@ -303,12 +304,15 @@ def as_grant(who, write, gid, host):
         sys.stderr.write(r.stderr)   # bounty-ac's messages never hold a value
         sys.exit(r.returncode)
     src = json.loads(r.stdout or "{}")
+    if src.get("key"):
+        sys.stderr.write("bounty-run: as account %s: its API key (%s) alone on %s\n"
+                         % (who.upper(), src["key"]["name"], ", ".join(src["key"]["hosts"])))
     if src.get("source"):
         what = {"browser": "your newest request as %s" % who.upper(), "stored": "its stored ac session"}[src["source"]]
         names = ", ".join("%s \u2190 %s%s %s" % (n, "renewed token via " if f.get("renewed") else "", f.get("host"), (f.get("ts") or "")[11:19] + "Z")
                           for n, f in sorted((src.get("from") or {}).items()))
         sys.stderr.write("bounty-run: as account %s: session from %s (%s)\n" % (who.upper(), what, names or src.get("ts")))
-    else:
+    elif not src.get("key"):
         sys.stderr.write("bounty-run: no session for account %s: browse as %s in Burp first\n" % (who.upper(), who.upper()))
 
 

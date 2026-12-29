@@ -1029,6 +1029,7 @@ tr.join .total .tbar {
 .ac-paste-error { margin: 0; color: var(--stop); }
 .ac-paste-error[hidden] { display: none; }
 .ac-paste-actions { display: flex; justify-content: flex-end; gap: 8px; }
+#ac-key-instead { margin-right: auto; }
 .ac-paste-actions button { display: inline-flex; align-items: center; gap: 8px; }
 .ac-paste-actions .primary kbd { background: transparent; color: inherit; border-color: color-mix(in srgb, currentColor 50%, transparent); }
 

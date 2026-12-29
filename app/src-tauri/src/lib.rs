@@ -275,6 +275,12 @@ async fn bounty_ac_set_session(who: String, headers: String, markers: Vec<String
     tauri::async_runtime::spawn_blocking(move || bounty::ac_set_session(&who, headers, &markers)).await.map_err(|e| e.to_string())?
 }
 
+/// Set account A's or B's API key for these exact hosts (BE-57): `value` goes only to the CLI's stdin.
+#[tauri::command]
+async fn bounty_ac_set_key(who: String, header: String, hosts: Vec<String>, value: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || bounty::ac_set_key(&who, &header, &hosts, value)).await.map_err(|e| e.to_string())?
+}
+
 /// Take A's or B's session from the newest request whose answer shows `identify` (BE-37).
 #[tauri::command]
 async fn bounty_ac_session_from_flows(who: String, identify: String) -> Result<bounty::AcSetFromFlows, String> {
@@ -364,7 +370,7 @@ pub fn run() {
             bounty_guard_status, bounty_use, bounty_guard_stop, bounty_open_burp, bounty_alert_state,
             bounty_set_application, bounty_manual_list, bounty_open_shell, bounty_open_hunter,
             bounty_recon_list, bounty_scope_suggestions, bounty_scope_decide, bounty_recon_map, bounty_recon_exposures, bounty_recon_stop,
-            bounty_ac_status, bounty_ac_set_session, bounty_ac_session_from_flows, bounty_ac_clear_session, bounty_ac_candidates,
+            bounty_ac_status, bounty_ac_set_session, bounty_ac_set_key, bounty_ac_session_from_flows, bounty_ac_clear_session, bounty_ac_candidates,
             bounty_ac_replay, bounty_ac_results,
             bounty_findings, bounty_finding_new, bounty_finding_open,
             bounty_time_status, bounty_time_start, bounty_time_stop, bounty_time_report

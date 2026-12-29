@@ -397,6 +397,19 @@ different users (JWT subs) …: use a more specific identifier … or its user i
 resolved subs are stored with the session (`subs`) and used when the identifier no longer shows in
 the window; rule (d) above is unchanged.
 
+**API key (BE-57, user decision 2026-12-29).** An API that wants its key in a header the browser never
+sends (`X-API-Key`; an MCP server taking the same key): one optional key per account, set by you with
+`ac key` (§13.1) with its header name and exact hosts. `as-grant` puts it in the run's grant; for a
+request to one of those hosts, over https, in scope (`category` target), the guard sends **the key
+alone** (no stored or browser session, no renewed token), decided per request, so a redirect to another
+host gets the session as before, never the key. All rules above hold: `as-write`, `as-upgrade`, one
+account's key never for the other, never without `--as`; on its other hosts an account with only a key is
+`as-no-session`. The answer is redacted like a session's, the value also in URL-encoded and JSON-escaped
+(`\/`) form, for every injected value. `text/event-stream` is buffered whole and redacted like any
+answer (MCP is JSON-RPC over POST, so its reads need `--write` too). Flow log `as_source: key`; bounty-run
+prints `its API key (X-API-Key) alone on api.x.com`. A key lives until you revoke it, unlike a session:
+use one made for testing.
+
 ## 4. Ranking (ADR 007)
 
 `host/bounty programs rank [--json] [--top N] [--explain <handle>] [--include-no-bounty] [--include-join]`
@@ -455,7 +468,7 @@ verification failure, server_connect refusal) also has `"error": "<text>"` and
 
 `actor` comes from the `X-Bounty-Actor` request header, which `bounty-run` sets and the guard
 **strips** before forwarding. `bounty-run --as` requests (§3.8) are `claude as a|b` (`claude as a
-write` with `--write`) with `"as_source": "browser|stored|renewed"`; no header value is ever logged. Requests without it are `human` (Burp, the terminal). `egress_ip` is
+write` with `--write`) with `"as_source": "browser|stored|renewed|key"`; no header value is ever logged. Requests without it are `human` (Burp, the terminal). `egress_ip` is
 looked up once per guard start via a `recon-source` and logged on every line.
 
 ## 6. CLI: `host/bounty`
@@ -883,7 +896,7 @@ tools from `tools/list` and refuses calls to them, and redacts every `tools/call
 (credential headers → `Name: [redacted]`, token-ish query/form/JSON values → `[redacted]`, JWTs →
 `[redacted-jwt]`). Non-text content, unexpected shapes and other result types are withheld as errors.
 `bounty-run --actor claude --as a|b [--write] -- <cmd>` (§3.8) is **ask** (approved per command),
-never allow; `ac session` and `ac replay` stay denied.
+never allow; `ac session`, `ac key` and `ac replay` stay denied.
 Local, traffic-free commands the copilot may run without asking: `program show`, `recon list`,
 `ac status|candidates|results`, `finding list|new|evidence`, `time status`, `guard status`,
 `flows`, `programs list`. Denied: `recon map|exposures|passive`, `ac session|replay`,
@@ -925,7 +938,15 @@ headers** are kept: `Cookie` (all merged into one), `Authorization`, `X-Csrf-Tok
 and any `X-…-Token`; everything else (Host, hop-by-hop, content headers, the URL, other lines) is
 dropped silently. Exit 64 "no session headers found …" only when nothing session-like is left.
 `--marker` is text only A's data contains (A's email, user id); stored the same way.
-`ac session a|b --clear` removes one. A container restart clears all sessions.
+`ac session a|b --clear` removes one, its API key too. A container restart clears all sessions and keys.
+
+`host/bounty ac key a|b --host HOST [--host …] [--header NAME]` stores the account's API key for §3.8
+(BE-57) the same way (`<a|b>.key.json`): the value from **stdin** (typed unseen in a terminal), one line of
+8 to 4096 printable characters without spaces. Every HOST is an exact name the active program's approved
+scope covers (no wildcard or URL). NAME is `X-API-Key` (default), `X-…-Token` or `X-…-Session`: the names
+`redact_core` hides everywhere (answers, evidence, Burp's history for the copilot). Anything else: exit 64,
+never quoting the value. `--clear` removes only the key. Denied to the copilot, like `ac session`. Replay
+(§13.3) doesn't use it.
 
 **From the flows (BE-37).** `ac session a|b --from-flows --identify TEXT [--marker …] [--json]`:
 the helper reads the guard's flow log and `.mitm` flows of the active program (last 24 h, the same
@@ -941,7 +962,8 @@ Output (`--json`): `{"who","names","markers","from":{"ts","method","url"},"handl
 in §13.2; never a value. `ac session` (both forms) is denied to the copilot (hunter settings).
 
 `host/bounty ac status [--json]` prints per account the header **names**, the number of markers,
-when it was set and, for B, `expired` (bool, §13.3); never a value.
+when it was set and, for B, `expired` (bool, §13.3); never a value. `keys` in the JSON:
+`{"a": {"name","hosts","set_at"}|null, "b": …}`.
 
 ### 13.2 Candidates
 `host/bounty ac candidates [--since HOURS (24)] [--limit N (50)] [--json]` (guard's active program):
@@ -1008,7 +1030,8 @@ text form shows `rows=N` after a counted variant's verdict and a note when any i
 ### 13.4 App (FE-9)
 | Command | Runs | Returns |
 |---|---|---|
-| `bounty_ac_status()` | `ac status --json` | `{handle, a: {names, markers, set_at, expired?}\|null, b: …\|null}` |
+| `bounty_ac_status()` | `ac status --json` | `{handle, a: {names, markers, set_at, expired?}\|null, b: …\|null, keys: {a: {name, hosts, set_at}\|null, b: …\|null}}` |
+| `bounty_ac_set_key(who, header, hosts, value)` | `ac key <who> --header=… --host=…` with `value` written to the CLI's **stdin** (BE-57) | `()` |
 | `bounty_ac_set_session(who, headers, markers)` | `ac session <who> [--marker m]…` with `headers` written to the CLI's **stdin** | `()` |
 | `bounty_ac_session_from_flows(who, identify)` | `ac session <who> --from-flows --identify=<text> --json` (`identify` trimmed, 4–200 chars, one line, checked in Rust) | `{names, markers, from: {ts, method, url} \| null}` |
 | `bounty_ac_clear_session(who)` | `ac session <who> --clear` | `()` |
@@ -1034,7 +1057,9 @@ and account (never the session); later presses use it directly; Shift-`A`/`B` ch
 reopens the dialog with the CLI's message. `1`/`2` open a paste dialog for A/B (header lines, a
 "Copy as cURL" or a raw request; one marker field for A only; Save/Cancel; the textarea is cleared on
 save or cancel); `c` clears a session after a confirm (`1`/`2` picks which when both are set;
-not Shift-`1`, which is `!` on most layouts). Candidates (last 24 h): `j/k`
+not Shift-`1`, which is `!` on most layouts), and the account's API key with it. `x`, then `1`/`2`, opens the
+API key dialog (also "Set an API key" in the paste dialog): key (hidden as typed, cleared on save or
+cancel), exact hosts, header; the chip then says "key for <hosts>". Candidates (last 24 h): `j/k`
 move, Space picks; a row whose method isn't safe shows "changes data" and needs `!` on it to be
 replayed (`--unsafe`); `Enter` replays the picked rows with a progress line. `Tab` switches to
 Results: CHECK (`likely-broken-access`) first, then `public`, then `none`, with "Confirm CHECK rows

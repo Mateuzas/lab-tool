@@ -241,6 +241,31 @@ class AsSession(unittest.TestCase):
         self.assertEqual(got, ["Bearer abc.def", "abc.def", "sid=xyz; theme=dark", "xyz", "dark"])
 
 
+class ApiKey(unittest.TestCase):
+    """BE-57: an account's API key, only on the hosts you name."""
+    KEY = "k" * 12
+
+    def parse(self, name="X-API-Key", value=KEY, hosts=("api.acme.test",)):
+        return core.parse_key(name, value, list(hosts), lambda h: h.endswith(".acme.test"))
+
+    def test_parse(self):
+        self.assertEqual(self.parse(hosts=("b.acme.test", "a.acme.test", "a.acme.test")),
+                         {"name": "X-API-Key", "value": self.KEY, "hosts": ["a.acme.test", "b.acme.test"]})
+        for bad in ({"name": "Cookie"}, {"name": "X-Custom"}, {"name": "X-Api-Key\r\nHost"}, {"value": "short"},
+                    {"value": "X-API-Key: " + self.KEY}, {"value": self.KEY + "\r\nX: y"}, {"value": self.KEY + "\u00e9"},
+                    {"hosts": ()}, {"hosts": ("other.test",)}, {"hosts": ("*.acme.test",)}, {"hosts": ("https://api.acme.test",)}):
+            with self.assertRaises(core.SessionError) as e:
+                self.parse(**bad)
+            self.assertNotIn(self.KEY, str(e.exception))
+
+    def test_only_its_hosts_over_https(self):
+        g = {"key": self.parse()}
+        self.assertEqual(core.grant_key(g, "api.acme.test", "https"), [["X-API-Key", self.KEY]])
+        for grant, host, scheme in ((g, "www.acme.test", "https"), (g, "x.api.acme.test", "https"), (g, "api.acme.test", "http"),
+                                    ({"key": None}, "api.acme.test", "https"), (None, "api.acme.test", "https")):
+            self.assertIsNone(core.grant_key(grant, host, scheme))
+
+
 def _tok(sub, iat, exp, sid=None):
     """A fake unsigned JWT with iat/exp (and sid), built at runtime (secret scanners)."""
     enc = lambda o: core.base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")
@@ -586,6 +611,19 @@ class MacSide(unittest.TestCase):
         self.assertIn("SECRETVALUE1234567", stdin)
         self.assertNotIn("SECRETVALUE", out.getvalue())
         self.assertIn("Cookie", out.getvalue())
+
+    def test_api_key_only_on_stdin(self):
+        calls = []
+
+        def fake(args, check=False, capture=True, env=None, input_text=None):
+            calls.append((args, input_text))
+            return 0, '{"who": "a", "name": "X-API-Key", "hosts": ["api.acme.test"]}', ""
+        r, p = self._active()
+        with r, p, mock.patch.object(ac.guard, "_docker", side_effect=fake):
+            out = io.StringIO()
+            ac.key(self.ws, "a", hosts=["api.acme.test"], stdin=io.StringIO("SECRETVALUE1234567\n"), out=out)
+        self.assertNotIn("SECRETVALUE", " ".join(calls[0][0]) + out.getvalue())
+        self.assertIn("SECRETVALUE1234567", calls[0][1])
 
     def _active(self):
         return (mock.patch.object(ac.guard, "running", return_value=True),

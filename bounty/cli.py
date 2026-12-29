@@ -180,7 +180,12 @@ def build_parser():
     se.add_argument("--json", action="store_true")
     se.add_argument("--marker", action="append", metavar="TEXT",
                     help="text only account A's data contains (its email, user id); repeatable")
-    se.add_argument("--clear", action="store_true", help="forget this account's session")
+    se.add_argument("--clear", action="store_true", help="forget this account's session and API key")
+    ky = acs.add_parser("key", help="an API key that Claude's --as commands send on exactly the hosts you name (on stdin)")
+    ky.add_argument("who", choices=("a", "b"))
+    ky.add_argument("--host", action="append", default=[], metavar="HOST", help="an exact host in the approved scope; repeatable")
+    ky.add_argument("--header", default="X-API-Key", metavar="NAME", help="default X-API-Key; or X-...-Token, X-...-Session")
+    ky.add_argument("--clear", action="store_true", help="forget only the key")
     ast = acs.add_parser("status", help="which sessions are set (header names only)")
     ast.add_argument("--json", action="store_true")
     ca = acs.add_parser("candidates", help="requests made as account A that can be replayed")
@@ -469,6 +474,7 @@ def main(argv=None):
         ("finding", "evidence"): lambda a, w: findings_mod.evidence(w, a.id, a.flow_ids),
         ("ac", "session"): lambda a, w: ac_mod.session(w, a.who, a.marker, a.clear, from_flows=a.from_flows,
                                                     identify=a.identify, as_json=a.json),
+        ("ac", "key"): lambda a, w: ac_mod.key(w, a.who, a.header, a.host, a.clear),
         ("ac", "status"): lambda a, w: ac_mod.status(w, a.json),
         ("ac", "candidates"): lambda a, w: ac_mod.candidates(w, a.since, a.limit, a.json),
         ("ac", "replay"): lambda a, w: ac_mod.replay(w, a.ids, a.unsafe),
