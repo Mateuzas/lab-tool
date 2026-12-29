@@ -213,7 +213,11 @@ def flows(handle=None, tail=50, as_json=False, out=sys.stdout):
 
 
 def flows_export(handle, dest, out=sys.stdout):
-    """docker cp of one program's flows (jsonl + mitm) into <dest>/<handle>-flows-<UTC ts>/."""
+    """docker cp of one program's flows (jsonl + mitm) into <dest>/<handle>-flows-<UTC ts>/. Human only:
+    the .mitm files hold your session values unredacted (BE-56)."""
+    if os.environ.get("CLAUDECODE") == "1":
+        raise BountyError("usage", "flows export copies raw requests with your session values: run it yourself, "
+                                   "not from the copilot (finding evidence redacts them)", 64)
     cfg = _cfg()
     if not exists(cfg["container"]):
         raise BountyError("guard", "%s does not exist (host/bounty guard start)" % cfg["container"], 5)

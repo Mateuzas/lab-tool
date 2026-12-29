@@ -57,6 +57,7 @@
       "Bash(docker exec -u:*)",
       "Bash(docker run:*)",
       "Bash(../host/bounty guard stop:*)",
+      "Bash(../host/bounty flows export:*)",
       "Bash(../host/bounty program use:*)",
       "Bash(../host/bounty program scope approve:*)",
       "Bash(../host/bounty program scope reject:*)",
