@@ -828,6 +828,46 @@ got="$(cat "$WS/long.out")$(docker exec "$T" sh -c 'grep "\"/as/me" /tmp/request
 expect "$got" "200 200 ['$R1', '$R2']" "(i) two requests across a renewal: each with the newest token then"
 printf 'Cookie: sid=%s\n' "$SB" | host/bounty ac session b >/dev/null 2>&1
 
+echo "== (q3) an account's API key for --as: its hosts only, alone, never shown (BE-57)"
+KA="k/$(python3 -c 'import secrets; print(secrets.token_hex(16))')"   # the / shows up escaped in echoes
+keyset() { printf '%s\n' "$KA" | host/bounty ac key "$@" 2>&1; }
+leaks() { grep -c -e "${KA#k/}" <<<"$1"; }
+sent() { docker exec "$T" sh -c 'grep "\"/as/key" /tmp/requests.log | tail -1' | jget '(d["headers"]["Host"], d["headers"].get("X-API-Key"), "Cookie" in d["headers"] or "Authorization" in d["headers"])'; }
+printf 'Cookie: sid=%s\n' "$SA" | host/bounty ac session a >/dev/null 2>&1
+for bad in community.acme.test unrelated.test '*.acme.test' https://app.acme.test; do
+  out=$(keyset a --host "$bad"); rc=$?
+  expect "$rc $(leaks "$out")" "64 0" "ac key refused for $bad, without showing the key"
+done
+out=$(keyset a --host app.acme.test --header X-Custom); rc=$?
+expect "$rc $(leaks "$out")" "64 0" "ac key refused for a header name that isn't redacted everywhere"
+out=$(keyset a --host APP.acme.test); rc=$?
+expect "$rc $out" "0 account A's API key set for test-acme: X-API-Key on app.acme.test" "ac key set, value not shown"
+all=$(asrun --as a -- curl -s -i -m 20 -w '\n%{http_code}' https://app.acme.test/as/key 2>"$WS/as.err")
+expect "$(tail -1 <<<"$all") $(sent)" "200 ('app.acme.test', '$KA', False)" "--as a on its host: the key alone, no cookies"
+grep -q "its API key (X-API-Key) alone on app.acme.test" "$WS/as.err" && check ok "bounty-run says where the key goes" || check bad "bounty-run says where the key goes ($(cat "$WS/as.err"))"
+sleep 1
+rec=$(flows test-acme | grep '/as/key"' | tail -1)
+expect "$(jget '(d["actor"], d["as_source"])' <<<"$rec")" "('claude as a', 'key')" "flow log: source key"
+ev=$(docker exec "$C" bounty-evidence --handle test-acme --ids "$(jget 'd["flow_id"]' <<<"$rec")")
+stream=$(asrun --as a -- curl -s -m 20 https://app.acme.test/as/key/stream 2>&1)
+case "$stream" in *'data: {"ok"'*'[redacted]'*) check ok "an event stream arrives whole and redacted";; *) check bad "an event stream arrives whole and redacted (got: $stream)";; esac
+case "$ev" in *"/as/key"*) check ok "evidence of the key request renders";; *) check bad "evidence of the key request renders";; esac
+expect "$(leaks "$all$(cat "$WS/as.err")$stream$ev$(flows test-acme)$(host/bounty ac status)$(host/bounty ac status --json)")" 0 "the key is in no answer, header, stream, evidence, flow log or status"
+expect "$(host/bounty ac status --json | jget '(d["keys"]["a"]["name"], d["keys"]["a"]["hosts"], d["keys"]["b"])')" "('X-API-Key', ['app.acme.test'], None)" "ac status: header name and hosts"
+got=$(asrun --as a -- curl -s -L -m 20 -o /dev/null -w '%{http_code}' https://app.acme.test/as/key/away 2>/dev/null)
+expect "$got $(sent)" "401 ('js2.acme.test', None, True)" "a redirect to another in-scope host gets the session, not the key"
+expect "$(req claude https://app.acme.test/as/key) $(sent)" "401  ('app.acme.test', None, False)" "no key without --as"
+expect "$(asrun --as b -- curl -s -m 20 -o /dev/null -w '%{http_code}' https://app.acme.test/as/key 2>/dev/null) $(sent)" "401 ('app.acme.test', None, True)" "A's key never goes out as B"
+expect "$(asrun --as a -- curl -s -m 20 -o /dev/null -X POST -d x=1 -w '%{http_code}' https://app.acme.test/as/key 2>/dev/null)" 403 "POST with the key needs --write"
+expect "$(asrun --as a --write -- curl -s -m 20 -o /dev/null -X POST -d x=1 -w '%{http_code}' https://app.acme.test/as/key 2>/dev/null)" 200 "POST with the key and --write passes"
+host/bounty ac session a --clear >/dev/null 2>&1
+expect "$(as_root sh -c 'ls /dev/shm/bounty-ac/test-acme' | tr '\n' ' ')" "b.json " "clearing the session forgets the key too"
+keyset a --host app.acme.test >/dev/null
+got="$(asrun --as a -- curl -s -m 20 -o /dev/null -w '%{http_code}' https://app.acme.test/as/key 2>/dev/null) $(asrun --as a -- curl -s -m 20 https://js2.acme.test/as/key 2>/dev/null | head -1 | cut -c1-37)"
+expect "$got" "200 bounty-guard REFUSED (as-no-session):" "a key without a session works on its host only"
+host/bounty ac key a --clear >/dev/null 2>&1
+expect "$(asrun --as a -- curl -s -m 20 -o /dev/null -w '%{http_code}' https://app.acme.test/as/key 2>/dev/null)" 403 "ac key --clear forgets it"
+
 echo "== (r) curated exposure checks on mapped live hosts (CONTRACTS §10.6)"
 use test-acme
 before=$(flows test-acme | wc -l)

@@ -3,7 +3,9 @@
   ac session a|b [--marker T]... [--clear] [--json]   pasted headers / cURL / raw request on stdin
                                              -> the container's tmpfs
   ac session a|b --from-flows --identify T   the newest request of yours whose answer shows T
-  ac status [--json]                         which sessions are set (names only)
+  ac key a|b --host H... [--header NAME]     an API key (stdin, or typed unseen) that Claude's --as
+                                             commands send on exactly these hosts (BE-57); --clear
+  ac status [--json]                         which sessions and keys are set (names only)
   ac candidates [--since H] [--limit N] [--json]
   ac replay ID... [--unsafe ID]...           B + no-session replays through the guard
   ac results [--json]
@@ -12,6 +14,7 @@ Everything runs for the guard's active program. Session values travel only on st
 `docker exec -i`), are kept in the container's tmpfs and are never printed or written to disk.
 """
 
+import getpass
 import json
 import os
 import subprocess
@@ -53,7 +56,7 @@ def session(ws, who, markers=None, clear=False, stdin=None, out=sys.stdout, from
     cfg, handle = _active(ws)
     if clear:
         _helper(cfg, handle, "session-clear", ["--who", who])
-        out.write("cleared account %s for %s\n" % (who.upper(), handle))
+        out.write("cleared account %s for %s (session and API key)\n" % (who.upper(), handle))
         return 0
     if from_flows:   # the identifier travels on stdin too: it stays out of the container's ps
         payload = json.dumps({"identify": identify.strip(), "markers": list(markers or [])})
@@ -73,6 +76,21 @@ def session(ws, who, markers=None, clear=False, stdin=None, out=sys.stdout, from
         who.upper(), handle, ", ".join(res.get("names") or []),
         (", %d marker(s)" % res["markers"]) if res.get("markers") else "",
         (" (from %s %s at %s)" % (src.get("method"), src.get("url"), src.get("ts"))) if src else ""))
+    return 0
+
+
+def key(ws, who, header="X-API-Key", hosts=(), clear=False, stdin=None, out=sys.stdout):
+    cfg, handle = _active(ws)
+    if clear:
+        _helper(cfg, handle, "key-clear", ["--who", who])
+        out.write("cleared account %s's API key for %s\n" % (who.upper(), handle))
+        return 0
+    stdin = stdin if stdin is not None else sys.stdin
+    value = getpass.getpass("account %s's API key (not shown): " % who.upper()) \
+        if hasattr(stdin, "isatty") and stdin.isatty() else stdin.read()
+    res = json.loads(_helper(cfg, handle, "key-set", ["--who", who],
+                             stdin_text=json.dumps({"name": header, "value": value, "hosts": list(hosts)})))
+    out.write("account %s's API key set for %s: %s on %s\n" % (who.upper(), handle, res["name"], ", ".join(res["hosts"])))
     return 0
 
 
@@ -101,6 +119,9 @@ def status(ws, as_json=False, out=sys.stdout):
         out.write("account %s: %s\n" % (who.upper(), "not set" if not s else "%s (%d marker(s), set %s)%s" % (
             ", ".join(s["names"]), s["markers"], s["set_at"],
             "  expired? replays as %s get 401 or a login page: set it again" % who.upper() if s.get("expired") else "")))
+        k = (st.get("keys") or {}).get(who)
+        if k:
+            out.write("account %s API key: %s on %s (set %s)\n" % (who.upper(), k["name"], ", ".join(k["hosts"]), k["set_at"]))
     return 0
 
 

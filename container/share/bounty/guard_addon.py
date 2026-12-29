@@ -318,8 +318,9 @@ class BountyGuard(object):
         if not d.allowed:
             detail = self.policy_error if (d.reason == "no-profile" and self.policy_error) else ""
             return self._refuse(flow, meta, d.reason, detail)
+        key = ac.grant_key(grant, d.host, req.scheme)   # BE-57: on its hosts the API key is the whole session
         if mark:
-            reason = gp.as_decision(grant, req.method, "upgrade" in req.headers)
+            reason = gp.as_decision(dict(grant, headers=key) if key else grant, req.method, "upgrade" in req.headers)
             if reason:
                 who = mark[0].upper()
                 return self._refuse(flow, meta, reason, text="no session for account %s: browse as %s in Burp first"
@@ -360,15 +361,15 @@ class BountyGuard(object):
             self.asset_hosts = {h: t for h, t in self.asset_hosts.items() if t > mono}
             self.asset_hosts[d.host] = mono + ASSET_TTL
         if grant and d.category == "target":
-            sess = grant["headers"]
+            sess = key or grant["headers"]
             # BE-45: re-picked per request, so a run longer than a token's life follows the browser's renewals.
-            tok = ac.pick_token(grant.get("tokens", []) + [t for t in self.renewed if t["handle"] == policy.handle],
-                                set(grant.get("subs") or ()), d.host, grant.get("bearer_hosts"), time.time(), gp.registrable_domain)
+            tok = None if key else ac.pick_token(grant.get("tokens", []) + [t for t in self.renewed if t["handle"] == policy.handle],
+                                                 set(grant.get("subs") or ()), d.host, grant.get("bearer_hosts"), time.time(), gp.registrable_domain)
             if tok:
                 sess = [p for p in sess if p[0].lower() != "authorization"] + [["Authorization", "Bearer " + tok["jwt"]]]
             for name, value in sess:
                 req.headers[name] = value   # replaces the command's own header of that name, never merged
-            meta["as_values"], meta["as_source"] = ac.session_values(sess), "renewed" if tok else grant.get("source")
+            meta["as_values"], meta["as_source"] = ac.session_values(sess), "key" if key else "renewed" if tok else grant.get("source")
         if d.category == "target":
             for name, value in policy.ident.headers(req.headers.get("User-Agent")).items():
                 req.headers[name] = value   # replaces any existing header of that name
@@ -493,7 +494,7 @@ class BountyGuard(object):
         if meta.get("guard_error"):
             rec["guard_error"] = meta["guard_error"]
         if meta.get("as_source"):
-            rec["as_source"] = meta["as_source"]   # BE-43: browser | stored, never a value
+            rec["as_source"] = meta["as_source"]   # BE-43: browser | stored | renewed | key, never a value
         drop = rec["reason"] if rec["reason"] == "rate-limited" else meta.get("guard_error")
         if drop and rec["actor"] == "human":
             self.drops[drop] = self.drops.get(drop, 0) + 1

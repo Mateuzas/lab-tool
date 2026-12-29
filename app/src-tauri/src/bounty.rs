@@ -779,6 +779,23 @@ pub struct AcSetFromFlows {
     pub from: Option<AcSource>,
 }
 
+/// An account's API key for Claude's `--as` commands (BE-57): header name and hosts, never the value.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AcKey {
+    pub name: String,
+    pub hosts: Vec<String>,
+    #[serde(default)]
+    pub set_at: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct AcKeys {
+    #[serde(default)]
+    pub a: Option<AcKey>,
+    #[serde(default)]
+    pub b: Option<AcKey>,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct AcStatus {
     #[serde(default)]
@@ -787,6 +804,8 @@ pub struct AcStatus {
     pub a: Option<AcSession>,
     #[serde(default)]
     pub b: Option<AcSession>,
+    #[serde(default)]
+    pub keys: AcKeys,
 }
 
 /// One row of `ac candidates --json` (CONTRACTS §13.2).
@@ -971,6 +990,26 @@ pub fn ac_set_session(who: &str, headers: String, markers: &[String]) -> Result<
         text.push(b'\n');
     }
     let res = ac_run(&args, Some(&text), "ac session");
+    text.fill(0);
+    res.map(|_| ())
+}
+
+/// `bounty_ac_set_key` (BE-57): the key goes only to the CLI's stdin; the CLI checks name, value and hosts.
+pub fn ac_set_key(who: &str, header: &str, hosts: &[String], value: String) -> Result<(), String> {
+    if !ac_who_ok(who) {
+        return Err("The account is a or b.".into());
+    }
+    if value.trim().is_empty() {
+        return Err("Paste the key.".into());
+    }
+    if hosts.is_empty() || std::iter::once(header).chain(hosts.iter().map(String::as_str))
+        .any(|t| t.is_empty() || t.len() > 253 || t.chars().any(char::is_control)) {
+        return Err("Name the header and at least one exact host, like api.example.com.".into());
+    }
+    let mut args: Vec<String> = vec!["ac".into(), "key".into(), who.into(), format!("--header={header}")];
+    args.extend(hosts.iter().map(|h| format!("--host={h}")));
+    let mut text = value.into_bytes();
+    let res = ac_run(&args, Some(&text), "ac key");
     text.fill(0);
     res.map(|_| ())
 }
@@ -1523,6 +1562,10 @@ mod tests {
         assert!(ac_set_session("b", "Cookie: s=1".into(), &["a@x.test".into()]).is_err());
         assert!(ac_set_session("a", "x".repeat(AC_MAX_HEADERS + 1), &[]).is_err());
         assert!(ac_clear_session("ab").is_err());
+        assert!(ac_set_key("c", "X-API-Key", &["a.test".into()], "k".into()).is_err());
+        assert!(ac_set_key("a", "X-API-Key", &["a.test".into()], " \n".into()).is_err());
+        assert!(ac_set_key("a", "X-API-Key", &[], "k".into()).is_err());
+        assert!(ac_set_key("a", "X-API-Key", &["a.test\n".into()], "k".into()).is_err());
         assert!(ac_session_from_flows("c", "alice@a.test").is_err());
         assert!(ac_session_from_flows("a", " ab ").is_err());
         assert!(ac_candidates(0.0).is_err());

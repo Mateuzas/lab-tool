@@ -424,6 +424,32 @@ def as_session(flows, ident, stored, others=(), near=None, other_subs=(), stored
     return ([[n, v] for n, v, _ in got.values()], {n: f for n, _, f in got.values()}) if got else None
 
 
+KEY_HEADER = re.compile(r"x-(api-key|[\w-]*(token|session))", re.I | re.A)   # only names redact_core hides everywhere
+_KEY_HOST = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
+_KEY_VALUE = re.compile(r"[\x21-\x7e]{8,4096}")      # 8: redact_core.scrub leaves shorter values alone
+
+
+def parse_key(name, value, hosts, in_scope):
+    """A test account's API key (BE-57) -> {"name", "value", "hosts"}. `hosts` are normalised names,
+    in_scope(host) says whether the program covers one. SessionError messages never hold the value."""
+    if not KEY_HEADER.fullmatch(name):
+        raise SessionError("the header must be X-API-Key, X-...-Token or X-...-Session: those are hidden everywhere")
+    if not _KEY_VALUE.fullmatch(value):
+        raise SessionError("give only the key itself: one line, 8 to 4096 characters, no spaces")
+    if not hosts:
+        raise SessionError("name the exact hosts the key is for")
+    for h in hosts:
+        if not _KEY_HOST.fullmatch(h) or not in_scope(h):
+            raise SessionError("%s is not a host in the program's approved scope (exact names, like api.example.com)" % h[:253])
+    return {"name": name, "value": value, "hosts": sorted(set(hosts))}
+
+
+def grant_key(grant, host, scheme):
+    """The account's API key as the whole session of this request: only on its exact hosts, over https."""
+    k = (grant or {}).get("key")
+    return [[k["name"], k["value"]]] if k and scheme == "https" and host in k["hosts"] else None
+
+
 def session_values(session):
     """Every value an injected session could be echoed as: whole header values, an Authorization's
     credential without its scheme, each cookie's value."""

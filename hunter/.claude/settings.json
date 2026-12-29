@@ -68,6 +68,7 @@
       "Bash(../host/bounty recon exposures:*)",
       "Bash(../host/bounty recon passive:*)",
       "Bash(../host/bounty ac session:*)",
+      "Bash(../host/bounty ac key:*)",
       "Bash(../host/bounty ac replay:*)",
       "Bash(../host/bounty programs sync:*)",
       "Bash(../host/bounty payouts:*)",

@@ -213,7 +213,8 @@ host/bounty ac results
 
 | Command | Does |
 |---|---|
-| `ac session a\|b [--marker TEXT]... [--clear]` | set (from stdin) or forget an account's session; markers are text only A's data contains |
+| `ac session a\|b [--marker TEXT]... [--clear]` | set (from stdin) or forget an account's session (`--clear`: its API key too); markers are text only A's data contains |
+| `ac key a\|b --host HOST... [--header NAME] [--clear]` | an API key (asked for, or on stdin; header `X-API-Key` unless you say otherwise) that Claude's `--as` commands send on exactly these hosts instead of the session; Claude can't see it. Make one for testing in your normal browser, not Burp's (its page would be in the history Claude reads), and delete it afterwards |
 | `ac session a\|b --from-flows --identify TEXT` | take the session from your newest request (last 24 h) whose answer shows TEXT (or TEXT = the user id); never another account's session; both accounts in one browser work (each email resolves to its own user), TEXT matching both is refused |
 | `docker exec kali-bounty bounty-run --actor claude --as a\|b [--write] -- curl …` | Claude's request as A or B (you approve each): the guard adds that account's session from your newest request as it in Burp (else the stored one) and redacts the answer; GET/HEAD/OPTIONS only unless `--write`. Short-lived tokens (Clerk, ~60 s) come from your browser's token renewals, per request, so keep that account's tab open |
 | `ac status [--json]` | which sessions are set |

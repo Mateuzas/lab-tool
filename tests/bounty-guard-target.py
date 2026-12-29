@@ -16,6 +16,7 @@ import ssl
 import sys
 import threading
 import time
+import urllib.parse
 
 CERT, KEY, LOG = sys.argv[1], sys.argv[2], sys.argv[3]
 lock = threading.Lock()
@@ -144,6 +145,17 @@ def as_answer(path, auth, cookie=""):
     return 200, json.dumps(body).encode(), {"Set-Cookie": "echo=%s; HttpOnly" % tok}
 
 
+def key_answer(path, key):
+    """BE-57 (`ac key`): needs an X-API-Key and echoes it plain, URL-encoded and with JSON's \\/, as JSON or
+    an event stream; /as/key/away redirects to another in-scope host."""
+    if path == "/as/key/away":
+        return 302, b"", {"Location": "https://js2.acme.test/as/key"}
+    if not key:
+        return 401, b'{"error":"api key"}', {}
+    body = json.dumps({"ok": 1, "sent": key, "url": urllib.parse.quote(key, safe="")}).replace("k/", "k\\/") + " " + key
+    return 200, ("data: %s\n\n" % body if path.endswith("/stream") else body).encode(), {"X-Echo": key}
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -181,14 +193,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = EXPOSED[self.path]
             ctype = "text/plain"
         elif self.path.startswith(("/ac/", "/rest/v1/", "/as/")):
-            if self.path.startswith("/as/"):
+            if self.path.startswith("/as/key"):
+                status, body, extra = key_answer(self.path, self.headers.get("X-API-Key"))
+            elif self.path.startswith("/as/"):
                 status, body, extra = as_answer(self.path, self.headers.get("Authorization") or "", self.headers.get("Cookie") or "")
             elif self.path.startswith("/ac/"):
                 status, body = ac_answer(self.command, self.path, self.headers.get("Cookie") or "")
             else:
                 status, body, extra = rest_answer(self.command, self.path, self.headers.get("Cookie") or "",
                                                   self.headers.get("Prefer") or "")
-            ctype = "application/json"
+            ctype = "text/event-stream" if self.path.endswith("/stream") else "application/json"
             with lock, open(LOG, "a") as f:     # so the test can see which session each replay carried
                 f.write(json.dumps({"method": self.command, "path": self.path, "auth": self.headers.get_all("Authorization"),
                                     "headers": {k: v for k, v in self.headers.items()}}) + "\n")
