@@ -5,6 +5,7 @@ import { setupLookHere } from "./lookhere";
 import { setupAccess } from "./access";
 import { setupFindings } from "./findings";
 import { setupTimer } from "./timer";
+import { describePage, setupPage, type PageState } from "./page";
 
 /**
  * Bug bounty's Programs screen (FE-2). Shows the cached ranking at once, refreshes in the
@@ -24,6 +25,7 @@ export type RankedProgram = {
   flags: string[];
   excluded: string | null;
   application?: { state: string; ts: string } | null; // CONTRACTS §11.1
+  page?: PageState | null; // CONTRACTS §2.4, without its text
   [k: string]: unknown; // e.g. industry, if the backend adds it
 };
 /** A target the owner authorised outside Intigriti (CONTRACTS §11.3). */
@@ -204,6 +206,15 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     nameOf: (h) => ranking?.programs.find((p) => p.handle === h)?.name || manual.find((m) => m.handle === h)?.name || h,
     timer: () => void timer.toggle(),
     hunter: () => void guard.hunter(),
+    onClose: () => { wrap.focus({ preventScroll: true }); },
+  });
+  const page = setupPage({
+    nameOf: (h) => ranking?.programs.find((p) => p.handle === h)?.name || h,
+    onSaved: (h, s) => {
+      const p = ranking?.programs.find((x) => x.handle === h);
+      if (p) p.page = s;
+      markActive();
+    },
     onClose: () => { wrap.focus({ preventScroll: true }); },
   });
   const openAccess = () => { if (guard.gate("the access check")) access.open(); };
@@ -480,14 +491,26 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     for (const [h, tr] of rows) {
       const is = h === on;
       tr.classList.toggle("active", is);
-      const name = tr.querySelector(".name")!;
+      const name = tr.querySelector<HTMLElement>(".name")!;
       name.querySelector(".pg-live")?.remove();
       if (is) {
         const tag = el("span", "pg-live", "guard");
         tag.title = "Loaded in the scope guard";
         name.querySelector(".handle")!.after(tag);
       }
+      pageTag(name, ranking?.programs.find((p) => p.handle === h)?.page, is);
     }
+  }
+
+  /** Saved program pages, and the active program when its page isn't saved. */
+  function pageTag(name: HTMLElement, s: PageState | null | undefined, active: boolean) {
+    name.querySelector(".pg-page")?.remove();
+    if (!s || !(s.saved_at || active)) return;
+    const gap = !s.saved_at || s.outdated || s.missing.length > 0;
+    const tag = el("span", "pg-page", !s.saved_at ? "no page" : s.outdated ? "old page" : gap ? "part page" : "page");
+    tag.classList.toggle("gap", gap);
+    tag.title = `Program page: ${describePage(s)} Press p to ${s.saved_at ? "see or replace it" : "paste it"}.`;
+    name.append(tag);
   }
 
   function select(handle: string) {
@@ -696,6 +719,7 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     if (look.isOpen()) { if (look.key(e)) e.preventDefault(); return; }
     if (access.isOpen()) { if (access.key(e)) e.preventDefault(); return; }
     if (findings.isOpen()) { if (findings.key(e)) e.preventDefault(); return; }
+    if (page.isOpen()) { if (page.key(e)) e.preventDefault(); return; }
     if (t === filterBox) {
       if (e.key === "Escape") { e.preventDefault(); if (filterBox.value) { filterBox.value = ""; filter = ""; render(); } else filterBox.blur(); }
       else if (e.key === "ArrowDown") { e.preventDefault(); move(1); }
@@ -729,6 +753,7 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
       case "h": void guard.hunter(); break;
       case "v": openAccess(); break;
       case "f": if (selected) findings.open(selected); break;
+      case "p": if (ranking?.programs.some((x) => x.handle === selected)) page.open(selected!); break;
       case "T": void timer.toggle(); break;
       case "g": void guard.stop(); break;
       case "a": void cycleApplication(); break;

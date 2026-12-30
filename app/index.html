@@ -422,11 +422,27 @@
         <p class="pg-keys" aria-label="Keyboard shortcuts">
           <span><kbd>/</kbd> filter</span><span><kbd>j</kbd><kbd>k</kbd> move</span><span><kbd>↵</kbd> or <kbd>o</kbd> open</span>
           <span><kbd>r</kbd> refresh</span><span><kbd>c</kbd> changes</span><span><kbd>x</kbd> excluded</span><span><kbd>J</kbd> join</span>
-          <span><kbd>u</kbd> use program</span><span><kbd>l</kbd> look here</span><span><kbd>m</kbd> map</span><span><kbd>t</kbd> shell</span><span><kbd>h</kbd> Claude</span><span><kbd>v</kbd> access check</span><span><kbd>f</kbd> findings</span><span><kbd>T</kbd> timer</span><span><kbd>b</kbd> Burp</span><span><kbd>g</kbd> stop guard</span><span><kbd>R</kbd> refusals</span><span><kbd>a</kbd> application</span>
+          <span><kbd>u</kbd> use program</span><span><kbd>l</kbd> look here</span><span><kbd>m</kbd> map</span><span><kbd>t</kbd> shell</span><span><kbd>h</kbd> Claude</span><span><kbd>v</kbd> access check</span><span><kbd>f</kbd> findings</span><span><kbd>p</kbd> page</span><span><kbd>T</kbd> timer</span><span><kbd>b</kbd> Burp</span><span><kbd>g</kbd> stop guard</span><span><kbd>R</kbd> refusals</span><span><kbd>a</kbd> application</span>
           <span><kbd>w</kbd> guide</span><span><kbd>?</kbd> all keys</span>
         </p>
         <p class="pg-note">All target traffic goes through the scope guard. Using a program starts it; Lab stops it.</p>
       </footer>
+
+      <div class="ac-paste pp" id="pp" hidden>
+        <form class="ac-paste-card" id="pp-form" role="dialog" aria-modal="true" aria-labelledby="pp-title" autocomplete="off">
+          <h3 id="pp-title"></h3>
+          <p class="ac-paste-lead">Intigriti's API leaves out the exclusions, known issues, FAQ and activity. Copy the whole page there (<kbd>⌘A</kbd> <kbd>⌘C</kbd>) and paste it here, so Claude can read it.</p>
+          <label class="ac-field">
+            <span>Page text</span>
+            <textarea id="pp-text" rows="14" maxlength="1000000" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-describedby="pp-state"></textarea>
+          </label>
+          <p class="pp-state" id="pp-state" role="status"></p>
+          <div class="ac-paste-actions">
+            <button type="button" id="pp-close">Close <kbd>Esc</kbd></button>
+            <button type="submit" class="primary" id="pp-save">Save page <kbd>⌘↵</kbd></button>
+          </div>
+        </form>
+      </div>
 
       <div class="pg-help" id="pg-help" hidden>
         <section class="pg-help-card" role="dialog" aria-modal="true" aria-labelledby="pg-help-title">
@@ -453,6 +469,7 @@
               <dt><kbd>J</kbd></dt><dd>Join programs last or mixed in</dd>
               <dt><kbd>a</kbd></dt><dd>Application: none, applied, accepted, rejected</dd>
               <dt><kbd>f</kbd></dt><dd>Findings for the selected program, with hours and €/h</dd>
+              <dt><kbd>p</kbd></dt><dd>Program page: paste the text Intigriti's API leaves out, for Claude to read</dd>
               <dt><kbd>T</kbd></dt><dd>Start a timer for the active program, or stop it</dd>
               <dt><kbd>w</kbd></dt><dd>Workflow guide; <kbd>w</kbd> or <kbd>Esc</kbd> comes back</dd>
             </dl>
@@ -514,6 +531,7 @@
               <ul class="gd-steps">
                 <li><span class="gd-k"><kbd>j</kbd><kbd>k</kbd></span><p>Move through the ranking.</p></li>
                 <li><span class="gd-k"><kbd>↵</kbd><kbd>o</kbd></span><p>Open the program on Intigriti and read its rules.</p></li>
+                <li><span class="gd-k"><kbd>p</kbd></span><p>Paste that page into Lab Tool. Claude can only read its exclusions, FAQ and activity from your copy.</p></li>
                 <li><span class="gd-k"><kbd>a</kbd></span><p>On a program you have to join: application state, none → applied → accepted → rejected.</p></li>
                 <li class="gd-cli"><span class="gd-k"></span><div class="gd-cmd"><code>host/bounty program show <var>&lt;handle&gt;</var></code><button type="button" class="gd-copy">Copy</button></div>
                   <p>Scope, rules, recon, findings and hours on one screen. Leave out the handle for the active program.</p></li>

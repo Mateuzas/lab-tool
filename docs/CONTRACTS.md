@@ -21,6 +21,7 @@ workspace/
       raw/<UTC timestamp>/*.json   API responses exactly as received
       program.json                 normalised profile (§2)
       history.jsonl                one line per change found by `programs changes` (§6)
+      page.json                    the program page the user pasted (§2.4)
       notes.md                     free text, the user's
       time.jsonl                   hours spent: {"start","end","note"} (§14)
     findings/<handle>-<slug>/     a finding (§7): finding.md + evidence/ (outside programs/, which
@@ -179,6 +180,21 @@ projects are in scope."). You can open one path inside it, e.g. your own account
   `program scope` / `program show` say `NOT APPLIED: <reason>` (`exceptions[].review` in `--json`).
 `guard status` lists the active ones (`exceptions`). The guard sees the path, not who owns it: open only your
 own test accounts' paths.
+
+## 2.4 The program page you paste (BE-59)
+The API has no field for a page's in-scope and out-of-scope text (known issues, what not to test), severity
+assessment, FAQ or activity. The user copies the whole page and pastes it: `p` in the app, or
+`pbpaste | host/bounty program page H --save` (human only, `CLAUDECODE=1`: 64; at most 1 MB). A new paste replaces
+the old one. Stored as `programs/<h>/page.json`: `{"saved_at", "basis": [scope version, rules version], "text"}`.
+- `missing`: which of the page's headings no line of the text consists of: Description, Bounties, Rules of
+  engagement, In scope, Out of scope, Severity assessment, FAQ, Activity (the last one shows the copy is whole).
+  "Out of scope" counts only below "In scope", because excluded assets carry that label too.
+- `outdated`: the scope or rules version changed since the paste.
+- `program page [H]` prints both, then the last sync's scope notes and rules text, then the paste, each with its date.
+  `--json`: `{handle, saved_at, missing, outdated, text}`. `program show` and `programs rank --json` carry
+  `page: {saved_at, missing, outdated}`, null for a manual target, which has no page (`program page`: 64).
+- App: `bounty_page(handle, text?)` → the same state with `text`; `text` given = save first. A program's row says
+  `page`, `part page` or `old page`, and `no page` when it's the active program and nothing is saved.
 
 ## 2.1 Manual targets (ADR 010)
 
@@ -483,6 +499,7 @@ looked up once per guard start via a `recon-source` and logged on every line.
 | `program use H` | write `active`, `docker exec … bounty-ctl reload` | 0, 5 if the container is not running |
 | `program scope [suggestions\|approve\|reject] [HOST] [--handle H] [--json]` | §2.2; approve/reject human only | 0, 64 |
 | `program scope except\|unexcept URL [--handle H]` | §2.3; human only | 0, 64 |
+| `program page [H] [--save] [--json]` | §2.4: everything saved about the program's page; `--save` stores stdin, human only | 0, 64 |
 | `program show [H] [--json]` | profile, scope, rules, legal basis, application, recon/findings/time summary; H defaults to the guard's active program | 0, 64 |
 | `guard start` / `guard stop [--purge]` | start `kali-bounty` (stops `kali-lab`) / remove it (`--purge` also the guard volume) | 0, 5 Docker not running |
 | `guard status [--json]` | `guard.json` via docker exec | 0, 5 |

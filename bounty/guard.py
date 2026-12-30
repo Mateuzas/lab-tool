@@ -29,7 +29,7 @@ import subprocess
 import sys
 import time
 
-from bounty.util import REPO_ROOT, BountyError, write_bytes
+from bounty.util import REPO_ROOT, BountyError, human_only, write_bytes
 
 USERNAME_ENV = "INTIGRITI_USERNAME"
 VAR = "/var/lib/bounty-guard"
@@ -215,9 +215,8 @@ def flows(handle=None, tail=50, as_json=False, out=sys.stdout):
 def flows_export(handle, dest, out=sys.stdout):
     """docker cp of one program's flows (jsonl + mitm) into <dest>/<handle>-flows-<UTC ts>/. Human only:
     the .mitm files hold your session values unredacted (BE-56)."""
-    if os.environ.get("CLAUDECODE") == "1":
-        raise BountyError("usage", "flows export copies raw requests with your session values: run it yourself, "
-                                   "not from the copilot (finding evidence redacts them)", 64)
+    human_only("flows export copies raw requests with your session values: run it yourself, "
+               "not from the copilot (finding evidence redacts them)")
     cfg = _cfg()
     if not exists(cfg["container"]):
         raise BountyError("guard", "%s does not exist (host/bounty guard start)" % cfg["container"], 5)

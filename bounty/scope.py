@@ -31,7 +31,7 @@ import sys
 import urllib.parse
 
 from bounty import browse, findings, guard, recon
-from bounty.util import BountyError, append_jsonl, iso, read_json, utcnow, write_json
+from bounty.util import BountyError, append_jsonl, human_only, iso, read_json, utcnow, write_json
 
 # Hosts a program's text names that are never its target: the platforms (and their KB/mail), and
 # placeholders/references rules cite. Kept small on purpose; matched by registrable domain.
@@ -390,8 +390,7 @@ def evidence_text(e):
 
 
 def _human_only():
-    if os.environ.get("CLAUDECODE") == "1":
-        raise BountyError("usage", "only you can widen a program's scope: run this yourself, not from the copilot", 64)
+    human_only("only you can widen a program's scope: run this yourself, not from the copilot")
 
 
 def decide(ws, host, approve, handle=None, out=sys.stdout, records=None):

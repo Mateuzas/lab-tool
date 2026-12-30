@@ -10,6 +10,7 @@ from bounty import applications
 from bounty import browse as browse_mod
 from bounty import scope as scope_mod
 from bounty import findings as findings_mod
+from bounty import page as page_mod
 from bounty import payouts as payouts_mod
 from bounty import show as show_mod
 from bounty import timelog as time_mod
@@ -86,6 +87,10 @@ def build_parser():
     psh = prs.add_parser("show", help="one program at a glance: scope, rules, legal basis, recon, findings, time")
     psh.add_argument("handle", nargs="?", help="default: the guard's active program")
     psh.add_argument("--json", action="store_true")
+    pp = prs.add_parser("page", help="everything saved about a program's page, with what's missing (CONTRACTS §2.4)")
+    pp.add_argument("handle", nargs="?", help="default: the guard's active program")
+    pp.add_argument("--save", action="store_true", help="store the page's text from stdin (you only): pbpaste | …")
+    pp.add_argument("--json", action="store_true")
     pb = prs.add_parser("browse", help="hosts the program's site needs but aren't in scope: approve them "
                                        "for your own browsing only (CONTRACTS §3.5)")
     pb.add_argument("action", nargs="?", choices=("allow", "remove"), help="omit to list approved hosts and candidates")
@@ -341,9 +346,10 @@ def cmd_rank(args, ws):
         return 0
     if args.json:
         data = rank_mod.to_json(res)
-        apps = applications.load(ws)
+        apps, profiles = applications.load(ws), {p["handle"]: p for p in progs}
         for d in data:
             d["application"] = applications.summary(ws, d["handle"], apps)
+            d["page"] = page_mod.brief(ws, profiles[d["handle"]])
         if args.top:
             ranked = [d for d in data if not d["excluded"]][:args.top]
             data = ranked + [d for d in data if d["excluded"]]
@@ -464,6 +470,7 @@ def main(argv=None):
         ("program", "browse"): cmd_browse,
         ("program", "scope"): cmd_scope,
         ("program", "show"): lambda a, w: show_mod.show(w, a.handle, a.json),
+        ("program", "page"): lambda a, w: page_mod.run(w, a.handle, a.save, a.json),
         ("payouts", "sync"): cmd_payouts_sync,
         ("time", "start"): lambda a, w: time_mod.start(w, a.note, a.handle),
         ("time", "stop"): lambda a, w: time_mod.stop(w),
