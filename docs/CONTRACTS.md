@@ -231,10 +231,12 @@ Writes `programs/bugcrowd-<slug>/program.json`, the §2 shape with `platform: "b
   label such as `(Website)` is dropped, except in scope when it limits the host: "except /blog"). The rest stays as
   `android`, `ios`, `source` or `other`, which open nothing; so does a page on an app store, code host or marketplace.
 - `rules`: `request_header`, `user_agent`, `rate_limit_rps` (the lowest one named) and `automation: "forbidden"` come from
-  sentences of the brief, not from announcements; not found = null / `unknown`, so 2 req/s. `ai_use` is `unknown`.
-  `text` is the whole page: `program page` shows it, there is no `page.json`, and `--save`/`--load` are refused (64).
+  sentences of the brief and of the targets' and exclusions' own notes, not from announcements ("less than N" = N - 1; a
+  number written as a word only lowers the default 2 req/s); not found = null / `unknown`, so 2 req/s. `ai_use` is `unknown`.
+  `text` is the whole page (exclusions' notes are in `scope.out`): `program page` shows it, there is no `page.json`, and `--save`/`--load` are refused (64).
 - `notes` (printed and in `--json`, not stored): the sentence behind each rule; `CHECK, …` for a line that may be a
-  header, tool or AI rule, an attached file (the API names it, only the site has it), an exclusion the guard can't block, and a profile the guard would refuse (saved, so its hosts can be approved, §2.2).
+  header, tool or AI rule, an attached file (the API names it, only the site has it), an exclusion the guard can't block, a short link
+  (only the link opens, not the site behind it), and a profile the guard would refuse (saved, so its hosts can be approved, §2.2).
 - `--json`: `{handle, name, enforced, scope_in, scope_out, notes}`. Exit 0; 2 token; 3 API; 64 not a Bugcrowd link, not in
   your list, scope not shown to you, or not open. A paused program isn't loaded; one you had gets `status: "suspended"`.
 

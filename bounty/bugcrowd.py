@@ -25,9 +25,12 @@ _LISTINGS = {"play.google.com": "android", "apps.apple.com": "ios", "itunes.appl
 _WHO = r"[<{\[][^<>{}\[\]\n]*user ?name[^<>{}\[\]\n]*[>}\]]"   # <BugcrowdUsername>, {username}, [your username]
 _HEADER = re.compile(r"\b(X-[\w-]+) ?: ?([^\s\"'`:]*%s[^\s\"'`]*)" % _WHO, re.I)
 _AGENT = re.compile(r"[^\s\"'`]*%s[^\s\"'`]*" % _WHO, re.I)
-_RATE = re.compile(r"\b(\d[\d,]*(?:\.\d+)?) ?(?:https? )?(?:(?:requests?|reqs?) ?(?:/|per|an?|each|every) ?(second|sec|s|minute|min|m|hour|h)|(rps))\b", re.I)
+_WORDS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+_RATE = re.compile(r"\b(?:(less than|fewer than|under|below) )?(\d[\d,]*(?:\.\d+)?|" + "|".join(_WORDS[1:]) + r") ?(?:https? )?(?:(?:requests?|reqs?) ?(?:/|per|an?|each|every) ?(second|sec|s|minute|min|m|hour|h)|(rps))\b", re.I)
 _PER = {"s": 1.0, "m": 60.0, "h": 3600.0, "r": 1.0}
 _TOOLS = re.compile(r"\bautomat\w*[ /-](?:\w+[ /-]){0,3}(?:scan|tool|test)|\bscanners?\b", re.I)
+_SCRIPTS = re.compile(r"\bscripts?\b|\bfuzz\w*|\btooling\b", re.I)
+_SHORTENERS = frozenset(("bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "rebrand.ly", "lnkd.in"))
 _BANNED = re.compile(r"prohibited|forbidden|not (?:be )?(?:allowed|permitted)|(?:do not|don't|never) (?:use|run|perform)|refrain"
                      r"|unless (?:\w+ )?(?:allowed|permitted|approved)|without (?:\w+ ){0,3}(?:permission|approval|consent)", re.I)
 _AI = re.compile(r"\b(?:AI|LLMs?|ChatGPT|Claude)\b|artificial intelligence|language models?", re.I)
@@ -108,14 +111,19 @@ def rules_from(text):
         elif re.search(r"\bheader\b|user[- ]?agent", line, re.I) and re.search(r"\b(?:add|include|set|append|must|identify)\b", line, re.I) \
                 and re.search(r"bugcrowd|user ?name", line, re.I):
             notes.append("CHECK, maybe a header rule: " + line)
-        for m in _RATE.finditer(line):
-            rates.append(float(m[1].replace(",", "")) / _PER[(m[2] or m[3])[0].lower()])
-            notes.append("rate rule: " + line)
+        for below, n, per, rps in _RATE.findall(line):
+            word = n.lower() in _WORDS
+            count = float(_WORDS.index(n.lower()) if word else n.replace(",", ""))
+            rate = (count - bool(below) if count > 1 else count / (1 + bool(below))) / _PER[(per or rps)[0].lower()]
+            rates.append(min(rate, guard._policy_module().DEFAULT_RPS) if word else rate)   # words only slow it down
+            notes.append(("CHECK, a rate in words, the guard sends at most %g a second: " % round(rates[-1], 3) if word else "rate rule: ") + line)
         for x in re.split(r"(?<=[.!?])\s+", line):
             if _TOOLS.search(x) and not _REPORTS.search(x):
                 banned = _BANNED.search(x)
                 found["automation"] = "forbidden" if banned else found["automation"]
                 notes.append(("no automated tools: " if banned else "CHECK, maybe a rule about tools: ") + x)
+            elif _SCRIPTS.search(x) and not _REPORTS.search(x) and (_BANNED.search(x) or _RULE.search(x)):
+                notes.append("CHECK, maybe a rule about tools: " + x)
             elif _AI.search(x) and (_BANNED.search(x) or _RULE.search(x)):
                 notes.append("CHECK, maybe a rule about AI: " + x)
     rates = [r for r in rates if r > 0]
@@ -126,6 +134,14 @@ def rules_from(text):
 def _template(text, header):
     text = re.sub(_WHO, "{username}", text, flags=re.I).strip(".,;")
     return normalise.identification(text, header) if header else text
+
+
+def _short(url, name):
+    """Whether a target is a short link: a known service, or the program's name with a dot in it (acm.es/x of Acmes)."""
+    host = (urllib.parse.urlsplit(url if "://" in url else "//" + url).hostname or "").lower()
+    path = url.split(host, 1)[-1].strip("/*") if host else ""
+    return bool(path) and (host in _SHORTENERS or host not in name.lower()
+                           and re.sub(r"[^a-z0-9]", "", host) in re.sub(r"[^a-z0-9]", "", name.lower()))
 
 
 def _money(r):
@@ -164,8 +180,9 @@ def profile(row, scope, brief, news, prev, fx, now):
     """(program.json, notes)"""
     a, prev = row["attributes"], prev or {}
     text = page_text(brief, scope, news)
-    # an announcement changes the rules too, but names other programs' numbers less strictly: read, not parsed
-    found, notes = rules_from(page_text(brief, scope, []))
+    # rules hide in the targets' own notes too. An announcement's numbers are news, not rules: read, not parsed
+    own = dict.fromkeys(t.get(k) or "" for l, k in (("in_scope", "description"), ("out_of_scope", "reason")) for t in scope.get(l) or [])
+    found, notes = rules_from("\n".join([page_text(brief, scope, [])] + list(own)))
     cents = [v["max_cents"] for t in scope.get("in_scope") or [] for v in (t.get("reward_range") or {}).values()
              if isinstance(v, dict) and v.get("max_cents")]
     lows = [v["min_cents"] for t in scope.get("in_scope") or [] for v in (t.get("reward_range") or {}).values()
@@ -173,6 +190,8 @@ def profile(row, scope, brief, news, prev, fx, now):
     ins, outs = [entry(t) for t in scope.get("in_scope") or []], [entry(t, True) for t in scope.get("out_of_scope") or []]
     notes += ["CHECK, out of scope but not a host the guard can block: " + e["value"] for e in outs if e["type"] == "other"
               and guard._policy_module().compile_entry(e, True) is None]
+    notes += ["CHECK, a short link: the guard opens the link, not the site it leads to: " + e["value"]
+              for e in ins if e["type"] == "url" and _short(e["value"], a.get("name") or "")]
     notes += ["CHECK, an attached file that may hold scope or rules, open it on Bugcrowd: " + _file(f)
               for f in brief.get("resources") or [] if not (f.get("file_type") or "").startswith("image/")]
     lo, hi = normalise._num(min(lows) / 100.0) if lows else None, normalise._num(max(cents) / 100.0) if cents else None

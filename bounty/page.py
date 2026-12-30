@@ -90,8 +90,12 @@ def missing(text):
 def state(ws, profile):
     """{"saved_at", "missing", "outdated", "text"} of a program's pasted page; saved_at is None without one."""
     if profile.get("platform") == "bugcrowd":
+        notes = {}   # one note often covers many exclusions
+        for e in (profile.get("scope") or {}).get("out") or []:
+            notes.setdefault((e.get("description") or "").strip(), []).append(e["value"])
         return {"saved_at": profile.get("synced_at"), "missing": [], "stats": stats("", None), "outdated": False,
-                "text": (profile.get("rules") or {}).get("text") or ""}
+                "text": "\n\n".join([(profile.get("rules") or {}).get("text") or ""]
+                                    + ["# Out of scope: %s\n%s" % (", ".join(v), k) for k, v in notes.items()])}
     page = read_json(os.path.join(ws, "programs", profile["handle"], "page.json")) or {}
     text = page.get("text") or ""
     return {"saved_at": page.get("saved_at"), "missing": missing(text), "stats": stats(text, page.get("saved_at")),
@@ -165,10 +169,13 @@ def run(ws, handle=None, save=False, as_json=False, stdin=None, out=sys.stdout, 
                  ", reopened %d× in 60 days" % s["openings"] if s["openings"] else "", line(s)),
              "== From the sync of %s: scope since %s, rules since %s" % (
                  p.get("synced_at"), sc.get("changed_at") or "unknown", rules.get("changed_at") or "unknown")]
+    seen = set()
     for k in ("in", "out"):
-        parts += ["%-3s %s %s%s%s" % (k, e.get("type"), e.get("value"), " (%s)" % e["tier"] if e.get("tier") else "",
-                                      "\n" + e["description"].strip() if e.get("description") else "")
-                  for e in sc.get(k) or []]
+        for e in sc.get(k) or []:
+            note = (e.get("description") or "").strip()
+            parts.append("%-3s %s %s%s%s" % (k, e.get("type"), e.get("value"), " (%s)" % e["tier"] if e.get("tier") else "",
+                                             "\n" + ("(the same note as above)" if len(note) > 80 and note in seen else note) if note else ""))
+            seen.add(note)
     parts.append("Rules:\n" + (rules.get("text") or "none (detail: %s)" % p.get("detail")).strip())
     if any(s["stats"].values()):
         parts.append("Numbers on the page: " + ", ".join("%s %s" % (k.replace("_", " "), v)

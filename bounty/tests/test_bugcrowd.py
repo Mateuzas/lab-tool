@@ -148,6 +148,23 @@ class Bugcrowd(unittest.TestCase):
         with mock.patch.dict(SCOPE, in_scope=[target("Acme web app", "other")]):
             self.assertIn("CHECK, the guard can't use this yet: bugcrowd-acme-mbb-og has no enforceable in-scope web entry", self.load())
 
+    def test_rules_in_an_exclusions_note(self):
+        note = "Do not use anvil scanners here. Hand-made scripts and fuzzing must stay targeted. " + "Mind the anvils. " * 5
+        with mock.patch.dict(SCOPE, out_of_scope=[{"type": "other", "value": v, "reason": note} for v in ("Forge", "Cellar")]):
+            out = self.load()
+        self.assertEqual(self.profile()["rules"]["automation"], "forbidden")
+        self.assertEqual((out.count("no automated tools: Do not use"), out.count("CHECK, maybe a rule about tools: Hand-made scripts")), (1, 1))
+        self.assertEqual(page.state(self.ws, self.profile())["text"].count(note.strip()), 1)
+        self.assertIn("# Out of scope: Forge, Cellar\nDo not use", page.state(self.ws, self.profile())["text"])
+        out = io.StringIO()
+        page.run(self.ws, "bugcrowd-acme-mbb-og", out=out)
+        self.assertEqual((out.getvalue().count("Do not use anvil"), out.getvalue().count("(the same note as above)")), (1, 1))
+
+    def test_short_links(self):
+        for url, name, short in (("https://acm.es/anvil", "Acmes: Bug Bounty", True), ("https://bit.ly/anvil", "Acme", True), ("bit.ly", "Acme", False),
+                                 ("https://acme.test/shop", "Acme", False), ("https://acme.com/shop", "acme.com", False), ("https://acm.es/*", "Acmes", False)):
+            self.assertEqual(bugcrowd._short(url, name), short, url)
+
     def test_scope_entries(self):
         for value, kind, got in (("https://api.acme.test/*", "api", ("url", "https://api.acme.test/*")),
                                  ("api.acme.test/v2/users", "api", ("url", "api.acme.test/v2/users")),
@@ -169,6 +186,9 @@ class Bugcrowd(unittest.TestCase):
                 ("**X-Acme-Test: hunter-<username>**", "request_header", "X-Acme-Test: hunter-{username}"),
                 ("Our anvils bear 300 requests per minute, no more.", "rate_limit_rps", 5),
                 ("Cap your tools at 10 rps, or 2 requests/second at night", "rate_limit_rps", 2),
+                ("Always send less than 5 requests per second.", "rate_limit_rps", 4),
+                ("Bring fewer than one request per second", "rate_limit_rps", 0.5),
+                ("Our anvils bear less than nine requests per second.", "rate_limit_rps", 2),   # words never speed it up
                 ("The shop closes after 10,800 requests per hour.", "rate_limit_rps", 3),
                 ("Our automated defenses bite. Throwing anvils is prohibited.", "automation", "unknown"),
                 ("Hammers are fine. Do not use automated anvil scanners.", "automation", "forbidden"),
@@ -181,7 +201,7 @@ class Bugcrowd(unittest.TestCase):
             self.assertEqual(found[field], want, line)
             self.assertEqual(bool(notes), want not in (None, "unknown"), line)
         for line in ("Please add a custom header with your Bugcrowd name", "Automated scanners are fine on the test forge",
-                     "Reports written by AI must say so", "AI agents are prohibited"):
+                     "Your own scripts are allowed when you aim them well", "Reports written by AI must say so", "AI agents are prohibited"):
             self.assertEqual([n[:12] for n in bugcrowd.rules_from(line)[1]], ["CHECK, maybe"], line)
         self.assertEqual(bugcrowd.rules_from("Our AI chatbot answers questions about anvils.")[1], [])
 
