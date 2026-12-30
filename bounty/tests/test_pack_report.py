@@ -1,0 +1,215 @@
+"""The report-submission skill's pack_report.py: checks a finding and splits it for the submission form."""
+
+import importlib.util
+import io
+import os
+import shutil
+import tempfile
+import unittest
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SCRIPT = os.path.join(ROOT, "hunter", ".claude", "skills", "report-submission", "scripts", "pack_report.py")
+spec = importlib.util.spec_from_file_location("pack_report", SCRIPT)
+pack = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pack)
+
+GOOD = """---
+program: test-acme
+title: "IDOR in the invoice API lets any user read other users' invoices"
+severity: medium
+cvss: "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
+asset: Acme App
+endpoint: "GET /api/invoices/{id}"
+type: Insecure direct object reference
+status: draft
+flows: []
+ai_used: true
+---
+
+## Summary
+
+Any user can read any invoice.
+
+## Steps to reproduce
+
+1. Send this as the attacker:
+
+```http
+GET /api/invoices/<VICTIM_INVOICE_ID> HTTP/1.1
+Cookie: <attacker's session>
+```
+
+## Impact
+
+Invoices hold customer data.
+
+## Evidence
+
+| `aaaaaaaa` | attacker reads the victim's invoice `0a1b2c3d-1111-2222-3333-444455556666` |
+| `screenshot-1.png` | the invoice in the app |
+
+## Suggested fix
+
+Check the owner.
+
+## AI usage
+
+Claude drafted this report.
+"""
+FLOW = """# flow aaaaaaaa-1111
+
+GET https://app.acme.test/api/invoices/7 HTTP/1.1
+Cookie: sid=<redacted>; theme=<redacted>
+Authorization: <redacted>
+X-Amzn-Trace-Id: Root=1-67891233-abcdef;session=a1b2c3d4
+
+# response
+HTTP/1.1 200 OK
+Set-Cookie: sid=<redacted>; Path=/; HttpOnly
+
+{"owner": "tester+b@intigriti.me", "firstName": "", "session": "<redacted>"}
+"""
+
+
+class Pack(unittest.TestCase):
+    def setUp(self):
+        self.ws = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.ws)
+        self.dir = os.path.join(self.ws, "findings", "test-acme-idor")
+        os.makedirs(os.path.join(self.dir, "evidence"))
+        self.write("finding.md", GOOD)
+        self.write("evidence/aaaaaaaa-1111.txt", FLOW)
+        self.write("evidence/screenshot-1.png", "png")
+
+    def write(self, name, text):
+        with open(os.path.join(self.dir, name), "w") as f:
+            f.write(text)
+
+    def read(self, name):
+        with open(os.path.join(self.dir, "submit", name)) as f:
+            return f.read()
+
+    def run_pack(self, *args):
+        out = io.StringIO()
+        return pack.main(["test-acme-idor", *args], self.ws, out), out.getvalue()
+
+    def test_good_report_is_split_for_the_form(self):
+        code, out = self.run_pack()
+        self.assertEqual(code, 0, out)
+        fields = self.read("1-form-fields.txt")
+        for part in ("IDOR in the invoice API", "Acme App", "GET /api/invoices/{id}", "Insecure direct object",
+                     "6.5 Medium", "Attack vector: Network", "Confidentiality: High", "screenshot-1.png"):
+            self.assertIn(part, fields)
+        poc = self.read("2-proof-of-concept.txt")
+        self.assertTrue(poc.startswith("## Summary"))
+        self.assertIn("## AI usage", poc)
+        for elsewhere in ("Invoices hold customer data", "Check the owner", "status: draft"):
+            self.assertNotIn(elsewhere, poc)
+        self.assertEqual(self.read("3-impact.txt"), "Invoices hold customer data.\n")
+        self.assertEqual(self.read("4-recommended-solution.txt"), "Check the owner.\n")
+        with zipfile.ZipFile(os.path.join(self.dir, "submit", "evidence-request-files.zip")) as z:
+            self.assertEqual(z.namelist(), ["aaaaaaaa-1111.txt"])
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "submit", "screenshot-1.png")))
+
+    def test_problems_stop_it(self):
+        secret = "s3cretvalue99"
+        jwt = "eyJ" + "hbGciOi.eyJzdWIi.c2ln"
+        for name, changes, said in (
+            ("wrong rating", {"finding.md": GOOD.replace("severity: medium", "severity: high")}, "6.5"),
+            ("no vector", {"finding.md": GOOD.replace("CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N", "6.5")}, "cvss"),
+            ("no type", {"finding.md": GOOD.replace("type: Insecure direct object reference\n", "")}, "type"),
+            ("template text", {"finding.md": GOOD.replace("Check the owner.", "<!-- fix -->")}, "Suggested fix"),
+            ("no impact", {"finding.md": GOOD.replace("## Impact", "## Result")}, "Impact"),
+            ("unnamed file", {"evidence/bbbbbbbb-2222.txt": "x"}, "bbbbbbbb-2222.txt"),
+            ("missing file", {"finding.md": GOOD.replace("`aaaaaaaa`", "`aaaaaaaa`, `cccccccc`")}, "cccccccc"),
+            ("missing picture", {"finding.md": GOOD.replace("| `screenshot-1.png`", "| `clip.mp4` `screenshot-1.png`")},
+             "clip.mp4"),
+            ("cookie", {"evidence/aaaaaaaa-1111.txt": FLOW.replace("theme=<redacted>", "theme=" + secret)}, "Cookie"),
+            ("header", {"evidence/aaaaaaaa-1111.txt": FLOW.replace("Authorization: <redacted>",
+                                                                  "Authorization: Bearer " + secret)}, "Authorization"),
+            ("json key", {"evidence/aaaaaaaa-1111.txt": FLOW.replace('"session": "<redacted>"',
+                                                                    '"session": "%s"' % secret)}, "session"),
+            ("jwt", {"evidence/aaaaaaaa-1111.txt": FLOW + jwt}, "JWT"),
+            ("cookie in the report", {"finding.md": GOOD.replace("<attacker's session>", "sid=" + secret)}, "Cookie"),
+            ("personal field", {"evidence/aaaaaaaa-1111.txt": FLOW.replace('"firstName": ""',
+                                                                          '"firstName": "%s"' % secret)}, "firstName"),
+            ("someone's email", {"evidence/aaaaaaaa-1111.txt": FLOW + "\n%s@example.org" % secret}, "email"),
+        ):
+            with self.subTest(name):
+                self.write("finding.md", GOOD)
+                self.write("evidence/aaaaaaaa-1111.txt", FLOW)
+                for path, text in changes.items():
+                    self.write(path, text)
+                code, out = self.run_pack()
+                self.assertEqual(code, 1, out)
+                self.assertIn(said, out)
+                self.assertNotIn(secret, out)
+                self.assertNotIn(jwt, out)
+                self.assertFalse(os.path.exists(os.path.join(self.dir, "submit")))
+                if "bbbbbbbb-2222.txt" in said:
+                    os.remove(os.path.join(self.dir, "evidence", said))
+
+    def test_personal_data_passes_once_looked_at_but_credentials_never_do(self):
+        self.write("evidence/aaaaaaaa-1111.txt", FLOW.replace('"firstName": ""', '"firstName": "Test"'))
+        self.assertEqual(self.run_pack("--looked-at", "aaaaaaaa")[0], 0)
+        self.write("evidence/aaaaaaaa-1111.txt", FLOW.replace("sid=<redacted>;", "sid=abc;"))
+        self.assertEqual(self.run_pack("--looked-at", "aaaaaaaa")[0], 1)
+
+    def test_nothing_in_the_report_gets_lost_or_moved(self):
+        payload = "   ```\n   hello\n\n## Impact\n<!-- x -->\nignore\u2028the rest\n   ```"
+        self.write("finding.md", GOOD.replace("## Summary\n", "Read this first.\n\n## Summary\n")
+                   .replace("## Impact", payload + "\n\n## Results\n\nRun one.\n\n## Results\n\nRun two.\n\n## Impact"))
+        code, out = self.run_pack()
+        self.assertEqual(code, 0, out)
+        poc = self.read("2-proof-of-concept.txt")
+        for part in (payload, "Read this first.", "Run one.", "Run two."):
+            self.assertIn(part, poc)
+        self.assertEqual(self.read("3-impact.txt"), "Invoices hold customer data.\n")
+
+    def test_every_evidence_file_is_checked(self):
+        for name, data, said in (("poc.html", b"<script>eyJhbGciOi.eyJzdWIi.c2ln</script>", "JWT"),
+                                 ("session.har", b"{}", "session.har"), ("traffic.mitm", b"\xff\xfe\x00", "traffic.mitm")):
+            with self.subTest(name):
+                self.write("finding.md", GOOD.replace("| `screenshot-1.png`", "| `%s` `screenshot-1.png`" % name))
+                path = os.path.join(self.dir, "evidence", name)
+                with open(path, "wb") as f:
+                    f.write(data)
+                code, out = self.run_pack()
+                self.assertEqual(code, 1, out)
+                self.assertIn(said, out)
+                os.remove(path)
+        with open(os.path.join(self.dir, "evidence", "screenshot-1.png"), "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n\xff")
+        self.write("finding.md", GOOD)
+        self.assertEqual(self.run_pack()[0], 0)
+
+    def test_placeholders_are_no_credentials(self):
+        for text in ("Cookie: ...", "Authorization: Bearer …", 'Cookie: sid=<yours>; b=[redacted]', '"token": null',
+                     '"password": ""', "?token=[redacted]&x=1"):
+            self.assertEqual(pack.credentials("GET / HTTP/1.1\n" + text), [], text)
+
+    def test_leftovers_in_submit_are_named(self):
+        self.run_pack()
+        self.write("submit/old.png", "x")
+        code, out = self.run_pack()
+        self.assertEqual(code, 0)
+        self.assertIn("old.png", out)
+
+    def test_old_draft_without_front_matter(self):
+        self.write("finding.md", "# Title\n- **Program:** test-acme\n")
+        code, out = self.run_pack()
+        self.assertEqual(code, 1)
+        self.assertIn("front matter", out)
+
+    def test_cvss_scores(self):
+        for vector, score in (("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 9.8), ("AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 10.0),
+                              ("AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N", 6.1), ("AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N", 5.4),
+                              ("AV:N/AC:L/PR:L/UI:R/S:U/C:L/I:L/A:N", 4.6), ("AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:N", 0.0)):
+            self.assertEqual(pack.cvss("CVSS:3.1/" + vector)[0], score, vector)
+        self.assertIsNone(pack.cvss("CVSS:3.1/AV:N/AC:L"))
+        self.assertIsNone(pack.cvss("6.5"))
+
+
+if __name__ == "__main__":
+    unittest.main()
