@@ -111,6 +111,18 @@ class FromFlows(unittest.TestCase):
         self.assertIsNone(core.pick_session([self.fl("t", "a" * 20, b"x")], ""))
 
 
+    def test_shows_whole_word(self):
+        for text, body in (("alice", b'{"username":"Alice"}'), ("alice", b"/users/alice/, alice."), ("7654321", b'{"id":7654321}'),
+                           ("alice@a.test", b"<alice@a.test>"), ("@a.test", b"alice@a.test"), ("j\u00f6rg", "J\u00f6rg!".encode())):
+            self.assertTrue(core.shows(text, body), (text, body))
+            self.assertTrue(core.shows(text, body.decode()), (text, body))
+        for text, body in (("alice", b"alicex"), ("alice", b"malice"), ("alice", b"alice2 alice-2 alice_2"), ("alice", b"my.alice"),
+                           ("alice", b"alice+b@a.test"), ("alice", b"alice%2Bb alice\\u002bb"), ("alice", b"alice@b.test"),
+                           ("alice@a.test", b"m.alice@a.test"), ("alice@a.test", b"alice@a.test.org"), ("alice", "alice\u00e9".encode()),
+                           ("765432", b"7654321"), ("", b"x"), (None, b"x"), ("alice", None)):
+            self.assertFalse(core.shows(text, body), (text, body))
+
+
 def _jwt(sub, n):
     """A fake unsigned JWT, built at runtime (secret scanners)."""
     enc = lambda o: core.base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")
@@ -210,6 +222,39 @@ class AsSession(unittest.TestCase):
         mine = [["Cookie", "__client=%s; theme=dark" % ("c" * 24)]]
         other = [["Cookie", "__client=%s; __session=%s; sid=%s" % ("c" * 24, _jwt("user_b", 1), "b" * 20)], ["X-Csrf-Token", "t"]]
         self.assertEqual(core.distinct(other, mine), [["Cookie", "sid=" + "b" * 20], ["X-Csrf-Token", "t"]])
+
+    def test_name_inside_the_other_accounts_name(self):
+        """BE-58: A is "alice", B "alicex": --as a must not take B's newer request."""
+        flows = [self.fl("10", None, b'{"username":"alice"}', cookie="sid=" + "a" * 20),
+                 self.fl("11", None, b'{"username":"alicex"}', cookie="sid=" + "b" * 20)]
+        self.assertEqual(core.as_session(flows, "alice", None)[1]["Cookie"]["ts"], "10")
+        self.assertIsNone(core.as_session(flows[1:], "alice", None))
+
+    def test_answer_showing_both_accounts_decides_nothing(self):
+        """BE-58: a page naming both can be either's; only a request with JWT subs still counts."""
+        flows = [self.fl("10", None, b"alice@a.test", cookie="sid=" + "a" * 20),
+                 self.fl("11", None, b"alice@a.test shared with bob@a.test", cookie="sid=" + "c" * 20)]
+        self.assertEqual(core.as_session(flows, "alice@a.test", None, other_ident="bob@a.test")[1]["Cookie"]["ts"], "10")
+        flows.append(self.fl("12", _jwt("user_a", 1), flows[1]["body"]))
+        self.assertEqual(core.as_session(flows, "alice@a.test", None, other_ident="bob@a.test")[1]["Authorization"]["ts"], "12")
+
+    def test_common(self):
+        me = lambda ts, who, cookie, **kw: dict(self.fl(ts, None, who + b"@a.test", cookie=cookie), method="GET", url="https://a.test/me", **kw)
+        a, b = "sid=%s; consent=%s" % ("a" * 20, "k" * 20), "sid=%s; consent=%s" % ("b" * 20, "k" * 20)
+        ids = ("bob@a.test", "alice@a.test")
+        self.assertEqual(core.common([me("1", b"alice", a), me("2", b"bob", b)], *ids), [["Cookie", "consent=" + "k" * 20]])
+        # an older login of A's, from before the consent cookie, doesn't hide that the two share it
+        self.assertEqual(core.common([me("0", b"alice", "sid=" + "o" * 20), me("1", b"alice", a), me("2", b"bob", b)], *ids), [["Cookie", "consent=" + "k" * 20]])
+        # A's own page once showed only bob at that address: B's request shares less, so sid stays A's
+        self.assertEqual(core.common([me("1", b"alice", a), me("2", b"bob", a), me("3", b"bob", b)], *ids), [["Cookie", "consent=" + "k" * 20]])
+        for flows in ([me("1", b"alice", a)], [me("1", b"alice", a), dict(me("2", b"bob", b), url="https://a.test/other")],
+                      [me("1", b"alice", a), dict(me("2", b"bob", b), method="POST")], [me("1", b"alice", a), me("2", b"alice@a.test bob", b)]):
+            self.assertEqual(core.common(flows, *ids), [])
+        token = [["X-App-Token", "public"]]
+        for f in (x := [me("1", b"alice", a), me("2", b"bob", b)]):
+            f["headers"] += token
+        self.assertIn(token[0], core.common(x, *ids))
+        self.assertEqual(core.distinct([["Cookie", a]] + token, core.common(x, *ids)), [["Cookie", "sid=" + "a" * 20]])
 
     def test_same_host_then_domain_preferred(self):
         cookie = "__session=%s" % _jwt("user_a", 1)
@@ -388,29 +433,58 @@ class FromFlowsHelper(unittest.TestCase):
                                             ("other-prog", "f-other", 1, "human", "d" * 20)):
             d = os.path.join(self.h.FLOWS, prog)
             os.makedirs(d, exist_ok=True)
-            with open(os.path.join(d, "x.jsonl"), "a") as f:
-                f.write(json.dumps({"ts": ts(mins), "flow_id": fid, "decision": "allowed", "category": "target",
-                                    "status": 200, "actor": actor}) + "\n")
-            self.fake[fid] = self._flow(sid)
+            self.add(prog, fid, ts(mins), actor, self._flow(sid))
+        self.ts = ts
 
-    def _flow(self, sid):
+    def add(self, prog, fid, ts, actor, flow):
+        with open(os.path.join(self.h.FLOWS, prog, "x.jsonl"), "a") as f:
+            f.write(json.dumps({"ts": ts, "flow_id": fid, "decision": "allowed", "category": "target",
+                                "status": 200, "actor": actor}) + "\n")
+        self.fake[fid] = flow
+
+    def _flow(self, sid, body=b'{"email":"alice@acme.test"}', path="me?token=zz"):
         class Msg:
             def __init__(self, headers, body=b""):
                 self.headers = mock.Mock(items=lambda multi=True: headers)
-                self.method, self.pretty_url, self.raw_content = "GET", "https://app.acme.test/me?token=zz", body
+                self.method, self.pretty_url, self.raw_content = "GET", "https://app.acme.test/" + path, body
                 self.status_code = 200
 
             def get_content(self, strict=False):
                 return self.raw_content
         fl = mock.Mock()
         fl.request = Msg([("Host", "app.acme.test"), ("Cookie", "sid=" + sid)])
-        fl.response = Msg([], b'{"email":"alice@acme.test"}')
+        fl.response = Msg([], body)
         return fl
 
-    def pick(self, who="a", ident="alice@acme.test"):
+    def reading(self):
         read = lambda handle, wanted, since=None: {k: v for k, v in self.fake.items() if k in wanted}
-        with mock.patch.object(self.h, "read_flows", side_effect=read):
+        return mock.patch.object(self.h, "read_flows", side_effect=read)
+
+    def pick(self, who="a", ident="alice@acme.test"):
+        with self.reading():
             return self.h.session_from_flows("test-acme", who, ident, 24.0)
+
+    def test_first_time_b_sharing_a_constant_cookie_with_a(self):
+        """BE-58: a consent cookie equal in both browsers doesn't make B's requests A's."""
+        k, bob = "; consent=" + "k" * 20, b'{"email":"bob@acme.test"}'
+        self.add("test-acme", "f-a", self.ts(3), "human", self._flow("a" * 20 + k))
+        self.h.save_session("test-acme", "a", {"headers": self.pick()[0], "identify": "alice@acme.test"})
+        # A's own page naming only bob is never B's, and the error says why
+        self.add("test-acme", "f-share", self.ts(1), "human", self._flow("a" * 20 + k, bob, "share?with=bob"))
+        with self.assertRaises(self.h.Usage) as cm:
+            self.pick("b", "bob@acme.test")
+        self.assertIn("1 answer(s) in the last 24 h show 'bob@acme.test', but they look like account A's", str(cm.exception))
+        self.assertNotIn("k" * 20, str(cm.exception))
+        self.add("test-acme", "f-b", self.ts(2), "human", self._flow("b" * 20 + k, bob))
+        b = self.pick("b", "bob@acme.test")[0]
+        self.assertEqual(b, [["Cookie", "sid=" + "b" * 20 + k]])
+        os.unlink(self.h.sess_path("test-acme", "a"))     # the other way round: B set first, then A
+        self.h.save_session("test-acme", "b", {"headers": b, "identify": "bob@acme.test"})
+        self.assertEqual(self.pick()[0], [["Cookie", "sid=" + "a" * 20 + k]])
+        with self.reading():
+            got = self.h.candidates("test-acme", 24.0, [["Cookie", "sid=" + "a" * 20 + k]], b)
+            self.assertEqual({r["flow_id"] for r in got}, {"f-a", "f-share"})
+            self.assertEqual({r["flow_id"] for r in self.h.candidates("test-acme", 24.0, [["Cookie", "sid=" + "a" * 20]], None)}, {"f-a", "f-share"})
 
     def test_newest_human_in_this_program(self):
         sess, src, subs = self.pick()

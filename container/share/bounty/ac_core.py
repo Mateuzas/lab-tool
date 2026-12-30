@@ -191,18 +191,31 @@ def parse_session(text):
     return out
 
 
+def shows(text, body):
+    """True when `body` (bytes or str) shows `text` (an account's identifier) as a whole word, any
+    case: "alice" isn't shown by "alicex", "alice-2", "alice+b@..." or "alice@..." (BE-58). An end of
+    `text` that is no letter or digit itself ("@acme.test") may touch anything."""
+    w = (text or "").strip().lower().encode("utf-8")
+    b = (body.encode("utf-8", "replace") if isinstance(body, str) else body or b"").lower()
+    if not w or w not in b:
+        return False
+    char = rb"[0-9a-z\x80-\xff]"
+    before = rb"(?<!%s)(?<!%s[._+@-])" % (char, char) if re.match(char, w) else b""
+    after = rb"(?![._+@%%\\-]?%s)" % char if re.match(char, w[-1:]) else b""   # % and \: an encoded + or @
+    return bool(re.search(before + re.escape(w) + after, b))
+
+
 def pick_session(flows, ident, others=()):
     """`ac session --from-flows` (CONTRACTS §13.1): of `flows` (dicts with "ts", "headers" = the
     request's [[name, value]...], "body" = the answer's bytes; any method), the newest whose answer
-    contains `ident` (case-insensitive) and whose request carries session headers that aren't one of
-    `others` (the other account's stored session); one whose token headers (Authorization,
-    X-*-Token) carry a JWT sub beats a newer cookie-only one (BE-44: Clerk's /v1/client shows every
-    account of the browser). -> (flow, session headers) or None."""
-    want = (ident or "").strip().lower().encode("utf-8")
+    `shows` `ident` and whose request carries session headers that aren't one of `others` (the other
+    account's stored session); one whose token headers (Authorization, X-*-Token) carry a JWT sub
+    beats a newer cookie-only one (BE-44: Clerk's /v1/client shows every account of the browser).
+    -> (flow, session headers) or None."""
     best = None
     key = lambda b: (bool(_tokens(b[1])), b[0].get("ts") or "")
     for fl in flows:
-        if not want or want not in (fl.get("body") or b"").lower():
+        if not shows(ident, fl.get("body")):
             continue
         sess = keep_session(fl.get("headers"))
         if not sess or any(o and matches(o, fl.get("headers")) for o in others):
@@ -300,9 +313,9 @@ def _linked(o, want, known, d=0):
         return False, set()
     if isinstance(o, str):
         c = claims(o) if _JWT.fullmatch(o) else None
-        if c and want in json.dumps(c).lower():
+        if c and shows(want, json.dumps(c)):
             return True, {c["sub"]}
-        return want in o.lower(), set()
+        return shows(want, o), set()
     hit, subs = False, set()
     for k in _kids(o):
         h, s = _linked(k, want, known, d + 1)
@@ -329,13 +342,13 @@ def resolve_subs(flows, ident, others=()):
     known = _known(flows)
     if want in known.values():
         return {want}
-    low, strong, weak = want.lower(), set(), set()
+    strong, weak = set(), set()
     for f in flows:
         body = f.get("body") or b""
-        shown = low.encode("utf-8") in body.lower()
-        if not low or not (shown or b"eyJ" in body) or any(o and matches(o, f.get("headers")) for o in others):
+        shown = shows(want, body)
+        if not want or not (shown or b"eyJ" in body) or any(o and matches(o, f.get("headers")) for o in others):
             continue
-        hit, s = _linked(_json(body), low, known)   # a JWT's claims may show it where the bytes don't
+        hit, s = _linked(_json(body), want, known)   # a JWT's claims may show it where the bytes don't
         if not (hit or shown):
             continue
         sess = keep_session(f.get("headers"))
@@ -366,12 +379,35 @@ def _cookies(pairs, keep):
     return "; ".join("%s=%s" % kv for kv in jar.items() if keep(*kv))
 
 
-def distinct(other, mine):
-    """The part of the other account's session that tells it apart from `mine`: cookies both carry
-    with the same value (Clerk's shared __client) and JWT cookies (their sub decides) dropped."""
+def distinct(other, mine, jwts=False):
+    """The part of the other account's session that tells it apart from `mine`: cookies and headers
+    both carry with the same value (Clerk's shared __client, a consent cookie, an app-wide token) and,
+    unless `jwts`, JWT cookies (their sub decides) dropped."""
     shared = cookie_pairs(_cookies(mine, lambda k, v: True))
-    c = _cookies(other, lambda k, v: shared.get(k) != v and not jwt_subs([[k, v]]))
-    return ([["Cookie", c]] if c else []) + [p for p in other or [] if p[0].lower() != "cookie"]
+    c = _cookies(other, lambda k, v: shared.get(k) != v and (jwts or not jwt_subs([[k, v]])))
+    return ([["Cookie", c]] if c else []) + [p for p in other or [] if p[0].lower() != "cookie" and list(p) not in (mine or [])]
+
+
+def common(flows, ident, other_ident):
+    """BE-58: the session parts that can't tell two accounts apart, for one set for the first time
+    -> [[name, value], ...] (none: []). Proof: the same GET URL answered a request with only `ident`
+    and others with only `other_ident`, so what it shares with those isn't the login. The other
+    account's own page may once have shown only `ident` there: of such requests the one sharing least
+    is this account's, and a value it carries differently (the login) is never counted as shared."""
+    seen, best = {}, None
+    for f in flows if ident and other_ident else ():
+        mine = shows(ident, f.get("body"))
+        if f.get("method") == "GET" and mine != shows(other_ident, f.get("body")):
+            parts = {(n, k): v for n, val in keep_session(f.get("headers"))
+                     for k, v in (cookie_pairs(val) if n == "Cookie" else {"": val}).items()}
+            seen.setdefault(f.get("url"), ([], []))[mine].append(parts)
+    for theirs, ours in seen.values():
+        shared = [(y, {i for x in theirs for i in x.items() & y.items()}) for y in ours] if theirs else []
+        if shared:
+            y, least = min(shared, key=lambda s: len(s[1]))
+            if best is None or len(least) < best[0]:
+                best = len(least), {(n, v) for _, s in shared for n, v in s if y.get(n, v) == v}
+    return [[n, "%s=%s" % (k, v) if k else v] for (n, k), v in best[1]] if best else []
 
 
 def account_subs(flows, ident, stored, others=(), stored_subs=()):
@@ -383,19 +419,24 @@ def account_subs(flows, ident, stored, others=(), stored_subs=()):
     return best, subs or set(stored_subs or ()) or flow_subs(best[1] if best else stored or [])
 
 
-def as_session(flows, ident, stored, others=(), near=None, other_subs=(), stored_subs=()):
+def as_session(flows, ident, stored, others=(), near=None, other_subs=(), stored_subs=(),
+               other_ident=None):
     """bounty-run --as and `ac session --from-flows` (BE-43, BE-44): the session for this account
     from its newest flows -> (session, {header name: flow it came from}) or None. The account is the
     one whose answer shows `ident` (pick_session), else the `stored` session; its subs come from that
     request (flow_subs). The other account is told apart by its subs (`other_subs`) when it has any,
     else by its stored session (`others`, see distinct); with subs, a flow is used only when
-    flow_subs is within them. Authorization / X-*-Token come from the newest flow whose tokens carry those subs (a token the browser refreshed, e.g.
-    Clerk's 60 s JWT, possibly for another host), so a cookie-only session never wins over one;
-    Cookie and the other session headers from the identified flow or a later one of the account,
-    minus any cookie holding a JWT for another sub. `near(host)` (higher = closer to the command's
-    target) ranks flows before their time. Without subs: the identified flow's session as it is.
+    flow_subs is within them. Authorization / X-*-Token come from the newest flow whose tokens carry
+    those subs (a token the browser refreshed, e.g. Clerk's 60 s JWT, possibly for another host), so
+    a cookie-only session never wins over one; Cookie and the other session headers from the identified
+    flow or a later one of the account, minus any cookie holding a JWT for another sub. An answer that shows `other_ident` too says
+    nothing about whose cookies those are: only a request with JWT subs is used then (BE-58).
+    `near(host)` (higher = closer to the command's target) ranks flows before their time. Without
+    subs: the identified flow's session as it is.
     SessionError when the other account (`other_subs`) has the same sub."""
-    kept = [f for f in flows if not any(o and matches(o, f.get("headers")) for o in others)]
+    both = lambda f: shows(ident, f.get("body")) and shows(other_ident, f.get("body"))
+    kept = [f for f in flows if not any(o and matches(o, f.get("headers")) for o in others)
+            and not (both(f) and not flow_subs(keep_session(f.get("headers"))))]
     # With the other account's subs the sub decides: one browser can hold both accounts' cookies.
     pool = flows if other_subs else kept
     best, subs = account_subs(pool, ident, stored, stored_subs=stored_subs)
