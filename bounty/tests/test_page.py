@@ -9,11 +9,20 @@ import unittest
 from unittest import mock
 
 from bounty import cli, page, show
+from bounty.intigriti import Response
 from bounty.util import BountyError, read_json, write_json
 
 # laid out like a copied page: excluded assets carry an "Out of scope" label above the real headings
 TOP = "Detail\nDescription\nWe make anvils.\nBounties\nRules of engagement\nBe nice.\nAssets\nstatus.acme.test\nOut of scope\n"
 REST = "In scope\nThe anvil API.\nOut of scope\nKnown issues\nSeverity assessment\nFAQ\nHow do I sign up?\nActivity\n"
+
+STATS = ("Overall stats\nsubmissions received\n1,414\naverage payout\n€578\naccepted submissions\n112\ntotal payouts\n€53,143\n"
+         "Activity\nada\ncreated a submission\n12/30\nacme\nclosed a submission\n12/30\nbob\ncreated a submission\n12/27\n")
+HTML = ("<html><head><title>x</title></head><body><nav><h3>FAQ</h3>menu</nav><main><lib-box><div>Description</div><p>We make <b>anvils</b>"
+        " &amp; more.</p></lib-box><script>var a='</div>'</script><button>Follow</button><div>Rules of engagement</div><div>In scope</div>"
+        "<ul><li>api.acme.test</li></ul><div>Out of scope</div><div>Severity assessment</div><div>Bounties</div><div>FAQ</div>"
+        "<div>Researchers</div><div>last contributors</div><div>carol</div>"
+        + "".join("<div>%s</div>" % x.replace("ed a", "ed </span><span> a") for x in STATS.split("\n")) + "</main><footer>Useful links</footer></body></html>")
 
 
 class Page(unittest.TestCase):
@@ -91,6 +100,52 @@ class Page(unittest.TestCase):
             with self.assertRaises(BountyError):
                 self.run_page("planted")
             self.assertIn("How do I sign up?", self.run_page())   # reading is fine
+
+    def load(self, body=HTML, status=200, handle="test-acme"):
+        out = io.StringIO()
+        with mock.patch.object(page, "_urllib_transport", return_value=Response(status, body.encode(), {})) as self.get:
+            page.run(self.ws, handle, load=True, as_json=True, out=out)
+        return json.loads(out.getvalue())
+
+    def public(self, **kw):
+        p = read_json(os.path.join(self.ws, "programs", "test-acme", "program.json"))
+        self.profile(dict(p, confidentiality="public",
+                          url="https://app.intigriti.com/auth/dashboard?redirect=/programs/acme/vdp/detail", **kw))
+
+    def test_load_a_public_page(self):
+        self.public()
+        s = self.load()
+        (method, url, headers), _ = self.get.call_args
+        self.assertEqual((self.get.call_count, method, url), (1, "GET", "https://app.intigriti.com/programs/acme/vdp/detail"))
+        self.assertNotIn("Authorization", headers)
+        self.assertEqual(s["missing"], [])
+        self.assertIn("We make anvils & more.\n", s["text"])
+        for gone in ("menu", "var a", "Follow", "Useful links", "carol", "ada", "bob"):   # researchers' names stay out
+            self.assertNotIn(gone, s["text"])
+        self.assertEqual((s["stats"]["received"], s["stats"]["accepted"], s["stats"]["average_payout"]), (1414, 112, "€578"))
+        self.assertIsNotNone(s["stats"]["new_per_day"])
+        self.assertIn("We make anvils", self.run_page())
+
+    def test_load_refusals(self):
+        with self.assertRaises(BountyError):
+            self.load()                       # not a public program
+        self.get.assert_not_called()
+        self.public()
+        self.run_page(TOP + REST)
+        for body, status in (("<main>Sign in</main>", 200), (HTML, 403), (HTML.replace("<div>FAQ</div>", ""), 200)):
+            with self.subTest(status=status), self.assertRaises(BountyError):
+                self.load(body, status)       # never replaces a page that has more
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}), self.assertRaises(BountyError):
+            self.load()
+        self.get.assert_not_called()
+        self.assertIn("How do I sign up?", self.run_page())
+
+    def test_stats(self):
+        self.assertEqual(page.stats(STATS, "2026-12-30T15:00:00Z"),
+                         {"received": 1414, "accepted": 112, "average_payout": "€578", "new_per_day": 0.5})
+        self.assertEqual(page.stats(STATS, "2027-01-02T09:00:00Z")["new_per_day"], 0.3)   # 7 days, over New Year
+        self.assertEqual(page.stats("FAQ\nActivity\n", "2026-12-30T15:00:00Z"),
+                         {"received": None, "accepted": None, "average_payout": None, "new_per_day": None})
 
 
 if __name__ == "__main__":

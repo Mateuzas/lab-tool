@@ -425,9 +425,10 @@ async function bountyRefresh(channel: { id: number }) {
       return null;
     }
     if (cmd === "bounty_page") {
-      const a = args as unknown as { handle: string; text: string | null };
+      const a = args as unknown as { handle: string; text: string | null; load: boolean };
       await sleep(80);
       const p = programs.find((x) => x.handle === a.handle)!;
+      if (a.load) a.text = "Description\nMade-up program page.\nFAQ\nActivity";
       if (a.text !== null) p.page = { saved_at: iso(0), missing: /FAQ/.test(a.text) ? [] : ["FAQ", "Activity"], outdated: false, text: a.text };
       return p.page;
     }
