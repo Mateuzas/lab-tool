@@ -19,8 +19,8 @@ SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
 FLOW_ID = re.compile(r"^[0-9a-f-]{8,64}$")
 SEVERITIES = ("tbd", "none", "low", "medium", "high", "critical")
 STATUSES = ("draft", "submitted", "accepted", "duplicate", "informative", "na", "resolved")
-KEYS = ("program", "title", "severity", "cvss", "asset", "status", "flows", "ai_used", "created",
-        "submitted", "payout_eur")
+KEYS = ("program", "title", "severity", "cvss", "asset", "endpoint", "type", "status", "flows", "ai_used",
+        "created", "submitted", "payout_eur")
 
 TEMPLATE = """{front}
 ## Summary
@@ -158,7 +158,7 @@ def new(ws, slug, title=None, handle=None, out=sys.stdout):
     if profile.get("platform") == "manual":
         note += " Manual target: this report goes to the owner."
     front = {"program": h, "title": title or "", "severity": "tbd", "cvss": "", "asset": "",
-             "status": "draft", "flows": [], "ai_used": False, "created": iso(utcnow()),
+             "endpoint": "", "type": "", "status": "draft", "flows": [], "ai_used": False, "created": iso(utcnow()),
              "submitted": None, "payout_eur": None}
     os.makedirs(os.path.join(d, "evidence"), exist_ok=True)
     write_bytes(path, TEMPLATE.format(front=dump(front), id=fid, ai_note=note).encode("utf-8"))

@@ -76,6 +76,7 @@ class Findings(Base):
         front, body = findings.parse(text)
         self.assertEqual((front["program"], front["status"], front["severity"], front["flows"]),
                          ("test-acme", "draft", "tbd", []))
+        self.assertEqual((front["asset"], front["endpoint"], front["type"]), ("", "", ""))  # to fill in for the form
         for h in ("## Summary", "## Steps to reproduce", "## Impact", "## Evidence", "## Suggested fix", "## AI usage"):
             self.assertIn(h, body)
         self.assertIn("disclose it", body)
