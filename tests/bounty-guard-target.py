@@ -180,7 +180,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/conns":
             body = b"%d\n" % open_conns[0]
             ctype = "text/plain"
-        elif self.path == "/" and (self.headers.get("Host") or "").split(":")[0] == "acme.test":
+        elif self.path == "/" and (self.headers.get("Host") or "").split(":")[0] in ("acme.test", "js3.acme.test"):
             body, ctype = VITE_HTML, "text/html"
         elif self.path == "/rjs/bot/app.js":     # BE-42: a bot wall that lets only a browser-ish client in
             ok = "curl/" in (self.headers.get("User-Agent") or "")   # the guard wraps it in the program's UA

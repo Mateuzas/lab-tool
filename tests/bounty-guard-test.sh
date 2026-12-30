@@ -74,7 +74,7 @@ docker run --rm --network none -v "$WS/testca":/w "$IMAGE" sh -c '
   openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=guard-test CA" -keyout ca.key -out ca.pem \
     -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
   openssl req -newkey rsa:2048 -nodes -subj "/CN=app.acme.test" -keyout leaf.key -out leaf.csr 2>/dev/null
-  printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\nsubjectAltName=DNS:app.acme.test,DNS:deep.app.acme.test,DNS:js2.acme.test,DNS:acme.test,DNS:community.acme.test,DNS:legacy.acme.test,DNS:other.test,DNS:shop.other.test,DNS:unrelated.test,DNS:whoami.recon.test,DNS:intranet.acme.test,DNS:meta.acme.test,IP:10.99.0.10,IP:203.0.113.10\n" > ext
+  printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\nsubjectAltName=DNS:app.acme.test,DNS:deep.app.acme.test,DNS:js2.acme.test,DNS:js3.acme.test,DNS:acme.test,DNS:community.acme.test,DNS:legacy.acme.test,DNS:other.test,DNS:shop.other.test,DNS:unrelated.test,DNS:whoami.recon.test,DNS:intranet.acme.test,DNS:meta.acme.test,IP:10.99.0.10,IP:203.0.113.10\n" > ext
   openssl x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile ext -out leaf.pem 2>/dev/null
   chmod 644 *' || { echo "test CA failed"; exit 1; }
 
@@ -124,7 +124,7 @@ mkdir -p "$WS/programs/test-broken" && echo '{"schema": 1, "handle": "test-broke
 
 # The root filesystem is read-only, so the fake names go into /etc/hosts when the container is made.
 BOUNTY_GUARD_ADD_HOSTS=""
-for n in app.acme.test deep.app.acme.test js2.acme.test acme.test community.acme.test legacy.acme.test other.test shop.other.test unrelated.test whoami.recon.test; do
+for n in app.acme.test deep.app.acme.test js2.acme.test js3.acme.test acme.test community.acme.test legacy.acme.test other.test shop.other.test unrelated.test whoami.recon.test; do
   BOUNTY_GUARD_ADD_HOSTS="$BOUNTY_GUARD_ADD_HOSTS $n:203.0.113.10"
 done
 export BOUNTY_GUARD_ADD_HOSTS="$BOUNTY_GUARD_ADD_HOSTS notls.acme.test:203.0.113.10 intranet.acme.test:10.99.0.10 meta.acme.test:169.254.169.254 intranet.unrelated.test:10.99.0.10"
@@ -957,6 +957,12 @@ got=$(python3 -c 'import json,sys; h=json.load(open(sys.argv[1]))["hosts"]["js2.
 [ -s "$WS/work/test-acme/js/js2.acme.test/rjs/bot/app.js" ] && got="$got saved" || got="$got missing"
 expect "$got" "2 [] saved" "a script the target's bot wall refuses to recon js is taken from your browser's load in the flow store, never requested"
 grep -q "reused from disk" "$WS/js2.out" && check ok "recon js says what it reused" || check bad "recon js says what it reused ($(cat "$WS/js2.out"))"
+# BE-64: a page read with curl names its scripts, which nobody requested.
+docker exec "$C" bounty-run --actor claude -- curl -s -o /dev/null "https://js3.acme.test/"
+sleep 1
+env -u CLAUDECODE host/bounty recon js --host js3.acme.test >"$WS/js5.out" 2>&1; rc=$?
+[ -s "$WS/work/test-acme/js/js3.acme.test/vite/assets/index-D1.js" ] && got=saved || got=missing
+expect "$rc $got" "0 saved" "recon js reads the scripts named in a page that was read without them ($(tail -2 "$WS/js5.out"))"
 
 echo "== (s) browse-only hosts you approve (CONTRACTS §3.5)"
 use test-acme

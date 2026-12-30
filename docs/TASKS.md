@@ -132,6 +132,7 @@ per approach (`time.jsonl` + `/v1/payouts`) after 3–4 weeks and tune the ranki
 | BE-62 | Architect | `⌘L` in the program page dialog loads a public program's page: one read per key press, no login, without researchers' names. Its numbers (received, accepted, average payout, new per day) are fields for ranking (hunter N33, user decision 2026-12-30, CONTRACTS §2.4) | done |
 | FE-11 | Frontender | Approve browse-only hosts from the app: candidates in the refusals panel (`R`), one key to approve (read) or approve for any method (§3.5) | todo |
 | FE-12 | Frontender | Guide screen (`w`, mode bar): the bounty workflow as static, scannable stages 0–7 with keys, copyable commands and what's not built yet | done |
+| BE-64 | Architect | `recon js` also reads the scripts named in pages that were read without them (curl): `bounty-ac js-flows` prints those script URLs from the guard's flow store, never the page's text, and they become seeds (hunter N35, CONTRACTS §10.7) | done |
 | BE-61 | Architect | Program list: a program Intigriti no longer lists is marked closed instead of staying open for good, a failed sync says why (hunter N29); `Enter` explains accepted-only pages before opening them (N30); a suggested host the wildcard entry doesn't cover is marked (N27) (CONTRACTS §2, §2.2) | done |
 | BE-21b | Backender | Application state + `apply-state` + auto-accept on access-granted (CONTRACTS §11.1) | done (#31) |
 | BE-14b | Backender | Sync hygiene: snapshots only on change, needs-join re-check daily (§11.2) | done (#31) |

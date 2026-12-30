@@ -236,9 +236,13 @@ def html_scripts(url, html):
     for tag in _TAG.findall(html):
         a = {m[0].lower(): m[1] or m[2] or m[3] for m in _ATTR.findall(tag)}
         ref = a.get("src") if tag[1:7].lower() == "script" else (a.get("href") if a.get("rel", "").lower() == "modulepreload" else None)
-        if ref:
-            out.append(urllib.parse.urljoin(url, ref))
-    return [u for u in dict.fromkeys(out) if urllib.parse.urlsplit(u).scheme in ("http", "https")]
+        try:
+            u = urllib.parse.urljoin(url, ref or "")
+            if ref and urllib.parse.urlsplit(u).scheme in ("http", "https"):
+                out.append(u)
+        except ValueError:   # e.g. src="http://[": not a URL
+            pass
+    return list(dict.fromkeys(out))
 
 
 def source_map_ref(js, url):

@@ -101,6 +101,8 @@ class EsModules(unittest.TestCase):
     def test_html(self):
         self.assertEqual(jc.html_scripts("https://app.acme.test/", HTML),
                          [A + "index-D1.js", A + "vendor-BxY12.js", "https://cdn.other.test/lib.js"])
+        self.assertEqual(jc.html_scripts("https://app.acme.test/", '<script src="http://[x"></script><script>1</script>'
+                                         '<script src="data:,1"></script><script src=/a.js></script>'), ["https://app.acme.test/a.js"])
 
     def test_no_modules(self):
         self.assertEqual(jc.module_urls(A + "a.js", 'var important="x";a.import("y");"./z.png";'), [])
@@ -412,11 +414,11 @@ class JsCmd(Base):
                                     for u in urls])
         self.assertEqual(s, {"scripts": urls[:1], "skipped": [], "visited": []})
 
-    def _js(self, by_claude, recs=None):
+    def _js(self, by_claude, recs=None, stage=""):
         ran = []
         with mock.patch.object(recon.guard, "running", return_value=True), \
                 mock.patch.object(recon.shell, "active_program", return_value="test-acme"), \
-                mock.patch.object(recon.guard, "_docker", return_value=(0, "", "")), \
+                mock.patch.object(recon.guard, "_docker", return_value=(0, stage, "")), \
                 mock.patch.object(recon.guard, "flow_records", return_value=("test-acme", self.RECS if recs is None else recs)):
             code = recon.js_cmd(self.ws, 7, run=lambda a: ran.append(a) or 0, by_claude=by_claude)
         return code, ran
@@ -430,9 +432,17 @@ class JsCmd(Base):
         _c, ran = self._js(True)
         self.assertEqual(ran[0][ran[0].index("--actor") + 1], "claude")
 
+    def test_scripts_named_in_a_page_are_seeds(self):
+        # BE-64: a page read with curl, its scripts never requested
+        main, named = self.RECS[0]["url"], "https://deep.app.acme.test/_next/main.js"
+        for recs, want in (([], [named]), (None, [main, named])):
+            self._js(False, recs, json.dumps({"staged": 0, "named": [named] + want[:-1]}))
+            with open(os.path.join(self.ws, "work", "test-acme", "js", "seeds.json")) as f:
+                self.assertEqual(json.load(f)["scripts"], want)
+
     def test_gates(self):
         with self.assertRaises(BountyError) as cm:
-            self._js(False, recs=[])
+            self._js(False, recs=[], stage='{"staged": 0}')      # an image from before BE-64
         self.assertEqual(cm.exception.exit_code, 1)
         p = profile()
         p["rules"]["ai_use"] = "forbidden"
