@@ -8,7 +8,7 @@ import unittest
 import urllib.parse
 from unittest import mock
 
-from bounty import cli, intigriti, sync
+from bounty import changes, cli, intigriti, sync
 from bounty.intigriti import Client, Response
 from bounty.util import BountyError, read_json, read_jsonl
 from bounty.tests import fixtures as fx
@@ -185,6 +185,35 @@ class TestSync(unittest.TestCase):
         idx = sync.run(make_client(api), self.ws, now=NOW, log=lambda m: None)
         self.assertEqual(idx["counts"]["detail_errors"], 1)
         self.assertEqual(idx["errors"][0]["handle"], "intigriti-acme")
+        prog = lambda: read_json(os.path.join(self.ws, "programs", "intigriti-acme", "program.json"))
+        self.assertEqual((prog()["detail"], prog()["detail_error"]), ("error", "after 3 retries: HTTP 500"))
+        idx = sync.run(make_client(api), self.ws, now=NOW + datetime.timedelta(hours=1), log=lambda m: None)
+        self.assertEqual((idx["detail_fetched"], prog()["detail"]), (["intigriti-acme"], "ok"))   # tried again
+        self.assertNotIn("detail_error", prog())
+
+    def test_program_gone_from_the_list_is_closed(self):
+        """BE-61: Intigriti drops a program from its list; its last state must not stay "open" for good."""
+        api = FakeAPI(*world())
+        run = lambda h, **kw: sync.run(make_client(api), self.ws, now=NOW + datetime.timedelta(hours=h), log=lambda m: None, **kw)
+        prog = lambda: read_json(os.path.join(self.ws, "programs", "intigriti-acme", "program.json"))
+        run(0)
+        scope_before, acme = prog()["scope"], api.records.pop(0)
+        self.assertEqual(run(1, handle="beta")["unlisted"], [])   # one program's sync says nothing about the others
+        with mock.patch.object(sync, "_records", side_effect=lambda b, w, real=sync._records: (real(b, w)[0], 99)):
+            self.assertEqual(run(2)["unlisted"], [])              # the list ended early
+        self.assertEqual(prog()["status"], "open")
+        idx = run(3)
+        self.assertEqual((idx["unlisted"], idx["counts"]["programs"]), (["intigriti-acme"], 2))
+        self.assertIn("intigriti-acme", idx["handles"])
+        self.assertEqual((prog()["status"], prog()["unlisted_since"], prog()["scope"]),
+                         ("closed", "2026-11-13T15:00:00Z", scope_before))
+        events, _ = changes.run(self.ws)
+        self.assertEqual([(h, e["kind"]) for h, e in events], [("intigriti-acme", "program-closed")])
+        self.assertEqual(run(4)["unlisted"], [])                  # said once
+        api.records.insert(0, acme)
+        run(5)
+        self.assertEqual((prog()["status"], prog()["detail"]), ("open", "ok"))
+        self.assertNotIn("unlisted_since", prog())
 
     def test_scope_value_that_is_no_url_does_not_stop_the_sync(self):
         recs, det, acts = world()

@@ -487,6 +487,7 @@ kbd {
 .pg-refresh.spinning kbd { display: none; }
 .pg-error { margin: -4px 0 0; color: var(--stop); }
 .pg-error[hidden] { display: none; }
+.pg-error[data-kind="accepted-only"] { color: var(--ink-soft); }
 
 .pg-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pg-filter { position: relative; flex: 0 1 340px; min-width: 180px; }

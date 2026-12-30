@@ -83,7 +83,7 @@ const iso = (minAgo: number) => new Date(Date.now() - minAgo * 60000).toISOStrin
 const programs = progMode.startsWith("empty") ? [] : ROWS.map(([handle, name, url, industry, total, f, i, flags, excluded]) => ({
   handle, name, url, industry, total,
   factors: { payout: f[0], findability: f[1], competition: f[2], friction: f[3] },
-  inputs: { max_eur: i[0], min_eur: i[1], surface: i[2], days_since_scope_change: i[3], confidentiality: i[4], rate_limit_rps: i[5] },
+  inputs: { max_eur: i[0], min_eur: i[1], surface: i[2], days_since_scope_change: i[3], confidentiality: i[4], rate_limit_rps: i[5] } as Record<string, number | string | null>,
   flags, excluded,
   application: null as { state: string; ts: string } | null,
   page: { saved_at: null, missing: ["Description", "FAQ", "Activity"], outdated: false } as { saved_at: string | null; missing: string[]; outdated: boolean; text?: string },
@@ -93,6 +93,15 @@ programs.slice(1, 3).forEach((p, n) => { p.page = { saved_at: iso(60 * 24 * (n +
 // Application state (CONTRACTS §11.1) on the first few join programs.
 programs.filter((p) => !p.excluded && p.flags.includes("join")).slice(0, 3)
   .forEach((p, n) => { p.application = { state: ["applied", "accepted", "rejected"][n], ts: iso(60 * 24 * (n + 2)) }; });
+// ?made=1 (BE-61): a made-up application-only program first in the join list, and one whose sync failed.
+if (new URLSearchParams(location.search).has("made") && programs.length) {
+  const like = (name: string, flag: string, inputs: Record<string, string>) => {
+    const p = structuredClone(programs[0]);
+    programs.push({ ...p, handle: `intigriti-${name.toLowerCase().replace(/ /g, "-")}`, name, flags: [flag], application: null, inputs: { ...p.inputs, surface: null, ...inputs } });
+  };
+  like("Example Application Program", "join", { confidentiality: "application" });
+  like("Example Failed Program", "detail-error", { detail_error: "after 3 retries: network error (URLError)" });
+}
 // Manual targets (CONTRACTS §11.3): ?m=0 hides them.
 const MANUAL = new URLSearchParams(location.search).get("m") === "0" || progMode.startsWith("empty") ? [] : [
   { handle: "manual-friends-site", name: "Friend's site", scope_in: 2, scope_out: 0, authorized_by: "Owner", expires: "2026-12-31" },
@@ -219,7 +228,7 @@ if (new URLSearchParams(location.search).get("recon") === "1") {
 }
 // ---- Scope gaps (BE-39, CONTRACTS §2.2): Dropbox names hosts outside its scope list.
 type Gap = { host: string; entry: { type: string; value: string }; quote?: string | null; source?: string | null;
-  vendor?: string | null; evidence?: Record<string, unknown> | null; review?: string | null };
+  vendor?: string | null; off_pattern?: boolean; evidence?: Record<string, unknown> | null; review?: string | null };
 // In the backend's order (BE-41): redirect, quoted (text or vendor label), page call, recon js.
 let scopeGaps: Gap[] = [
   { host: "dropbox.com", entry: { type: "domain", value: "dropbox.com" }, quote: null,
@@ -228,7 +237,7 @@ let scopeGaps: Gap[] = [
     quote: "Sign-in is provided through Clerk.", source: "rules",
     evidence: { ts: iso(3), referer: "https://www.dropbox.com/login", url: "https://clerk.dropbox.com/npm/clerk.browser.js" } },
   { host: "search-bff.dropboxbusiness.net", entry: { type: "url", value: "search-bff.dropboxbusiness.net/api/*" },
-    quote: "The search API under search-bff.dropboxbusiness.net/api/* is part of this program too.", source: "scope: *.dropboxbusiness.com" },
+    quote: "The search API under search-bff.dropboxbusiness.net/api/* is part of this program too.", source: "scope: *.dropboxbusiness.com", off_pattern: true },
   { host: "kyc.dropbox.com", entry: { type: "domain", value: "kyc.dropbox.com" }, quote: null,
     evidence: { ts: iso(5), referer: "https://www.dropbox.com/account", url: "https://kyc.dropbox.com/v2/status" } },
   { host: "leadapi.dropboxer.net", entry: { type: "domain", value: "leadapi.dropboxer.net" }, quote: null,

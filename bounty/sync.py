@@ -9,6 +9,7 @@ none is needed).
 import datetime
 import json
 import os
+import re
 import sys
 
 from bounty import normalise, scope
@@ -36,6 +37,7 @@ def _records(body, what):
 
 
 def fetch_programs(client):
+    """(list records, whether that is the whole list)."""
     out, offset = [], 0
     while True:
         try:
@@ -48,7 +50,7 @@ def fetch_programs(client):
         out.extend(recs)
         offset += len(recs)
         if not recs or total is None or offset >= int(total):
-            return out
+            return out, total is not None and offset >= int(total)
 
 
 def fetch_new_activities(client, known):
@@ -202,7 +204,7 @@ def run(client, ws, handle=None, now=None, log=None, full=False):
     cfg = load_ranking(ws)
     fx = cfg["fx"]
 
-    records = fetch_programs(client)
+    records, whole_list = fetch_programs(client)
     existing = {}
     for p in store.programs():
         if p.get("platform_id"):
@@ -292,6 +294,8 @@ def run(client, ws, handle=None, now=None, log=None, full=False):
                 prog["scope_suggestions"] = scope.from_text(prog)   # BE-39: hosts its text names, never added
         except Exception as e:  # one program's odd text never stops the sync
             errors.append({"handle": h, "code": "parse", "message": "scope suggestions: %s" % type(e).__name__})
+        if state == "error":
+            prog["detail_error"] = re.sub(r"^GET \S+ failed ", "", errors[-1]["message"])
         if state == "not-fetched" and status == "open":
             counts["detail_kept"] += 1
             state = prog["detail"] if prog["detail"] in ("ok", "needs-join") else state
@@ -310,6 +314,17 @@ def run(client, ws, handle=None, now=None, log=None, full=False):
                 write_bytes(os.path.join(raw, name), body)
             snapshots.append(h)
         handles.append(h)
+    # Dropped from Intigriti's list: closed, or your access ended. Without this its last state stays "open" for good.
+    unlisted = []
+    for h in store.handles() if whole_list and not handle else []:
+        prog = read_json(store.program_path(h)) or {}
+        if prog.get("platform") == "intigriti" and prog.get("status") == "open" and h not in prevs:
+            prog.update(status="closed", unlisted_since=synced_at)
+            for path in (store.program_path(h), store.snapshot_path(h, ts)):
+                write_json(path, prog)
+            unlisted.append(h)
+    handles += unlisted      # `programs changes` reports them
+    snapshots += unlisted
     append_jsonl(store.activities_path(), new_acts)   # last: after an aborted sync they still count as new
 
     index = {
@@ -321,6 +336,7 @@ def run(client, ws, handle=None, now=None, log=None, full=False):
         "detail_fetched": sorted(plan),
         "handles": sorted(handles),
         "snapshots": sorted(snapshots),
+        "unlisted": unlisted,
         "counts": counts,
         "requests": client.requests,
         "errors": errors,

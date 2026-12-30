@@ -68,10 +68,10 @@ Built from the API (docs/research/intigriti-api.md). `raw/` keeps the responses 
   "platform_id": "0083a5bf-…",
   "name": "Acme",
   "url": "https://app.intigriti.com/…/detail",  // webLinks.detail
-  "status": "open",                          // open | suspended | closed  (status.value, lower case)
+  "status": "open",                          // open | suspended | closed  (status.value, lower case; closed + "unlisted_since" when a complete list no longer has it, BE-61)
   "confidentiality": "public",               // public | registered | application
   "industry": "Software",
-  "detail": "ok",                            // ok | needs-join (detail 403) | error | not-fetched (program not open; scope/rules from an earlier sync are kept)
+  "detail": "ok",                            // ok | needs-join (detail 403) | error (why: "detail_error"; retried at the next sync) | not-fetched (program not open; scope/rules from an earlier sync are kept)
   "synced_at": "2026-11-13T12:00:00Z",
   "first_seen_at": "2025-01-10T08:00:00Z",   // earliest activity we have for it; null if none
   "bounty": {"min": 50, "max": 10000, "currency": "EUR", "min_eur": 50, "max_eur": 10000},
@@ -123,7 +123,8 @@ them, each one visible and logged. Suggestions (never added on their own; a host
 scope, an IP literal or already decided is never suggested):
 - **text**: a hostname in a `scope.in` description or `rules.text`, found on sync and stored in
   `program.json` as `scope_suggestions: [{host, entry, quote, source}]` (`quote` = the sentence,
-  `source` = `scope: <entry value>` or `rules`). Not suggested: the platforms' and reference domains
+  `source` = `scope: <entry value>` or `rules`; `off_pattern: true` = named in a wildcard entry's note,
+  which doesn't cover it, so it may only be a link, BE-61). Not suggested: the platforms' and reference domains
   (`NON_TARGETS` in bounty/scope.py: intigriti, hackerone, bugcrowd, yeswehack, example.*, owasp,
   mitre, first, nist), email domains (`@host`), file names (`app.js`). `entry` is `url` (the named
   path/port, e.g. `search-bff.x.com/api/*`) or `domain`; a mention of the whole host beats one with a

@@ -158,7 +158,8 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
   let loadError = "";
   let running = false;
   let progress: { done: number; total: number; text: string } | null = null;
-  let refreshError: { code: string; message: string } | null = null;
+  /** `own`: the message stands alone; otherwise it's why a refresh failed. */
+  let refreshError: { code: string; message: string; own?: boolean } | null = null;
   let changes: ChangeEvent[] = [];
   let changesOpen = false;
   let alerts: AlertState | null = null;
@@ -398,7 +399,11 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     const conf = p.inputs.confidentiality;
     td(conf ? CONF[conf] ?? conf : DASH, "conf");
     const flags = td("", "flags");
-    for (const f of p.flags) flags.append(el("span", `flag flag-${f}`, f));
+    for (const f of p.flags) {
+      const tag = el("span", `flag flag-${f}`, f);
+      if (f === "detail-error") tag.title = `No scope or rules: the last sync failed (${p.inputs.detail_error ?? "no reason stored"}). The next one tries again.`;
+      flags.append(tag);
+    }
 
     const link = td("", "link");
     const b = el("button", "pg-open");
@@ -470,7 +475,7 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     } catch (e) {
       p.application = before;
       if (name) appTag(name, p);
-      refreshError = { code: "application", message: `couldn't mark ${p.name || p.handle} ${state}: ${String(e)}` };
+      refreshError = { code: "application", own: true, message: `couldn't mark ${p.name || p.handle} ${state}: ${String(e)}` };
       drawChrome();
     }
   }
@@ -514,6 +519,7 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
   }
 
   function select(handle: string) {
+    if (refreshError?.code === "accepted-only" && handle !== selected) { refreshError = null; drawChrome(); }
     selected = handle;
     markSelected();
   }
@@ -566,8 +572,9 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     err.hidden = !refreshError;
     if (refreshError) {
       const cached = ranking?.programs.length ? " The table shows the last sync." : "";
-      err.textContent = `Refresh failed: ${refreshError.message}${cached}`;
+      err.textContent = refreshError.own ? refreshError.message : `Refresh failed: ${refreshError.message}${cached}`;
       err.title = refreshError.code;
+      err.dataset.kind = refreshError.code;
     }
 
     const refresh = $<HTMLButtonElement>("pg-refresh");
@@ -593,7 +600,8 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     toggleLabel(ch, `${changes.length} ${changes.length === 1 ? "change" : "changes"}`, "c");
     $("pg-changes-list").hidden = !(changesOpen && changes.length);
 
-    opts.setModeState(running ? "Refreshing" : refreshError ? "Refresh failed" : "", running ? "running" : refreshError ? "problem" : "idle");
+    const failed = refreshError && !refreshError.own;
+    opts.setModeState(running ? "Refreshing" : failed ? "Refresh failed" : "", running ? "running" : failed ? "problem" : "idle");
   }
 
   function toggleLabel(b: HTMLElement, text: string, key: string) {
@@ -633,10 +641,17 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
 
   // ---- Actions ----
   async function open(p: RankedProgram) {
+    // Intigriti hides these pages until you're accepted (BE-61). Not blocked: it may be where you apply.
+    const told = refreshError?.code === "accepted-only";
+    refreshError = !told && isJoin(p) && p.inputs.confidentiality === "application"
+      ? { code: "accepted-only", own: true, message: `Intigriti shows ${p.name || p.handle} in full only to accepted researchers. Press Enter again to open its page anyway.` }
+      : refreshError?.own ? null : refreshError;
+    drawChrome();
+    if (refreshError?.code === "accepted-only") return;
     try {
       await invoke("open_program", { url: p.url });
     } catch (e) {
-      refreshError = { code: "open", message: `couldn't open ${p.handle}: ${String(e)}` };
+      refreshError = { code: "open", own: true, message: `couldn't open ${p.handle}: ${String(e)}` };
       drawChrome();
     }
   }

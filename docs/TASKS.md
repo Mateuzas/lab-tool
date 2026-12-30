@@ -131,6 +131,7 @@ per approach (`time.jsonl` + `/v1/payouts`) after 3–4 weeks and tune the ranki
 | BE-60 | Architect | `finding evidence` hides secret-looking fields in every text body, not only in small JSON objects and forms: lists, bodies over 20 KB, streams, scripts, HTML and multipart stayed readable (hunter N31). The report checker also sees `-b'…'`, `--oauth2-bearer` and Python cookies, and is fast on long values (CONTRACTS §7) | done |
 | FE-11 | Frontender | Approve browse-only hosts from the app: candidates in the refusals panel (`R`), one key to approve (read) or approve for any method (§3.5) | todo |
 | FE-12 | Frontender | Guide screen (`w`, mode bar): the bounty workflow as static, scannable stages 0–7 with keys, copyable commands and what's not built yet | done |
+| BE-61 | Architect | Program list: a program Intigriti no longer lists is marked closed instead of staying open for good, a failed sync says why (hunter N29); `Enter` explains accepted-only pages before opening them (N30); a suggested host the wildcard entry doesn't cover is marked (N27) (CONTRACTS §2, §2.2) | done |
 | BE-21b | Backender | Application state + `apply-state` + auto-accept on access-granted (CONTRACTS §11.1) | done (#31) |
 | BE-14b | Backender | Sync hygiene: snapshots only on change, needs-join re-check daily (§11.2) | done (#31) |
 | BE-23 | Backender | Manual handles in the Tauri commands + `bounty_manual_list` + `program-closed`/`program-reopened` kinds (§10.5, §11.3) | done (#31) |
