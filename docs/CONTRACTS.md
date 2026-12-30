@@ -563,9 +563,11 @@ into `findings/<id>/evidence/<flow_id>.txt` (request line, headers, body; respon
 body) and adds the ids to `flows`. Read by `bounty-evidence` (root, `docker exec`; no traffic).
 **Redacted:** values of `Cookie`/`Set-Cookie` (cookie names kept: `sid=<redacted>`),
 `Authorization`, `Proxy-Authorization` and any header whose name contains token, secret, session,
-auth, csrf, key or password; token-like URL query values (`***`); in JSON and form bodies, the values
-of secret-looking fields (password, pass, token, secret, otp, api key, session, refresh, pin, code…).
-Other body content is kept up to 20 KB (binary as `[n bytes]`) and is **not** redacted: each file
+auth, csrf, key or password; token-like URL query values (`***`); in every text body, the values
+of secret-looking fields (password, pass, token, secret, otp, api key, session, refresh, pin, code…):
+by format for JSON and forms, by pattern for anything else (broken JSON, event streams, JSON lines,
+scripts, HTML form fields and meta tags, multipart), plus `Bearer`/`Basic` values and JWTs. This runs
+before the cut to 20,000 characters. Other body content is **not** redacted (binary: `[n bytes]`): each file
 starts with a line saying so. Review evidence before submitting.
 
 ## 8. Secrets (ADR 006)

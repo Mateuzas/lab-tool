@@ -39,16 +39,17 @@ _HIDDEN = re.compile(r"<[^<>]*>|\[redacted[^\]]*\]|(?-i:\$\{?[A-Z][A-Z0-9_]*\}?(
 # a header or field anywhere in the text: in a curl command, JSON, a URL, a table, a sentence. The names are
 # those bounty-evidence hides (SECRET_FIELD), but not "code", which is an error code most of the time
 _FIELD = re.compile(r"([\"'`]?)(?<![\w.-])([\w.-]*(?:(?<!by)pass(?:word|wd)?|secret|token|otp|mfa|(?:api|private)[ _-]?key|"
-                    r"session(?:[ -]id)?|cookie|auth(?:orization)?|credential|refresh|pin))\\?[\"'`]?[ \t]*[:=][ \t*]*"
+                    r"session(?:[ _-]?id)?|cookie|auth(?:orization)?|credential|refresh|pin))\\?[\"'`]?[ \t]*[:=][ \t*]*"
                     r"(?:\\?[\"'`](?=\S))?([^\"'`|&\\\r\n]*)", re.I)
 _SECRET = re.compile(r"(?!/|https?:|[a-z_]+=\w)(?=\S*\d)\S{8,}", re.I)  # not a word, a path or userId=7
 # curl's cookie and user:password; without = or : it's a file, and with :// it's another tool's URL
 # shortcut: https://user:password@host passes, because redirect and SSRF payloads look the same
-_CURL = re.compile(r"(?<!\S)(-\w*[bu]|--cookie|--user)[ \t]+\$?(?:[\"'][^\"'=:]+[=:](?!//)([^\"'\r\n]*)"
+_CURL = re.compile(r"(?<!\S)(-\w*[bu]|--cookie|--user)(?:[ \t]+|(?=\$?[\"']))\$?(?:[\"'][^\"'=:]+[=:](?!//)([^\"'\r\n]*)"
                    r"|[^\s\"'=:]+[=:](?!//)((?:<[^<>]*>|\S)*))")
 _PERSONAL = re.compile(r'"(\w*(?:first_?name|last_?name|full_?name|surname|phone|mobile|street|address|zip|postal|'
                        r'birth|iban)\w*)"\s*:\s*"([^"]+)"', re.I)
-_EMAIL = re.compile(r"[\w.+-]+@(?!(?:intigriti\.me|wearehackerone\.com|bugcrowdninja\.com)\b)[\w-]+\.[\w.-]+")
+_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@(?!(?:intigriti\.me|wearehackerone\.com|bugcrowdninja\.com)\b)[\w-]+\.[\w.-]+")
+_OPAQUE = re.compile(r"(--oauth2-bearer)[ \t=]+([^\s|]+)|\b(cookies)\s*=\s*\{([^{}]*)\}")  # curl's token; Python's dict
 _TRACING = re.compile(r"^x-amzn-trace-id:.*$", re.I | re.M)  # a log ID, although it can say session=...
 # a file named in the evidence table; a full ID there can be anything (a chat, an object)
 _NAMED = re.compile(r"`([0-9a-f]{8}|[\w.-]+\.(?:txt|json|html|pdf|png|jpe?g|gif|mp4|mov|webm))`")
@@ -108,6 +109,9 @@ def credentials(text):
         if redact_core._code(m) != m.group(0) and _left(m.group(0)[5:]):
             found.add("code")
     found |= {option for option, *value in _CURL.findall(text) if _left("".join(value))}
+    for option, value, cookies, pairs in _OPAQUE.findall(text):
+        if _left(value) or any(_left(v) for v in re.findall(r":\s*([\"'][^\"']*[\"'])", pairs)):
+            found.add(option or cookies)
     for quote, name, value in _FIELD.findall(text):
         left = _left(value.split(";")[0] if name.lower() == "set-cookie" else value)
         if left and (quote and len(left) == 1 or _SECRET.match(left[0]) or
