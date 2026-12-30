@@ -29,6 +29,7 @@ def summary(ws, handle):
     return {
         "handle": handle, "name": profile.get("name"), "platform": profile.get("platform"),
         "url": profile.get("url"), "status": profile.get("status"), "detail": profile.get("detail"),
+        "detail_error": profile.get("detail_error"), "unlisted_since": profile.get("unlisted_since"),
         "bounty": profile.get("bounty"), "legal_basis": profile.get("legal_basis"),
         "authorization": profile.get("authorization"),
         "rules": {k: rules.get(k) for k in ("rate_limit_rps", "automation", "ai_use", "request_header",
@@ -57,6 +58,10 @@ def show(ws, handle=None, as_json=False, out=sys.stdout):
     r, b = s["rules"], s["bounty"] or {}
     w = out.write
     w("%s (%s, %s)\n%s\n" % (s["name"], s["handle"], s["status"], s["url"] or ""))
+    if s["unlisted_since"]:
+        w("not in Intigriti's list since %s: closed, or your access ended\n" % s["unlisted_since"])
+    if s["detail_error"]:
+        w("no scope or rules, the last sync failed (%s); the next one tries again\n" % s["detail_error"])
     if b.get("max"):
         w("bounty: %s–%s %s\n" % (b.get("min"), b.get("max"), b.get("currency") or ""))
     w("rules: %s req/s, automation %s, AI %s%s%s\n" % (

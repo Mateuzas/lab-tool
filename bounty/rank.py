@@ -56,6 +56,7 @@ def inputs(p, now):
     rules = p.get("rules") if detail_ok else None
     inp = {
         "detail": p.get("detail"),
+        "detail_error": p.get("detail_error"),
         "max_eur": b.get("max_eur"),
         "min_eur": b.get("min_eur"),
         "confidentiality": p.get("confidentiality"),

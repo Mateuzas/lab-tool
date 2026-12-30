@@ -68,6 +68,13 @@ def _compiled(profile, gp):
     return ins, outs
 
 
+def _enforced(e, gp):
+    try:
+        return gp.compile_entry(e, False) is not None
+    except gp.PolicyError:
+        return False
+
+
 def _standing(host, ins, outs, gp):
     """'in' | 'out' | None for a host, with the guard's matchers at host level."""
     if any(gp.entry_whole_host(e) and gp.entry_matches_host(e, host, True) for e in outs):
@@ -90,6 +97,7 @@ def from_text(profile):
     named with two paths keeps the first, widen by hand in the profile if a program ever needs both)."""
     gp = _gp()
     ins, outs = _compiled(profile, gp)
+    patterns = {"scope: " + e["value"] for e in gp.in_entries(profile) if "*" in (e.get("value") or "") and _enforced(e, gp)}
     found = {}
     for source, text in _texts(profile):
         for sentence in _SENTENCE.split(text):
@@ -106,6 +114,8 @@ def from_text(profile):
                 value = host + (m.group(2) or "") + (path if path.strip("/*") else "")
                 found[host] = {"host": host, "entry": {"type": "url" if limited else "domain", "value": value},
                                "quote": sentence.strip()[:300], "source": source}
+                if source in patterns:   # not covered (checked above), so the note may only link it (BE-61)
+                    found[host]["off_pattern"] = True
     return list(found.values())
 
 
@@ -360,7 +370,8 @@ def list_cmd(ws, handle=None, as_json=False, out=sys.stdout, records=None):
     for s in d["suggestions"]:
         w("  %-40s %s\n" % (s["host"], s["entry"]["value"]))
         if s.get("quote"):
-            w("      \"%s\" (%s%s)\n" % (s["quote"], s["source"], "; names " + s["vendor"] if s.get("vendor") else ""))
+            w("      \"%s\" (%s%s)\n" % (s["quote"], s["source"], "; names " + s["vendor"] if s.get("vendor")
+                                              else "; doesn't match that pattern" if s.get("off_pattern") else ""))
         w("      %s\n" % evidence_text(s["evidence"]) if s.get("evidence") else "")
     if d["suggestions"]:
         w("approve (you only): program scope approve HOST · dismiss: program scope reject HOST\n")

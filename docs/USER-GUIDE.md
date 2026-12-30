@@ -70,7 +70,7 @@ followed or top-25 programs; bounty raised; rules changed or program suspended/c
 |---|---|
 | `j` `k` / `↓` `↑` | move the selection |
 | `Home` `End` `G`, `PgUp` `PgDn` | first / last row, a screen at a time |
-| `Enter` / `o` | open the program on Intigriti |
+| `Enter` / `o` | open the program on Intigriti. A program you have to apply for says first that only accepted researchers see it in full; press again to open it anyway |
 | `/` | filter by name, handle or industry (`Esc` clears) |
 | click a heading | sort by that column |
 | `r` | refresh from Intigriti now |

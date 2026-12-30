@@ -231,6 +231,8 @@ def cmd_sync(args, ws):
           "%d new activities; %d requests; index sync/%s.json"
           % (c["programs"], c["open"], c["detail_ok"], c["needs_join"], c["detail_errors"],
              c["details_planned"], idx["mode"], c["activities_new"], idx["requests"], idx["ts"]))
+    for h in idx["unlisted"]:
+        print("no longer in Intigriti's list, marked closed: " + h)
     for e in idx["errors"]:
         sys.stderr.write("bounty: %s: %s: %s\n" % (e["code"], e["handle"], e["message"]))
     if not args.handle:

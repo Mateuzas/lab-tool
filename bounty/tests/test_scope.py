@@ -93,6 +93,7 @@ class Suggestions(unittest.TestCase):
         self.assertEqual(s["entry"], {"type": "url", "value": "search-bff.x.com/api/*"})
         self.assertIn("API endpoints under", s["quote"])
         self.assertEqual(s["source"], "scope: *.shop.x.com")
+        self.assertTrue(s["off_pattern"])   # BE-61: named in that entry's note, but *.shop.x.com doesn't cover it
         self.assertEqual(got["login.x.com"]["entry"], {"type": "domain", "value": "login.x.com"})
 
     def test_whole_host_mention_beats_a_path_and_applies_without_a_sync(self):

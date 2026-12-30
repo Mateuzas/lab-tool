@@ -28,6 +28,7 @@ export type ScopeGap = {
   entry: { type: string; value: string };
   quote?: string | null;
   source?: string | null;
+  off_pattern?: boolean;    // named in a wildcard entry's note, but that pattern doesn't cover it (BE-61)
   vendor?: string | null;   // the quote names this host by a label (BE-41: "…provided through Clerk")
   evidence?: Record<string, unknown> | null;
   review?: string | null;
@@ -40,7 +41,7 @@ function gapSource(g: ScopeGap): [string, string] {
   const e = g.evidence ?? {};
   const ev = !g.evidence ? "" : "location" in e ? `${e.from} answered ${e.status} → ${e.location}`
     : "file" in e ? `Named in ${e.file}, line ${e.line}${e.excerpt ? `: …${e.excerpt}…` : ""}` : `Your browser called ${e.url} from ${e.referer ?? "an in-scope page (XHR)"}`;
-  const src = "location" in e ? "redirect" : g.vendor ? `names ${g.vendor}` : g.quote ? (g.source === "rules" ? "rules text" : "scope note")
+  const src = "location" in e ? "redirect" : g.off_pattern ? "doesn't match" : g.vendor ? `names ${g.vendor}` : g.quote ? (g.source === "rules" ? "rules text" : "scope note")
     : "file" in e ? "recon js" : "page call";
   return [src, ev];
 }
@@ -312,11 +313,11 @@ export function setupLookHere(opts: {
       if (path) host.append(el("span", "g-path", path));
       host.title = g.entry.value;
       const [src, ev] = gapSource(g);
-      const chip = el("span", g.review ? "sig g-src review" : "sig g-src", g.review ? "check again" : src);
+      const chip = el("span", g.review || src === "doesn't match" ? "sig g-src review" : "sig g-src", g.review ? "check again" : src);
       const why = el("span", "g-why");
       if (g.review) why.append(`Approved earlier, but ${g.review}. a keeps it, d removes it.`);
       else {
-        if (g.quote) { why.append(el("q", "", g.quote)); if (g.source && g.source !== "rules") why.append(` (${g.source})`); }
+        if (g.quote) { why.append(el("q", "", g.quote)); if (g.source && g.source !== "rules") why.append(` (${g.source}${g.off_pattern ? ", which doesn't cover this host" : ""})`); }
         if (ev) why.append(g.quote ? ` · ${ev}` : ev);
       }
       li.append(host, chip, why);
