@@ -533,7 +533,7 @@ user and the copilot write here (hunter/ may write `findings/**`, never `program
 
 Front matter (a flat YAML subset: `key: value`, inline lists `[a, b]`, `null`, `true/false`,
 numbers, strings):
-`program, title, severity (tbd|none|low|medium|high|critical), cvss, asset, status
+`program, title, severity (tbd|none|low|medium|high|critical), cvss, asset, endpoint, type, status
 (draft|submitted|accepted|duplicate|informative|na|resolved), flows: [flow_id…], ai_used: bool,
 created, submitted, payout_eur`. Body sections: Summary, Steps to reproduce, Impact, Evidence,
 Suggested fix, AI usage. `payout_eur` is filled by hand when paid (it feeds §14's €/h).

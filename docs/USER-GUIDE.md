@@ -40,6 +40,8 @@ shell, the Claude copilot, recon mapping and the access-control check all go thr
 6. **Check access control** between your two test accounts with `host/bounty ac …` (below).
 7. **Draft findings** in `workspace/bounty/findings/<handle>-<slug>/finding.md` (the copilot can
    write these; CONTRACTS §7 for the fields). Pull evidence with `host/bounty flows export`.
+   Then ask the copilot to get the report ready to submit: it checks for empty parts, readable
+   credentials and personal data, and fills the finding's `submit/` folder with what the form asks for.
    Confirm everything by hand and submit on Intigriti yourself.
 8. **Stop.** `g` stops the guard (removes the container; flows and hunter's home are kept).
    Starting Lab mode also stops it.

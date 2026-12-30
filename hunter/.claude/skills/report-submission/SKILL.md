@@ -36,8 +36,8 @@ the user writes that report without you.
 ## 2. Write `finding.md`
 
 `../host/bounty finding new <slug> --title "…"` makes the file, `../host/bounty finding evidence <id> <flow id>…`
-adds requests (full IDs, from `../host/bounty flows --json`). In the front matter, add `endpoint` and
-`type`, and put the full CVSS 3.1 vector in `cvss`.
+adds requests (full IDs, from `../host/bounty flows --json`). In the front matter, fill in `asset`,
+`endpoint` and `type`, and put the full CVSS 3.1 vector in `cvss`.
 
 - **Title**: the kind of bug, the feature, and what the attacker gets from whom.
 - **Summary**: who, what and the result, in a few sentences that make sense on their own.
