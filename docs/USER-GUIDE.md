@@ -180,7 +180,7 @@ connect.
 | `program show [H] [--json]` | one program at a glance: scope, rules, legal basis (and whether the owner's written note is recorded), recon, findings, time; default the active program |
 | `finding new <slug> [--title T] [--handle H]` | a draft at `findings/<handle>-<slug>/finding.md` with front matter and the report sections |
 | `finding list [--handle H] [--json]` | your findings, newest first (older drafts without front matter are read too) |
-| `finding evidence <id> FLOW_ID…` | copies flows into `findings/<id>/evidence/` with credentials redacted (headers, URL tokens, secret JSON/form fields); other body content is kept, so review it before attaching |
+| `finding evidence <id> FLOW_ID…` | copies flows into `findings/<id>/evidence/` with credentials redacted (headers, URL tokens, secret-looking fields in any text body); other body content is kept, so review it before attaching |
 | `time start [note]` / `time stop` / `time status` | a timer per program (default the active one); starting another stops the running one |
 | `time report [--since DAYS] [--json]` | hours, findings by status and payouts per program (`payout_eur` in each finding), plus a total line with your real Intigriti payouts and overall €/h |
 | `payouts sync` | your own Intigriti payouts into `payouts.json` (also done by every full `programs sync`, so the app keeps it current) |

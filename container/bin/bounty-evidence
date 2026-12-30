@@ -24,40 +24,76 @@ SHARE = os.environ.get("BOUNTY_SHARE", "/usr/local/share/bounty")
 sys.path.insert(0, SHARE)
 import ac_core  # noqa: E402  (redact_url)
 import guard_policy as gp  # noqa: E402
+import redact_core  # noqa: E402
 
 FLOWS = "/var/lib/bounty-guard/flows"
 MAX_BODY = 20 * 1024
 SECRET_HEADER = re.compile(r"(token|secret|session|auth|csrf|xsrf|key|password|cookie)", re.I)
 FLOW_ID = re.compile(r"^[0-9a-f-]{8,64}$")
-SECRET_FIELD = re.compile(r"(pass(word|wd)?|secret|token|otp|mfa|totp|api[_-]?key|apikey|session|cookie|"
-                          r"auth|credential|private[_-]?key|refresh|pin)$|^(pass(word)?|pin|code)$", re.I)
-NOTE = ("# kali-lab evidence: credentials in headers, URL and secret-looking JSON/form fields are "
+SECRET_FIELD = re.compile(r"((?<!by)pass(word|wd)?|secret|token|otp|mfa|(api|access|private|secret)[_-]?key|session([_-]?id)?|"
+                          r"cookie|auth(orization)?|credential|refresh|csrf|xsrf|jwt|pin)$|^(code|(connect\.)?sid)$", re.I)
+NOTE = ("# kali-lab evidence: credentials in headers, URL and secret-looking body fields are "
         "redacted; OTHER BODY CONTENT IS NOT. Review before submitting.\n")
+
+
+# name + separator in any text. The name's length limit and lookbehind keep a long unbroken value cheap.
+_NAME = re.compile(r"(?<![\w.-])([\w.-]{1,64})\\*[\"'`]?[ \t]*([:=])[ \t]*")
+# its value: quoted up to the same quote (or a cut body's end), after = anything, after : only what isn't a word
+_QUOTED = re.compile(r"(\\*[\"'`])(.*?)((?<!\\)\1|\Z)", re.S)
+_BARE = {"=": re.compile(r"[^\s\"'`&;,<>{}\[\]\\#]+"),
+         ":": re.compile(r"(?:Bearer |Basic |Token )?(?=[^\s\"',]*\d)[^\s\"'`&;,<>{}\[\]\\#]{4,}", re.I)}
+_BEARER = re.compile(r"\b(Bearer|Basic)( |%20)[\w.~+/=-]{8,}", re.I)
+_TAG = re.compile(r"<(?:input|meta)\s[^<>]{1,4000}>", re.I)
+_TAG_NAME = re.compile(r"\sname\s*=\s*[\"']?([\w.-]+)", re.I)
+_TAG_VALUE = re.compile(r"(\s(?:value|content)\s*=\s*)(\"[^\"]*\"|'[^']*'|[^\s\"'>]+)", re.I)
+_PART = re.compile(r"(;[ \t]*name=\"([^\"\r\n]{1,64})\"[^\r\n]*(?:\r?\n[^\r\n]+){0,9}\r?\n\r?\n)(.*?)(?=\r?\n--|\Z)", re.S)
+
+
+def _redact_text(text):
+    """Values of secret-looking names in any text: JSON that doesn't parse, streams, scripts, HTML, multipart."""
+    text = _PART.sub(lambda m: m[1] + "<redacted>" if SECRET_FIELD.search(m[2]) else m[0], text)
+
+    def tag(m):
+        name = _TAG_NAME.search(m[0])
+        return _TAG_VALUE.sub(r'\1"<redacted>"', m[0]) if name and SECRET_FIELD.search(name[1]) else m[0]
+    text = _TAG.sub(tag, text)
+    out, at = [], 0
+    for m in _NAME.finditer(text):
+        if m.start() < at or not SECRET_FIELD.search(m[1]):
+            continue
+        q = _QUOTED.match(text, m.end())
+        v = q or _BARE[m[2]].match(text, m.end())
+        if v and v[0] != "<redacted>":
+            out += [text[at:m.end()], q[1] + "<redacted>" + q[3] if q else "<redacted>"]
+            at = v.end()
+    text = "".join(out) + text[at:]
+    return redact_core._JWT.sub("<redacted>", _BEARER.sub(r"\1\2<redacted>", text))
 
 
 def _redact_json(v):
     if isinstance(v, dict):
-        return {k: ("<redacted>" if isinstance(k, str) and SECRET_FIELD.search(k) and not isinstance(val, (dict, list))
+        named = isinstance(v.get("name"), str) and SECRET_FIELD.search(v["name"])   # {"name": "session", "value": …}
+        return {k: ("<redacted>" if (SECRET_FIELD.search(k) or named and k == "value") and not isinstance(val, (dict, list))
                     else _redact_json(val)) for k, val in v.items()}
     if isinstance(v, list):
         return [_redact_json(x) for x in v]
-    return v
+    return _redact_text(v) if isinstance(v, str) else v
 
 
 def redact_body(text, content_type):
-    """Secret-looking fields of a JSON or form body -> <redacted>; anything else unchanged."""
+    """Secret-looking fields -> <redacted>, by the body's own format where it parses, else by pattern."""
     ct = (content_type or "").lower()
     stripped = text.strip()
     if "json" in ct or stripped[:1] in ("{", "["):
         try:
             return json.dumps(_redact_json(json.loads(text)), ensure_ascii=False, indent=1)
-        except ValueError:
-            return text
+        except (ValueError, RecursionError):
+            pass
     if "x-www-form-urlencoded" in ct:
         pairs = urllib.parse.parse_qsl(text, keep_blank_values=True)
         if pairs:
             return urllib.parse.urlencode([(k, "<redacted>" if SECRET_FIELD.search(k) else v) for k, v in pairs], safe="<>")
-    return text
+    return _redact_text(text)
 
 
 def log(line):
@@ -81,17 +117,10 @@ def redact_header(name, value):
         return "; ".join(parts)
     if SECRET_HEADER.search(n):
         return "<redacted>"
-    return value
+    return _redact_text(value)   # e.g. a code or token in a Location
 
 
 def body_text(msg):
-    if msg is None:
-        return ""
-    t = _body_text(msg)
-    return redact_body(t, msg.headers.get("content-type")) if t and not t.startswith("[") else t
-
-
-def _body_text(msg):
     if msg is None:
         return ""
     try:
@@ -100,13 +129,12 @@ def _body_text(msg):
         raw = msg.raw_content or b""
     if not raw:
         return ""
-    head = raw[:MAX_BODY]
     try:
-        t = head.decode("utf-8")
+        t = redact_body(raw.decode("utf-8"), msg.headers.get("content-type"))   # before the cut: half a JSON doesn't parse
     except UnicodeDecodeError:
         return "[%d bytes, binary]" % len(raw)
-    if len(raw) > MAX_BODY:
-        t += "\n[… %d more bytes not shown]" % (len(raw) - MAX_BODY)
+    if len(t) > MAX_BODY:
+        t = t[:MAX_BODY] + "\n[… %d more characters not shown]" % (len(t) - MAX_BODY)
     return t
 
 

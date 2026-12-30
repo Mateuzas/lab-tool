@@ -80,6 +80,10 @@ INLINE = (  # a line in the report, and the name the message has to give
     ("curl -b $'theme=<x>; sid=%s' https://a.test", "-b"),
     ("curl -sb sid=%s https://a.test", "-sb"),
     ("curl -u admin:%s https://a.test", "-u"),
+    ("curl -b'sid=%s' https://a.test", "-b"),
+    ("curl --oauth2-bearer %s https://a.test", "--oauth2-bearer"),
+    ("requests.get(u, cookies={'theme': '<x>', 'sid': '%s'})", "cookies"),
+    ('{"sessionId":"%s"}', "sessionId"),
     ("send `Cookie: sid=%s` as B", "Cookie"),
     ("Send it with **Authorization:** `Bearer %s`.", "Authorization"),
     ("> Authorization: Token %s", "Authorization"),
@@ -216,13 +220,15 @@ class Pack(unittest.TestCase):
                      "(`?token=...`).", "| Cookie: none | 401 |", "/callback?code=<code>&state=x",
                      "curl -H 'Authorization: Bearer <token of B>' -b 'sid=<B>; x=...' -u admin:<password> https://a.test",
                      'curl -H "Authorization: Bearer $TOKEN" -b "sid=${SID}" https://a.test',
-                     "curl -b jar.txt https://a.test",
+                     "curl -b jar.txt https://a.test", "curl --oauth2-bearer <TOKEN> https://a.test",
+                     "requests.get(u, cookies={'sid': '<sid of B>'})", "requests.get(u, cookies=jar)",
                      '{"accessToken": "<redacted>", "auth": {"type": "none"}, "mfa": false}'):
             self.assertEqual(pack.credentials("GET / HTTP/1.1\n" + text), [], text)
 
     def test_a_long_value_is_checked_quickly(self):
         start = time.monotonic()
         self.assertEqual(pack.credentials('{"session": "%s"}' % ("ab1." * 50000)), ["session"])
+        pack.personal("ab-1." * 50000)
         self.assertLess(time.monotonic() - start, 5)  # minutes when a rule starts again at every character
 
     def test_talking_about_credentials_is_fine(self):
@@ -232,7 +238,7 @@ class Pack(unittest.TestCase):
                      "Broken authorization: userId=1234567 in the body is trusted", "| Cookie: removed | 401 |",
                      "The session token: valid for 30 days", '"newPassword": "New password"', "The status code=403",
                      '{"code": "ERR_1234567", "statusCode": 403, "maxTokens": 4096, "author": "x"}',
-                     "sqlmap -u 'https://a.test/?id=1' -p id", "ffuf -u https://a.test/FUZZ"):
+                     "sqlmap -u 'https://a.test/?id=1' -p id", "mvn -DdbUser=admin1234 test", "ffuf -u https://a.test/FUZZ"):
             self.assertEqual(pack.credentials("Text. " + text), [], text)
 
     def test_leftovers_in_submit_are_named(self):

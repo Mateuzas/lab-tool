@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -183,6 +184,16 @@ class Show(Base):
         self.assertIn("written note: NOT RECORDED", out.getvalue())
 
 
+class _Msg:
+    """What bounty-evidence reads of a mitmproxy message."""
+    def __init__(self, body, content_type):
+        self.raw_content = body.encode() if isinstance(body, str) else body
+        self.headers = {"content-type": content_type}
+
+    def get_content(self, strict=False):
+        return self.raw_content
+
+
 class Redaction(unittest.TestCase):
     def test_headers(self):
         ev = _evidence_module()
@@ -203,8 +214,57 @@ class Redaction(unittest.TestCase):
                                "items": [{"api_key": "<redacted>", "id": 7}], "code": "<redacted>"})
         self.assertEqual(ev.redact_body("user=bob&pass=pw&remember=1", "application/x-www-form-urlencoded"),
                          "user=bob&pass=<redacted>&remember=1")
-        self.assertEqual(ev.redact_body("plain text password=x", "text/plain"), "plain text password=x")
+        self.assertEqual(ev.redact_body("plain text password=x", "text/plain"), "plain text password=<redacted>")
         self.assertEqual(ev.redact_body("{not json", "application/json"), "{not json")
+
+    def test_secrets_in_any_body(self):
+        """BE-60: whatever the format, a secret-looking field's value goes and the rest stays."""
+        ev = _evidence_module()
+        big = "y" * 30000
+        for name, ct, body in (
+            ("list", "application/json", '[{"accessToken": "%s", "keep": "me"}]'),
+            ("cut object", "application/json", '{"keep": "me", "accessToken": "%s", "x": "' + big + '"}'),
+            ("secret past the cut", "application/json", '{"keep": "me", "x": "' + big + '", "accessToken": "%s"}'),
+            ("broken object", "application/json", '{"keep": "me", "accessToken": "%s'),
+            ("event stream", "text/event-stream", 'data: {"keep": "me", "accessToken": "%s"}\n\n'),
+            ("JSON lines", "application/x-ndjson", '{"accessToken": "%s"}\n{"keep": "me", "session": "%s"}\n'),
+            ("JSON in JSON", "application/json", '{"keep": "me", "body": "{\\"refreshToken\\":\\"%s\\"}"}'),
+            ("number", "text/event-stream", 'data: {"otp": 4%s, "keep": "me"}'),
+            ("script", "text/html", '<script>cfg={keep:"me",apiKey:"%s",user:{sessionId:\'%s\'}}</script>'),
+            ("form field", "text/html", '<p>keep me</p><input type="hidden" value="%s" name="csrf_token">'),
+            ("meta", "text/html", "<p>keep me</p><meta name='csrf-token' content='%s'>"),
+            ("cookie list", "application/json", '[{"name": "session", "value": "%s"}, {"name": "keep", "value": "me"}]'),
+            ("multipart", "multipart/form-data; boundary=b", '--b\r\nContent-Disposition: form-data; name="password"\r\n'
+             '\r\n%s\r\n--b\r\nContent-Disposition: form-data; name="keep"\r\n\r\nme\r\n--b--\r\n'),
+            ("escaped quote", "text/plain", 'keep me {"password": "a\\"%s"}'),
+            ("bearer", "text/plain", "keep me, curl -H 'Authorization: Bearer %s' and Basic%%20x"),
+            ("jwt", "text/plain", "keep me eyJhbGciOi.%s.c2ln"),
+            ("short names", "application/json", '{"keep": "me", "sid": "%s", "_csrf": "%s", "accessKey": "%s", "jwt": "%s"}'),
+            ("url", "text/html", '<a href="/cb?keep=me&amp;access_token=%s#id_token=%s">'),
+        ):
+            with self.subTest(name):
+                out = ev.body_text(_Msg(body.replace("%s", "s3cret99").replace("%%", "%"), ct))
+                self.assertNotIn("s3cret99", out)
+                self.assertRegex(out, r"(?s)keep.*me")
+        self.assertEqual(ev.body_text(_Msg("The session: it ends. token: none, x=1", "text/plain")),
+                         "The session: it ends. token: none, x=1")
+
+    def test_long_and_binary_bodies(self):
+        ev = _evidence_module()
+        out = ev.body_text(_Msg("é" * 30000, "text/plain"))   # two bytes each: a cut in the middle isn't binary
+        self.assertTrue(out.startswith("éé") and "9520 more characters not shown" in out, out[-60:])
+        self.assertEqual(ev.body_text(_Msg(b"\xff\xfe\x00", "image/png")), "[3 bytes, binary]")
+        self.assertEqual(ev.body_text(_Msg("", "text/plain")), "")
+        for text in ("x" * 400000, "'\"" * 100000, "a:" * 200000, "token=" * 60000, '{"token":"' * 40000, "\\" * 300000,
+                     "<input " * 50000, 'name="token"\r\n' * 20000):
+            start = time.monotonic()
+            ev.body_text(_Msg(text, "text/html"))
+            self.assertLess(time.monotonic() - start, 3, text[:12])
+
+    def test_redirect_address(self):
+        r = _evidence_module().redact_header
+        self.assertEqual(r("Location", "https://a.test/cb?code=SECRET1&state=x#access_token=SECRET2"),
+                         "https://a.test/cb?code=<redacted>&state=x#access_token=<redacted>")
 
 
 if __name__ == "__main__":
