@@ -465,17 +465,26 @@ def as_session(flows, ident, stored, others=(), near=None, other_subs=(), stored
     return ([[n, v] for n, v, _ in got.values()], {n: f for n, _, f in got.values()}) if got else None
 
 
-KEY_HEADER = re.compile(r"x-(api-key|[\w-]*(token|session))", re.I | re.A)   # only names redact_core hides everywhere
+# Only names redact_core hides everywhere; after "Authorization: " the scheme the guard puts before the key (BE-67).
+KEY_HEADER = re.compile(r"x-(api-key|[\w-]*(token|session))|authorization: (basic|bearer)", re.I | re.A)
 _KEY_HOST = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
 _KEY_VALUE = re.compile(r"[\x21-\x7e]{8,4096}")      # 8: redact_core.scrub leaves shorter values alone
 
 
 def parse_key(name, value, hosts, in_scope):
     """A test account's API key (BE-57) -> {"name", "value", "hosts"}. `hosts` are normalised names,
-    in_scope(host) says whether the program covers one. SessionError messages never hold the value."""
+    in_scope(host) says whether the program covers one. For "Authorization: Basic" the value is two lines, ID and
+    secret. SessionError messages never hold the value."""
     if not KEY_HEADER.fullmatch(name):
-        raise SessionError("the header must be X-API-Key, X-...-Token or X-...-Session: those are hidden everywhere")
-    if not _KEY_VALUE.fullmatch(value):
+        raise SessionError("the header must be X-API-Key, X-...-Token, X-...-Session, Authorization: Bearer or "
+                           "Authorization: Basic: those are hidden everywhere")
+    if name.lower().endswith(" basic"):
+        ident, _, secret = (p.strip() for p in value.partition("\n"))
+        if not re.fullmatch(r"[\x21-\x39\x3b-\x7e]{1,256}", ident) or not _KEY_VALUE.fullmatch(secret):
+            raise SessionError("give the ID on one line (no colon, no spaces) and the secret on the next "
+                               "(8 to 4096 characters, no spaces)")
+        value = base64.b64encode((ident + ":" + secret).encode()).decode()
+    elif not _KEY_VALUE.fullmatch(value):
         raise SessionError("give only the key itself: one line, 8 to 4096 characters, no spaces")
     if not hosts:
         raise SessionError("name the exact hosts the key is for")
@@ -488,17 +497,27 @@ def parse_key(name, value, hosts, in_scope):
 def grant_key(grant, host, scheme):
     """The account's API key as the whole session of this request: only on its exact hosts, over https."""
     k = (grant or {}).get("key")
-    return [[k["name"], k["value"]]] if k and scheme == "https" and host in k["hosts"] else None
+    if not k or scheme != "https" or host not in k["hosts"]:
+        return None
+    name, _, auth = k["name"].partition(": ")
+    return [[name, (auth + " " + k["value"]).strip()]]
 
 
 def session_values(session):
     """Every value an injected session could be echoed as: whole header values, an Authorization's
-    credential without its scheme, each cookie's value."""
+    credential without its scheme (Basic: also without its padding, and decoded), each cookie's value."""
     out = []
     for name, value in session or []:
         out.append(value)
         if name.lower() == "authorization":
-            out += value.split(None, 1)[1:]
+            for cred in value.split(None, 1)[1:]:
+                out.append(cred)
+                if value[:6].lower() == "basic ":
+                    try:
+                        pair = base64.b64decode(cred).decode("utf-8", "surrogateescape")
+                    except ValueError:
+                        continue
+                    out += [cred.rstrip("="), pair, pair.partition(":")[2]]
         elif name.lower() == "cookie":
             out += list(cookie_pairs(value).values())
     return out

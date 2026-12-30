@@ -339,8 +339,18 @@
           <form class="ac-paste-card" id="ac-key-form" role="dialog" aria-modal="true" aria-labelledby="ac-key-title" autocomplete="off">
             <h3 id="ac-key-title"></h3>
             <p class="ac-paste-lead">For commands Claude runs as this account. On these hosts the guard sends the key instead of the session, and hides it from Claude.</p>
+            <fieldset class="ac-kind" id="ac-key-kind">
+              <legend>The API signs in with</legend>
+              <label><input type="radio" name="ac-key-kind" value="" /> A key in its own header</label>
+              <label><input type="radio" name="ac-key-kind" value="Authorization: Bearer" /> A Bearer key</label>
+              <label><input type="radio" name="ac-key-kind" value="Authorization: Basic" /> An ID and a secret</label>
+            </fieldset>
+            <label class="ac-field" id="ac-key-id-row">
+              <span>ID</span>
+              <input id="ac-key-id" type="password" autocomplete="off" spellcheck="false" />
+            </label>
             <label class="ac-field">
-              <span>Key</span>
+              <span id="ac-key-value-label">Key</span>
               <input id="ac-key-value" type="password" autocomplete="off" spellcheck="false" />
             </label>
             <label class="ac-field">

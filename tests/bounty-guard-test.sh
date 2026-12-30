@@ -871,6 +871,16 @@ expect "$(req claude https://app.acme.test/as/key) $(sent)" "401  ('app.acme.tes
 expect "$(asrun --as b -- curl -s -m 20 -o /dev/null -w '%{http_code}' https://app.acme.test/as/key 2>/dev/null) $(sent)" "401 ('app.acme.test', None, True)" "A's key never goes out as B"
 expect "$(asrun --as a -- curl -s -m 20 -o /dev/null -X POST -d x=1 -w '%{http_code}' https://app.acme.test/as/key 2>/dev/null)" 403 "POST with the key needs --write"
 expect "$(asrun --as a --write -- curl -s -m 20 -o /dev/null -X POST -d x=1 -w '%{http_code}' https://app.acme.test/as/key 2>/dev/null)" 200 "POST with the key and --write passes"
+B64=$(printf 'id-1:%s' "$KA" | base64 | tr -d '\n')
+for kind in basic bearer; do   # BE-67; the command's own -u is replaced, not merged
+  if [ $kind = basic ]; then stdin="id-1"$'\n'"$KA"; want="Basic $B64"; else stdin=$KA; want="Bearer $KA"; fi
+  all=$(printf '%s\n' "$stdin" | host/bounty ac key b --$kind --host app.acme.test 2>&1; asrun --as b -- curl -s -i -m 20 -u x:y https://app.acme.test/as/key 2>&1)
+  got=$(docker exec "$T" sh -c 'grep "\"/as/key" /tmp/requests.log | tail -1' | jget '(d["auth"], "Cookie" in d["headers"])')
+  expect "$got" "(['$want'], False)" "ac key --$kind: sent alone as Authorization"
+  case "$all" in *'"ok"'*'[redacted]'*) got=redacted;; *) got="$all";; esac
+  expect "$got $(leaks "$all$(host/bounty ac status)$(host/bounty ac status --json)") $(grep -cF "${B64%%=*}" <<<"$all")" "redacted 0 0" "ac key --$kind: hidden in the answer and the status"
+done
+host/bounty ac key b --clear >/dev/null 2>&1
 host/bounty ac session a --clear >/dev/null 2>&1
 expect "$(as_root sh -c 'ls /dev/shm/bounty-ac/test-acme' | tr '\n' ' ')" "b.json " "clearing the session forgets the key too"
 keyset a --host app.acme.test >/dev/null
