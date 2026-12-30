@@ -354,12 +354,13 @@ unchanged). One browser may hold both accounts (Clerk multi-session: `__client` 
 = the active account's JWT), so cookies alone can't tell A from B; the JWT `sub` decides (payload
 only, no signature check). A request's sub: the JWTs in its Authorization / X-…-Token, else the
 JWTs in its cookie values. **(a)** Each account's subs come from the request identified for it: the
-flows whose answer shows its `--from-flows` identifier, one with a token header beating a newer
+flows whose answer shows its `--from-flows` identifier (as a whole word, §13.1), one with a token header beating a newer
 cookie-only one (Clerk's `/v1/client` shows every account of the browser), else the newest; no
 identified flow: its stored session. The other account is told apart by its own subs (same rule);
 when it has none, a flow carrying its stored session is skipped, judged only by the parts the two
-don't share (cookies with the same value in both and JWT cookies ignored). **(d)** A and B resolving to the same sub: refused (exit 64, "accounts A and B resolve to
-the same user (JWT sub) …"), never a guess. With subs, a flow is used only when its sub is one of
+don't share (cookies and headers with the same value in both and JWT cookies ignored), and so is one
+without a sub whose answer shows both accounts' identifiers (BE-58). **(d)** A and B resolving to
+the same sub: refused (exit 64, "accounts A and B resolve to the same user (JWT sub) …"), never a guess. With subs, a flow is used only when its sub is one of
 them. Per header name one source: Authorization / X-…-Token from the newest flow whose tokens carry
 those subs (often another host: the API gets the Bearer), so **(b)** while such a flow is in the
 window (`--since`, 24 h) the session is never cookie-only; Cookie and the other session headers
@@ -952,8 +953,14 @@ never quoting the value. `--clear` removes only the key. Denied to the copilot, 
 the helper reads the guard's flow log and `.mitm` flows of the active program (last 24 h, the same
 store §13.2 uses; full requests and answers, guard volume, root only) and takes the session headers
 (rule above) of the **newest `human`, allowed, in-scope, 2xx request whose answer body contains
-TEXT** (case-insensitive; e.g. the account's email), skipping requests that carry no session header
-or the other account's stored session (so B's page that shows A's email is never taken as A).
+TEXT** as a whole word (BE-58: any case; `alice` isn't shown by `alicex`, `alice-2`, `alice+b@…` or
+`alice@…`; best is the account's email), skipping requests that carry no session header or the other
+account's stored session (so B's page that shows A's email is never taken as A), and, without a JWT
+sub, answers that show both accounts' identifiers. An account set for the first time has no session to
+compare with, and two browsers can hold equal cookies (consent, language): when one GET URL answered a
+request with only this account's identifier and others with only the other's, the values that request
+shares with those don't count as the other's session (`ac_core.common`). Without that proof the request
+stays the other's: exit 64 "N answer(s) … show 'TEXT', but they look like account A's …", never a guess.
 Since BE-44 the request that identifies the account (any method; one with a token header first) and
 the session stored follow §3.8 "Which session": JWT subs, newer tokens merged with its cookies.
 TEXT is 4+ characters, one line; it travels to the helper on stdin like the session. For A, TEXT is
@@ -970,7 +977,7 @@ when it was set and, for B, `expired` (bool, §13.3); never a value. `keys` in t
 allowed, in-scope (`category` target) flows with a 2xx answer whose request carries A's session
 and not B's, read from the guard's `.mitm` files. A's session matches when the request has A's
 `Authorization` or other non-cookie header with the same value, or any of A's cookies whose value
-is ≥ 16 characters. Static files (js, css, images, fonts, maps) are skipped; one row per
+is ≥ 16 characters; a value both stored sessions carry marks neither (BE-58). Static files (js, css, images, fonts, maps) are skipped; one row per
 method + URL (newest). Row: `{"flow_id","ts","method","url","status","length","safe":bool}` (URL query
 values for token-like keys shown as `***`). `safe` = GET, HEAD or OPTIONS.
 

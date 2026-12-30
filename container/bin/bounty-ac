@@ -112,11 +112,12 @@ def account_session(handle, who, ident, stored, since_hours, near=None, mine=Non
     """BE-44: ac.as_session over your flows for one account -> ((session, {name: flow}) or None,
     the flows). The other account is told apart by its subs (its identifier, else the ones stored
     with it: BE-45) and by the parts of its stored session the two don't share with `mine` (default
-    `stored`; one browser can hold both accounts' Clerk cookies)."""
-    o, mine = load_session(handle, "b" if who == "a" else "a") or {}, mine or stored
+    `stored`, else ac.common; one browser can hold both accounts' Clerk cookies)."""
+    o = load_session(handle, "b" if who == "a" else "a") or {}
     flows = list(human_flows(handle, since_hours))
+    mine = mine or stored or ac.common(flows, ident, o.get("identify"))
     osubs = ac.account_subs(flows, o.get("identify"), o.get("headers"), (ac.distinct(mine, o.get("headers")),), o.get("subs"))[1]
-    return ac.as_session(flows, ident, stored, (ac.distinct(o.get("headers"), mine),), near, osubs, subs), flows
+    return ac.as_session(flows, ident, stored, (ac.distinct(o.get("headers"), mine),), near, osubs, subs, o.get("identify")), flows
 
 
 def session_from_flows(handle, who, ident, since_hours):
@@ -125,9 +126,14 @@ def session_from_flows(handle, who, ident, since_hours):
     session is never taken."""
     if not isinstance(ident, str) or len(ident.strip()) < 4 or any(c in ident for c in "\r\n"):
         raise Usage("--identify needs one line of at least 4 characters that this account's pages show (its email)")
-    got = account_session(handle, who, ident.strip(), None, since_hours, mine=(load_session(handle, who) or {}).get("headers"))[0]
+    got, flows = account_session(handle, who, ident.strip(), None, since_hours, mine=(load_session(handle, who) or {}).get("headers"))
+    n = 0 if got else sum(ac.shows(ident, f["body"]) and bool(ac.keep_session(f["headers"])) for f in flows)
+    if n:
+        raise Usage("%d answer(s) in the last %g h show '%s', but they look like account %s's: they show its text too, or their "
+                    "requests carry its cookies. Open the page that shows who you are as both accounts, use text only account "
+                    "%s's pages show, or paste its session" % (n, since_hours, ident.strip(), "B" if who == "a" else "A", who.upper()))
     if not got:
-        raise Usage("no request of yours in the last %g h shows '%s' in its answer and carries a session: log in as "
+        raise Usage("no request of yours in the last %g h shows '%s' as a whole word in its answer and carries a session: log in as "
                     "account %s and open a page that shows it, through the guard" % (since_hours, ident.strip(), who.upper()))
     src = max(got[1].values(), key=lambda f: f.get("ts") or "")
     fl = src["fl"]
@@ -137,7 +143,8 @@ def session_from_flows(handle, who, ident, since_hours):
 def human_flows(handle, since_hours):
     """Your (human) answered 2xx target flows in this program, shaped for ac.pick_session."""
     idx = {k: r for k, r in log_index(handle, since_hours).items() if r.get("actor") == "human"}
-    return ({"ts": idx[fid].get("ts"), "host": idx[fid].get("host"), "headers": headers_of(fl), "body": body_of(fl.response), "fl": fl}
+    return ({"ts": idx[fid].get("ts"), "host": idx[fid].get("host"), "method": fl.request.method, "url": fl.request.pretty_url,
+             "headers": headers_of(fl), "body": body_of(fl.response), "fl": fl}
             for fid, fl in read_flows(handle, set(idx), since_hours).items() if fl.response is not None)
 
 
@@ -301,6 +308,7 @@ def body_of(msg, limit=MAX_BODY):
 
 
 def candidates(handle, since_hours, sa, sb):
+    sa, sb = ac.distinct(sa, sb, jwts=True), ac.distinct(sb, sa, jwts=True)   # a cookie both carry marks neither
     idx = log_index(handle, since_hours)
     flows = read_flows(handle, set(idx), since_hours)
     rows = {}
@@ -308,7 +316,7 @@ def candidates(handle, since_hours, sa, sb):
         rec = idx[fid]
         url = fl.request.pretty_url
         h = headers_of(fl)
-        if ac.is_static(url) or not ac.matches(sa, h) or (sb and ac.matches(sb, h)):
+        if ac.is_static(url) or not ac.matches(sa, h) or ac.matches(sb, h):
             continue
         key = (fl.request.method, url)
         row = {"flow_id": fid, "ts": rec.get("ts"), "method": fl.request.method, "url": ac.redact_url(url),

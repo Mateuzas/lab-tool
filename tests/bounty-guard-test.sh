@@ -698,6 +698,17 @@ host/bounty ac session b --from-flows --identify bob@acme.test >/dev/null 2>&1; 
 grep -q "sid=$SB" < <(as_root cat /dev/shm/bounty-ac/test-acme/b.json) && [ "$rc" = 0 ] && check ok "from-flows: B's session from B's page" || check bad "from-flows: B's session from B's page (rc $rc)"
 host/bounty ac session b --from-flows --identify nobody@acme.test >/dev/null 2>"$WS/ff.err"; rc=$?
 grep -q "shows 'nobody@acme.test'" "$WS/ff.err" && [ "$rc" = 64 ] && check ok "from-flows: no match exits 64 with a clear message" || check bad "from-flows: no match exits 64 with a clear message (rc $rc)"
+# BE-58: both browsers carry the same constant cookie; B's first session is still B's newest request, and A's rows stay listed.
+K="consent=kkkkkkkkkkkkkkkkkkkk"
+for s in "$SA" "$SB"; do docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null -b "sid=$s; $K" https://app.acme.test/ac/own; done
+sleep 1
+host/bounty ac session b --clear >/dev/null 2>&1
+host/bounty ac session a --from-flows --identify alice@acme.test >/dev/null 2>&1; ra=$?
+host/bounty ac session b --from-flows --identify bob@acme.test >/dev/null 2>"$WS/ff.err"; rb=$?
+got=$(as_root sh -c 'cat /dev/shm/bounty-ac/test-acme/a.json /dev/shm/bounty-ac/test-acme/b.json' | grep -o "sid=[^\"]*" | tr '\n' '|')
+expect "$ra $rb $got" "0 0 sid=$SA; $K|sid=$SB; $K|" "from-flows: a cookie both browsers share doesn't make B's requests A's ($(cat "$WS/ff.err"))"
+got=$(host/bounty ac candidates --json | jget 'any(r["url"].endswith("/ac/own") for r in d)')
+expect "$got" "True" "candidates: a cookie both sessions share doesn't hide A's requests"
 printf "curl 'https://app.acme.test/ac/own' \\\\\n  -H 'accept: */*' \\\\\n  -b 'sid=%s' --compressed\n" "$SB" | host/bounty ac session b >/dev/null 2>&1; rc=$?
 got=$(host/bounty ac status --json | jget 'd["b"]["names"]')
 expect "$rc $got" "0 ['Cookie']" "ac session b accepts a pasted 'Copy as cURL'"
