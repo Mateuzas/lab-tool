@@ -1,8 +1,9 @@
 """Mac side of the scope guard (CONTRACTS §3.3, §6): `guard start|stop|status`, `program use`.
 
 The container is controlled only with `docker run/exec/rm` (never by editing shared files: Docker
-Desktop can serve stale copies). INTIGRITI_USERNAME reaches the guard through `docker exec -e`
-(name only on the command line, value from this process's environment) and stays in tmpfs there.
+Desktop can serve stale copies). Your username on the program's platform reaches the guard as
+INTIGRITI_USERNAME through `docker exec -e` (name only on the command line, value from this process's
+environment) and stays in tmpfs there.
 
 Mounts: the workspace read-only at /bounty (this Mac side is the only writer of profiles and
 `active`), <workspace>/work read-write at /bounty/work (hunter's output), and the Docker volume
@@ -276,6 +277,14 @@ def _policy_module():
     return guard_policy
 
 
+def _active(ws):
+    try:
+        with open(os.path.join(ws, "active")) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def program_use(ws, handle, out=sys.stdout):
     gp = _policy_module()
     h = (handle or "").strip().lower()
@@ -296,7 +305,13 @@ def program_use(ws, handle, out=sys.stdout):
             h, profile = "intigriti-" + h, alt
     if profile is None:
         raise BountyError("usage", "no synced program %s (programs list)" % h, 64)
-    username = os.environ.get(USERNAME_ENV)
+    platform = "bugcrowd" if profile.get("platform") == "bugcrowd" else "intigriti"   # whose username goes in its headers
+    if platform == "bugcrowd" and profile.get("status") != "open":
+        raise BountyError("usage", "%s isn't open on Bugcrowd: not activated" % h, 64)
+    username = os.environ.get(platform.upper() + "_USERNAME")
+    # without one the guard keeps the username it has, which may be the other platform's
+    if not username and (platform == "bugcrowd" or _active(ws).startswith("bugcrowd-")):
+        raise BountyError("auth", "your username there is missing: run this through scripts/secrets.sh exec %s --" % platform, 2)
     try:   # templates and scope first: never activate a profile the guard cannot enforce
         gp.Policy(profile, username or "check", None, h)
     except gp.PolicyError as e:
@@ -311,7 +326,7 @@ def program_use(ws, handle, out=sys.stdout):
     if username:
         args += ["-e", USERNAME_ENV]   # value comes from our environment, not the command line
     args += [cfg["container"], "bounty-ctl", "reload", "--expect", h]
-    code, o, e = _docker(args)
+    code, o, e = _docker(args, env=dict(os.environ, **{USERNAME_ENV: username or ""}))   # the guard's one name for it
     for line in (o + e).splitlines():
         out.write(line.replace("bounty-ctl: ", "") + "\n")
     if code == 0:

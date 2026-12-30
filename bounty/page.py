@@ -2,7 +2,8 @@
 
 Intigriti's API gives scope entries and rules only. Exclusions, known issues, FAQ, severity and activity are on
 the web page alone, so the user saves it with `p` in the app: loaded (`--load`, public programs, one request without
-a login) or pasted (`pbpaste | host/bounty program page H --save`).
+a login) or pasted (`pbpaste | host/bounty program page H --save`). Bugcrowd's API has the whole page: `program load`
+keeps it as the rules text (§2.5), so there is nothing to save.
 """
 
 import datetime
@@ -88,6 +89,13 @@ def missing(text):
 
 def state(ws, profile):
     """{"saved_at", "missing", "outdated", "text"} of a program's pasted page; saved_at is None without one."""
+    if profile.get("platform") == "bugcrowd":
+        notes = {}   # one note often covers many exclusions
+        for e in (profile.get("scope") or {}).get("out") or []:
+            notes.setdefault((e.get("description") or "").strip(), []).append(e["value"])
+        return {"saved_at": profile.get("synced_at"), "missing": [], "stats": stats("", None), "outdated": False,
+                "text": "\n\n".join([(profile.get("rules") or {}).get("text") or ""]
+                                    + ["# Out of scope: %s\n%s" % (", ".join(v), k) for k, v in notes.items()])}
     page = read_json(os.path.join(ws, "programs", profile["handle"], "page.json")) or {}
     text = page.get("text") or ""
     return {"saved_at": page.get("saved_at"), "missing": missing(text), "stats": stats(text, page.get("saved_at")),
@@ -129,6 +137,8 @@ def _load(ws, profile):
 
 def _save(ws, profile, load, stdin, out):
     human_only("only you can save a program's page: use p in Lab Tool, or run this yourself")
+    if profile.get("platform") == "bugcrowd":
+        raise BountyError("usage", "Bugcrowd's API has the whole page: load the program again (n in Lab Tool)", 64)
     if not load and hasattr(stdin, "isatty") and stdin.isatty():
         out.write("paste the whole program page, then Ctrl-D\n")
     text = _load(ws, profile) if load else stdin.read(MAX + 1)
@@ -159,15 +169,18 @@ def run(ws, handle=None, save=False, as_json=False, stdin=None, out=sys.stdout, 
                  ", reopened %d× in 60 days" % s["openings"] if s["openings"] else "", line(s)),
              "== From the sync of %s: scope since %s, rules since %s" % (
                  p.get("synced_at"), sc.get("changed_at") or "unknown", rules.get("changed_at") or "unknown")]
+    seen = set()
     for k in ("in", "out"):
-        parts += ["%-3s %s %s%s%s" % (k, e.get("type"), e.get("value"), " (%s)" % e["tier"] if e.get("tier") else "",
-                                      "\n" + e["description"].strip() if e.get("description") else "")
-                  for e in sc.get(k) or []]
+        for e in sc.get(k) or []:
+            note = (e.get("description") or "").strip()
+            parts.append("%-3s %s %s%s%s" % (k, e.get("type"), e.get("value"), " (%s)" % e["tier"] if e.get("tier") else "",
+                                             "\n" + ("(the same note as above)" if len(note) > 80 and note in seen else note) if note else ""))
+            seen.add(note)
     parts.append("Rules:\n" + (rules.get("text") or "none (detail: %s)" % p.get("detail")).strip())
     if any(s["stats"].values()):
         parts.append("Numbers on the page: " + ", ".join("%s %s" % (k.replace("_", " "), v)
                                                          for k, v in s["stats"].items() if v is not None))
-    if s["text"]:
+    if s["text"] and p.get("platform") != "bugcrowd":   # there it's the rules text above
         parts.append("== Page saved %s\n%s" % (s["saved_at"], s["text"].strip()))
     # the text is the program's own: no terminal escape codes from it
     out.write(re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", "\n\n".join(parts)) + "\n")

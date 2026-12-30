@@ -4,7 +4,7 @@ import { ago } from "./programs";
 /**
  * The program page dialog (BE-59, docs/CONTRACTS.md §2.4), opened with `p` on a program row. Intigriti's
  * API leaves out the exclusions, FAQ and activity, so the user loads a public page (BE-62) or pastes it, and
- * Claude reads that copy.
+ * Claude reads that copy. A Bugcrowd program's page came whole with the program: it is only shown.
  */
 export type PageState = { saved_at: string | null; missing: string[]; outdated: boolean; text?: string };
 
@@ -16,7 +16,7 @@ export function describePage(s: PageState): string {
   return `Saved ${ago(s.saved_at)}. ${gaps}${s.outdated ? " The program's scope or rules changed since: save it again." : ""}`;
 }
 
-export function setupPage(opts: { nameOf: (handle: string) => string; isPublic: (handle: string) => boolean; onSaved: (handle: string, s: PageState) => void; onClose: () => void }) {
+export function setupPage(opts: { nameOf: (handle: string) => string; isPublic: (handle: string) => boolean; fromApi: (handle: string) => boolean; onSaved: (handle: string, s: PageState) => void; onClose: () => void }) {
   let handle = "";
   let turn = 0; // a newer read, save or close makes an older answer stale
   const dialog = $("pp");
@@ -46,6 +46,7 @@ export function setupPage(opts: { nameOf: (handle: string) => string; isPublic: 
   }
 
   function save() {
+    if (text.readOnly) return;
     if (text.value.trim()) void run(text.value);
     else draw("Paste the page first.", "error");
   }
@@ -53,6 +54,9 @@ export function setupPage(opts: { nameOf: (handle: string) => string; isPublic: 
   function open(h: string) {
     handle = h;
     text.value = "";
+    const api = opts.fromApi(h);
+    text.readOnly = $("pp-lead").hidden = $("pp-save").hidden = api;
+    $("pp-api").hidden = !api;
     $("pp-load").hidden = !opts.isPublic(h);
     $("pp-how").textContent = opts.isPublic(h) ? "Load the public page, or copy" : "Copy";
     $("pp-title").textContent = `Program page: ${opts.nameOf(h)}`;

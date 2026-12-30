@@ -1,8 +1,8 @@
 """Intigriti Researcher API client (ADR 009, docs/research/intigriti-api.md).
 
-Only api.intigriti.com is ever contacted: the base URL is fixed, every request URL is checked, and
-redirects are refused (they would also carry the Authorization header elsewhere). The token is held
-in memory only and never appears in errors: messages carry the method, path and status, never headers.
+Only api.intigriti.com is ever contacted (bugcrowd.Client: its own host): the base URL is fixed, every
+request URL is checked, and redirects are refused (they would also carry the Authorization header
+elsewhere). The token is held in memory only and never appears in errors: messages carry the method, path and status, never headers.
 """
 
 import json
@@ -56,10 +56,12 @@ def _urllib_transport(method, url, headers):
 
 
 class Client(object):
+    platform, host, base, scheme = "Intigriti", API_HOST, BASE_URL, "Bearer "   # what bugcrowd.Client replaces
+
     def __init__(self, token, transport=None, sleep=time.sleep, clock=time.monotonic, log=None):
         if not token:
-            raise BountyError("auth", "INTIGRITI_TOKEN not set "
-                              "(run via scripts/secrets.sh exec intigriti -- host/bounty …)", 2)
+            raise BountyError("auth", "%s_TOKEN not set (run via scripts/secrets.sh exec %s -- host/bounty …)" % (
+                self.platform.upper(), self.platform.lower()), 2)
         self._token = token
         self._transport = transport or _urllib_transport
         self._sleep = sleep
@@ -69,11 +71,11 @@ class Client(object):
         self.requests = 0
 
     def _url(self, path, params=None):
-        url = BASE_URL + path
+        url = self.base + path
         if params:
             url += "?" + urllib.parse.urlencode(params)
         parts = urllib.parse.urlsplit(url)
-        if parts.scheme != "https" or parts.hostname != API_HOST:
+        if parts.scheme != "https" or parts.hostname != self.host:
             raise BountyError("internal", "refusing to contact %s" % parts.hostname, 3)
         return url
 
@@ -92,7 +94,7 @@ class Client(object):
         """
         url = self._url(path, params)
         headers = {
-            "Authorization": "Bearer " + self._token,
+            "Authorization": self.scheme + self._token,
             "Accept": "application/json",
             "User-Agent": USER_AGENT,
         }
@@ -109,7 +111,7 @@ class Client(object):
             else:
                 problem = None
                 if resp.status == 401:
-                    raise BountyError("auth", "Intigriti rejected the token (401 on GET %s)" % path, 2)
+                    raise BountyError("auth", "%s rejected the token (401 on GET %s)" % (self.platform, path), 2)
                 if resp.status == 429 or resp.status >= 500:
                     problem = "HTTP %d" % resp.status
             if problem is None:

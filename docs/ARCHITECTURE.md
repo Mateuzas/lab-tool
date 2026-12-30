@@ -56,8 +56,9 @@ bounty mode, plus the parts the modes share. Exact formats, exit codes and comma
 
 ### 2.1 Program intake and ranking (Mac side, no target traffic)
 
-- `host/bounty` talks only to the **Intigriti Researcher API** (ADR 009) with the token from
-  `workspace/secrets/intigriti.enc.yaml`, read via `scripts/secrets.sh exec intigriti --`.
+- `host/bounty` syncs from the **Intigriti Researcher API** (ADR 009) with the token from
+  `workspace/secrets/intigriti.enc.yaml`, read via `scripts/secrets.sh exec intigriti --`. `program load` reads one
+  program at a time from **Bugcrowd's Hacker API** when the user asks (ADR 014, `exec bugcrowd --`).
 - `programs sync` is incremental: list + new activities, then detail only for programs that are new,
   changed, stale or never fetched (`--full` re-fetches all), ≤ 1 request/s. It writes a normalised
   `program.json` per program (CONTRACTS §2), and `raw/` + `snapshots/` only when something changed.
