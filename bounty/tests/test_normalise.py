@@ -1,6 +1,6 @@
 import unittest
 
-from bounty import normalise as n
+from bounty import normalise as n, recon
 from bounty.sync import assign_handles
 from bounty.tests import fixtures as fx
 
@@ -86,6 +86,43 @@ class TestProgram(unittest.TestCase):
         self.assertIsNone(self.build(request_header="  ")["rules"]["request_header"])
         self.assertEqual(self.build(user_agent="Intigriti-{Username}")["rules"]["user_agent"],
                          "Intigriti-{Username}")
+
+    def test_identification_written_by_hand(self):
+        """BE-65: each rule -> what the guard sends for alice whose browser says UA (None: nothing)."""
+        guard = recon._policy_module()
+        refused = "refused"
+
+        def sent(rule, header):
+            t = n.identification(rule, header)
+            self.assertEqual(n.identification(t, header), t)      # a kept rule is cleaned again at every sync
+            try:
+                h = guard.Identification({"request_header" if header else "user_agent": t}, "alice").headers("UA")
+            except guard.PolicyError:
+                return refused
+            return next(("%s: %s" % x if header else x[1] for x in h.items()), None)
+        for rule, want in (
+                ("X-Acme-User: {Username}", "X-Acme-User: alice"), ("X-Acme-User", "X-Acme-User: alice"),
+                ("X-Acme-User: <Your Username>", "X-Acme-User: alice"), ("X-Acme-User: <your_intigriti_handle>", "X-Acme-User: alice"),
+                ("X-Acme-User: {{Username}}", "X-Acme-User: alice"), ("X-Acme-User: Username", "X-Acme-User: alice"),
+                ("X-Acme-User: USERNAME", "X-Acme-User: alice"), ("`X-Acme-User: <username>`", "X-Acme-User: alice"),
+                ("X-Acme-Email", "X-Acme-Email: alice@intigriti.me"), ("X-Acme: <your email>", "X-Acme: alice@intigriti.me"),
+                ("Optional - X-Acme: vdp", "X-Acme: vdp"), ("Not applicable", None), ("N/A", None), ("", None),
+                ("X-Acme-Key: {api key}", refused), ("X-Acme: <program handle>", refused), ("See the table below", refused)):
+            self.assertEqual((rule, sent(rule, True)), (rule, want))
+        for rule, want in (
+                ("Acme - <username> - <user agent>", "Acme - alice - UA"), ("acme-{username} - {your_actual_UA}", "acme-alice - UA"),
+                ("User-Agent: Acme-<default user-agent>", "Acme-UA"), ("User-agent: <intigriti-handle>", "alice"),
+                ("<standard browser/tool user agent> <acme:{Username}>", "UA acme:alice"), ("User-Agent: X-Acme (USERNAME)", "X-Acme (alice)"),
+                ('Please add "Acme-<Username>" to your User Agent.', "Acme-alice UA"), ("include acme:<username>", "acme:alice UA"),
+                ("Place your Intigriti email in the User-Agent", "alice@intigriti.me UA"), ("*intigriti*", "intigriti-alice UA"),
+                ("Not applicable", None), ("acme-research", "acme-research"), ("Acme {researcher id}", refused)):
+            self.assertEqual((rule, sent(rule, False)), (rule, want))
+
+    def test_identification_of_kept_rules(self):
+        prev = self.build(request_header="X-Acme-User: {username}")
+        prev["rules"]["request_header"] = "X-Acme-User"       # synced before BE-65, not fetched again
+        p = n.program("intigriti-acme", fx.list_record(), None, "not-fetched", fx.FX, "2026-12-30T10:00:00Z", None, prev)
+        self.assertEqual(p["rules"], dict(prev["rules"], request_header="X-Acme-User: {username}"))
 
     def test_currency_to_eur(self):
         b = self.build(min_b=100, max_b=1000, currency="USD")["bounty"]

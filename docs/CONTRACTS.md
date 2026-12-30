@@ -253,6 +253,12 @@ header. **All three must agree** (case-insensitive, trailing dot removed), other
    Placeholders are matched case-insensitively in both spellings platforms use: `{Username}`,
    `<username>`, and `<user agent>` / `{UserAgent}`. A template with an unknown placeholder makes
    `program use` fail (exit 4) rather than send a malformed header.
+   Programs write these rules by hand, so the sync cleans them first (BE-65, `normalise.identification`, on kept rules too):
+   `<your-username>`, `{{Username}}`, a plain `USERNAME` or a header name alone → your username; an email placeholder or a header
+   named after an email → `{username}@intigriti.me`; `<default user-agent>` and the like → `{useragent}`; "Not applicable" → null;
+   `User-Agent:` and "Optional -" in front are dropped; a sentence ("add … to your User Agent") or `*intigriti*` → the text it
+   names, your email or `intigriti-{username}`, then `{useragent}`. Anything else stays as written, so an unknown placeholder still
+   fails. The program's own wording is in `raw/`.
 
 `url` entries also check the path prefix (after the request line is known).
 Approved scope additions (§2.2: `profile.browse.scope`, status `approved`, exact hostnames as
