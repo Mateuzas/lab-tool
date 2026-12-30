@@ -107,6 +107,39 @@ def _text(x):
     return x or None
 
 
+def _token(m):
+    k = re.sub(r"[\W_]+", "", m[0].lower())
+    if k in ("username", "useragent") and not m[0].startswith("{{"):
+        return m[0]     # the guard knows it
+    if re.fullmatch(r".*(useragent|ua)", k):
+        return "{useragent}"
+    who = re.fullmatch(r"(?:your|my)?(?:intigriti)?(?:(username|handle)|email(?:alias|address)?)", k)
+    return m[0] if not who else "{username}" if who[1] else "{username}@intigriti.me"
+
+
+def identification(x, header):
+    """A request_header / user_agent rule as a template the guard knows (BE-65): programs write them by hand, as
+    "<your-username>", "Not applicable" or "please include ...". What isn't clear stays as written, and the guard
+    refuses its unknown placeholder or missing colon. Cleaning a cleaned rule changes nothing."""
+    x = re.sub(r"^`(.*)`\.?$", r"\1", _text(x) or "")
+    x = re.sub(r"(?i)^optional\s*[-:]\s*", "", x)
+    x = re.sub(r"\{\{[^{}]*\}\}|\{[^{}]*\}|<[^<>{}]*>", _token, x)
+    x = re.sub(r"<([^<>]*\{\w+\}[^<>]*)>", r"\1", x)                 # <intigriti:{username}>
+    x = re.sub(r"(?<![<{])\bUSERNAME\b(?![>}])", "{username}", x)
+    if re.fullmatch(r"(?i)|not applicable|n/?a|none", x):
+        return None
+    if header:
+        name, _, value = x.partition(":")
+        if re.fullmatch(r"\w+(-\w+)+", name) and value.strip().lower() in ("", "username"):
+            return name + ": {username}" + ("@intigriti.me" if "email" in name.lower() else "")
+        return x
+    x = re.sub(r"(?i)^user[- ]agent:\s*", "", x)
+    if re.search(r"(?i)\b(add|include|place)\b|^\*intigriti\*$", x):   # a sentence, or "contains intigriti"
+        named = re.search(r"(?i)[^\s\"']*[<{]username[>}][^\s\"']*", x)
+        x = (named[0] if named else "{username}@intigriti.me" if "email" in x.lower() else "intigriti-{username}") + " {useragent}"
+    return x
+
+
 def scope(domains):
     if not isinstance(domains, dict):
         return None
@@ -197,4 +230,7 @@ def program(handle, record, detail, detail_state, fx, synced_at, first_seen_at, 
         out["detail"] = prev["detail"]
         out["scope"] = prev.get("scope")
         out["rules"] = prev.get("rules")
+    if out["rules"]:    # rules kept from an earlier sync too
+        out["rules"] = dict(out["rules"], user_agent=identification(out["rules"].get("user_agent"), False),
+                            request_header=identification(out["rules"].get("request_header"), True))
     return out
