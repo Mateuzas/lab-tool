@@ -422,16 +422,34 @@
         <p class="pg-keys" aria-label="Keyboard shortcuts">
           <span><kbd>/</kbd> filter</span><span><kbd>j</kbd><kbd>k</kbd> move</span><span><kbd>↵</kbd> or <kbd>o</kbd> open</span>
           <span><kbd>r</kbd> refresh</span><span><kbd>c</kbd> changes</span><span><kbd>x</kbd> excluded</span><span><kbd>J</kbd> join</span>
-          <span><kbd>u</kbd> use program</span><span><kbd>l</kbd> look here</span><span><kbd>m</kbd> map</span><span><kbd>t</kbd> shell</span><span><kbd>h</kbd> Claude</span><span><kbd>v</kbd> access check</span><span><kbd>f</kbd> findings</span><span><kbd>p</kbd> page</span><span><kbd>T</kbd> timer</span><span><kbd>b</kbd> Burp</span><span><kbd>g</kbd> stop guard</span><span><kbd>R</kbd> refusals</span><span><kbd>a</kbd> application</span>
+          <span><kbd>n</kbd> load program</span><span><kbd>u</kbd> use program</span><span><kbd>l</kbd> look here</span><span><kbd>m</kbd> map</span><span><kbd>t</kbd> shell</span><span><kbd>h</kbd> Claude</span><span><kbd>v</kbd> access check</span><span><kbd>f</kbd> findings</span><span><kbd>p</kbd> page</span><span><kbd>T</kbd> timer</span><span><kbd>b</kbd> Burp</span><span><kbd>g</kbd> stop guard</span><span><kbd>R</kbd> refusals</span><span><kbd>a</kbd> application</span>
           <span><kbd>w</kbd> guide</span><span><kbd>?</kbd> all keys</span>
         </p>
         <p class="pg-note">All target traffic goes through the scope guard. Using a program starts it; Lab stops it.</p>
       </footer>
 
+      <div class="ac-paste pp" id="ld" hidden>
+        <form class="ac-paste-card" id="ld-form" role="dialog" aria-modal="true" aria-labelledby="ld-title" autocomplete="off">
+          <h3 id="ld-title">Load a Bugcrowd program</h3>
+          <p class="ac-paste-lead">Reads its scope, rules and page through Bugcrowd's API. Lab Tool doesn't refresh it by itself: load it again before you start testing.</p>
+          <label class="ac-field">
+            <span>Program link</span>
+            <input id="ld-link" type="text" maxlength="500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="https://bugcrowd.com/engagements/…" aria-describedby="ld-state" />
+          </label>
+          <p class="pp-state" id="ld-state" role="status"></p>
+          <ul class="ld-notes" id="ld-notes" hidden></ul>
+          <div class="ac-paste-actions">
+            <button type="button" id="ld-close">Close <kbd>Esc</kbd></button>
+            <button type="submit" class="primary" id="ld-load">Load program <kbd>↵</kbd></button>
+          </div>
+        </form>
+      </div>
+
       <div class="ac-paste pp" id="pp" hidden>
         <form class="ac-paste-card" id="pp-form" role="dialog" aria-modal="true" aria-labelledby="pp-title" autocomplete="off">
           <h3 id="pp-title"></h3>
-          <p class="ac-paste-lead">Intigriti's API leaves out the exclusions, known issues, FAQ and activity. <span id="pp-how">Copy</span> the whole page on Intigriti (<kbd>⌘A</kbd> <kbd>⌘C</kbd>) and paste it here, so Claude can read it.</p>
+          <p class="ac-paste-lead" id="pp-api" hidden>Bugcrowd's API gives the whole page, so there's nothing to paste. To update it, load the program again with <kbd>n</kbd>.</p>
+          <p class="ac-paste-lead" id="pp-lead">Intigriti's API leaves out the exclusions, known issues, FAQ and activity. <span id="pp-how">Copy</span> the whole page on Intigriti (<kbd>⌘A</kbd> <kbd>⌘C</kbd>) and paste it here, so Claude can read it.</p>
           <label class="ac-field">
             <span>Page text</span>
             <textarea id="pp-text" rows="14" maxlength="1000000" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-describedby="pp-state"></textarea>
@@ -465,18 +483,19 @@
             <dl>
               <dt>Programs</dt><dd></dd>
               <dt><kbd>r</kbd></dt><dd>Refresh from Intigriti</dd>
+              <dt><kbd>n</kbd></dt><dd>Load a Bugcrowd program by its link, or load the selected one again</dd>
               <dt><kbd>c</kbd></dt><dd>Changes since the last sync</dd>
               <dt><kbd>x</kbd></dt><dd>Show or hide excluded programs</dd>
               <dt><kbd>J</kbd></dt><dd>Join programs last or mixed in</dd>
               <dt><kbd>a</kbd></dt><dd>Application: none, applied, accepted, rejected</dd>
               <dt><kbd>f</kbd></dt><dd>Findings for the selected program, with hours and €/h</dd>
-              <dt><kbd>p</kbd></dt><dd>Program page: paste the text Intigriti's API leaves out, for Claude to read</dd>
+              <dt><kbd>p</kbd></dt><dd>Program page: paste the text Intigriti's API leaves out, for Claude to read; on Bugcrowd it's already there</dd>
               <dt><kbd>T</kbd></dt><dd>Start a timer for the active program, or stop it</dd>
               <dt><kbd>w</kbd></dt><dd>Workflow guide; <kbd>w</kbd> or <kbd>Esc</kbd> comes back</dd>
             </dl>
             <dl>
               <dt>Scope guard</dt><dd></dd>
-              <dt><kbd>u</kbd></dt><dd>Use the selected program or manual target</dd>
+              <dt><kbd>u</kbd></dt><dd>Use the selected program or target</dd>
               <dt><kbd>l</kbd></dt><dd>Look here: the program's hosts, most interesting first. Hosts the program names but doesn't list come first: <kbd>a</kbd> adds one to the scope, <kbd>d</kbd> dismisses it</dd>
               <dt><kbd>m</kbd></dt><dd>Map the active program through the guard (httpx + katana)</dd>
               <dt><kbd>t</kbd></dt><dd>Terminal shell in the guard container</dd>

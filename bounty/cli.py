@@ -11,6 +11,7 @@ from bounty import browse as browse_mod
 from bounty import scope as scope_mod
 from bounty import findings as findings_mod
 from bounty import page as page_mod
+from bounty import bugcrowd as bugcrowd_mod
 from bounty import payouts as payouts_mod
 from bounty import show as show_mod
 from bounty import timelog as time_mod
@@ -37,7 +38,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def build_parser():
-    p = _Parser(prog="host/bounty", description="kali-lab bug bounty CLI (Intigriti).")
+    p = _Parser(prog="host/bounty", description="kali-lab bug bounty CLI (Intigriti; single Bugcrowd programs).")
     sub = p.add_subparsers(dest="group")
     progs = sub.add_parser("programs", help="program intake and ranking")
     ps = progs.add_subparsers(dest="cmd")
@@ -82,8 +83,13 @@ def build_parser():
     prog = sub.add_parser("program", help="one program")
     prs = prog.add_subparsers(dest="cmd")
     u = prs.add_parser("use", help="make a program the guard's active profile "
-                                   "(run via scripts/secrets.sh exec intigriti -- for INTIGRITI_USERNAME)")
+                                   "(run via scripts/secrets.sh exec intigriti -- or, for a Bugcrowd program, "
+                                   "exec bugcrowd --, for your username there)")
     u.add_argument("handle")
+    pl = prs.add_parser("load", help="load one Bugcrowd program by its link, or load it again (you only; "
+                                     "run via scripts/secrets.sh exec bugcrowd --, CONTRACTS §2.5)")
+    pl.add_argument("link")
+    pl.add_argument("--json", action="store_true")
     psh = prs.add_parser("show", help="one program at a glance: scope, rules, legal basis, recon, findings, time")
     psh.add_argument("handle", nargs="?", help="default: the guard's active program")
     psh.add_argument("--json", action="store_true")
@@ -210,9 +216,9 @@ def build_parser():
 
 
 def _scrub(text):
-    tok = os.environ.get(TOKEN_ENV)
-    if tok and tok in text:
-        text = text.replace(tok, "***")
+    for name in (TOKEN_ENV, bugcrowd_mod.TOKEN_ENV):
+        for tok in os.environ.get(name, "").split()[-1:]:   # Bugcrowd's reads "Token id:secret"
+            text = text.replace(tok, "***")
     return text
 
 
@@ -463,6 +469,7 @@ def main(argv=None):
         ("flows", None): cmd_flows,
         ("guard", "status"): lambda a, w: guard_mod.guard_status(a.json),
         ("program", "apply-state"): cmd_apply_state,
+        ("program", "load"): lambda a, w: bugcrowd_mod.load(w, a.link, a.json),
         ("program", "use"): lambda a, w: guard_mod.program_use(w, a.handle),
         ("manual", "add"): lambda a, w: manual_mod.add(w, a, sys.stdout),
         ("burp", None): cmd_burp,

@@ -70,15 +70,16 @@ followed or top-25 programs; bounty raised; rules changed or program suspended/c
 |---|---|
 | `j` `k` / `↓` `↑` | move the selection |
 | `Home` `End` `G`, `PgUp` `PgDn` | first / last row, a screen at a time |
-| `Enter` / `o` | open the program on Intigriti. A program you have to apply for says first that only accepted researchers see it in full; press again to open it anyway |
+| `Enter` / `o` | open the program on Intigriti or Bugcrowd. A program you have to apply for says first that only accepted researchers see it in full; press again to open it anyway |
 | `/` | filter by name, handle or industry (`Esc` clears) |
 | click a heading | sort by that column |
 | `r` | refresh from Intigriti now |
+| `n` | load a Bugcrowd program: paste its link, `Enter`. On a Bugcrowd row the link is filled in, so `n` `Enter` updates it. Read the notes it shows: rules come from the page's sentences, and bold lines are things the guard can't do for you. First time: `scripts/save-bugcrowd-key.sh` in Terminal |
 | `c` | changes since the last sync, and recent alerts |
 | `x` | show / hide excluded programs (no bounty, no safe harbour, no web scope) |
 | `J` | programs you need to join: listed last, or mixed into the ranking |
 | `a` | on a join program: application state none → applied → accepted → rejected → none |
-| `u` | load the selected program or manual target into the guard (starts the guard if needed) |
+| `u` | load the selected program or target into the guard (starts the guard if needed) |
 | `b` | Burp through the guard |
 | `t` | shell in `kali-bounty` (needs the guard on and a program active) |
 | `h` | Claude copilot (same) |
@@ -177,6 +178,7 @@ connect.
 | `program scope approve HOST` / `reject HOST` | add a suggested host to the scope (path-limited when the quote names a path) or dismiss it; `reject` on an addition removes it. **You only**: refused from the copilot. Logged in `programs/<h>/history.jsonl`; applies within seconds |
 | `program scope except URL` / `unexcept URL` | open one path inside an excluded path whose own note allows it, e.g. your account's part of an API (`https://www.x.com/api/v1/projects/<your account>`), or close it again. Every method, only that path and below. **You only**, and only for your own test accounts: the guard can't check whose path it is. If the program changes the exclusion or its note, it closes by itself and shows `NOT APPLIED` |
 | `program page [H] [--json]` | everything saved about a program's page: scope notes and rules from the last sync, then the page you saved, each with its date, its numbers (reports received and accepted, average payout, new reports per day) and what's missing. The top says if the program was open at the last sync, since when, and how often it reopened in 60 days. Intigriti's API leaves out the exclusions, known issues, FAQ and activity, so save the page with `p` in the app: `⌘L` loads a public program's page (one read, without your login), any other page you copy whole and paste. Also `--load`, or `pbpaste \| host/bounty program page H --save` (yours to run, not the copilot's). Says when the program's scope or rules changed after you saved it |
+| `program load LINK` | the same as `n`: load one Bugcrowd program, or update it (yours to run: `scripts/secrets.sh exec bugcrowd -- host/bounty program load LINK`). It isn't ranked or refreshed by itself, so load it again before a session |
 | `program show [H] [--json]` | one program at a glance: scope, rules, legal basis (and whether the owner's written note is recorded), recon, findings, time; default the active program |
 | `finding new <slug> [--title T] [--handle H]` | a draft at `findings/<handle>-<slug>/finding.md` with front matter and the report sections |
 | `finding list [--handle H] [--json]` | your findings, newest first (older drafts without front matter are read too) |

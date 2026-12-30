@@ -28,6 +28,7 @@ Apple silicon Mac. Windows is a later goal.
 | Claude Code (`claude`) | the Lab tutor and the Bug bounty copilot |
 | HTB / THM `.ovpn` files | Lab mode; put them in `workspace/vpn/` or add them from the app |
 | An Intigriti personal access token | Bug bounty mode; stored with `scripts/secrets.sh edit intigriti` |
+| A Bugcrowd API token (optional) | loading Bugcrowd programs; stored with `scripts/save-bugcrowd-key.sh` |
 
 Keep the clone at `~/Developer/kali-lab`, never in an iCloud-synced folder such as `~/Desktop`:
 git, Docker file sharing and gitleaks fail there. The built app runs the CLIs and reads `workspace/`

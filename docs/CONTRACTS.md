@@ -8,7 +8,8 @@ alone. §2–§4 are based on the real API (docs/research/intigriti-api.md); §7
 ```
 workspace/
   secrets/                       SOPS-encrypted user secrets (never mounted into any container)
-    intigriti.enc.yaml             INTIGRITI_TOKEN (and later INTIGRITI_USERNAME)
+    intigriti.enc.yaml             INTIGRITI_TOKEN, INTIGRITI_USERNAME
+    bugcrowd.enc.yaml              BUGCROWD_TOKEN, BUGCROWD_USERNAME (§2.5)
   bounty/                        mounted into kali-bounty at /bounty (and nothing else is)
     config/
       ranking.json                 ranking weights (§4); a default is written on first run
@@ -160,7 +161,7 @@ scope`), or the quote is gone from the texts and the scope/rules version differs
 review approval stays applied (scope.out still wins in the guard) and shows in `program scope`,
 `program show` (`scope_additions[].review`) and the app. Approved entries are added to `scope.in` by
 `guard_policy.in_entries` for the guard (§3.1), recon (§10.1) and bounty-map/bounty-exposures (§10.2).
-`{Username}` in templates is replaced with `INTIGRITI_USERNAME` at `program use` time.
+`{Username}` in templates is replaced with `INTIGRITI_USERNAME` at `program use` time (Bugcrowd programs: §2.5).
 
 ## 2.3 Exceptions inside a path exclusion (BE-53)
 User decision 2026-12-27: some programs exclude a path but say in its note that part of it is in scope
@@ -217,8 +218,28 @@ profile at `programs/manual-<slug>/program.json` with `platform: "manual"`, `leg
 "authorization"` and an `authorization` object `{owner, note_path, granted_at, expires}`. The guard
 enforces it exactly like a platform profile (it reads scope and rules, not `legal_basis`). `sync`,
 `rank`, `changes` and the notifier ignore manual targets (`platform != "intigriti"`, no
-`platform_id`). Activate with `host/bounty guard start && host/bounty program use manual-<slug>`;
-the app's `u` key is Intigriti-only, so manual targets are driven from the CLI for now.
+`platform_id`). Activate with `u` in the app, or `host/bounty guard start && host/bounty program use manual-<slug>`.
+
+## 2.5 Bugcrowd programs you load (BE-66, ADR 014)
+`scripts/secrets.sh exec bugcrowd -- host/bounty program load LINK [--json]` (human only; `n` in the app) reads one program
+through `https://hacker-api.bugcrowd.com/v1` with your token: the engagement list until the link's code matches (it has no
+filter), then scope, brief and the 10 newest announcements. ≤ 1 request/s, no other host, no redirects. Loading again
+updates it, keeping `first_seen_at` and your `ai_use` tag. Nothing else refreshes it: sync, rank, changes and the notifier skip it.
+
+Writes `programs/bugcrowd-<slug>/program.json`, the §2 shape with `platform: "bugcrowd"`:
+- `scope`: an entry is a `url`, `domain`, `wildcard` or `cidr` only when the guard's own parser accepts it (a trailing
+  label such as `(Website)` is dropped, except in scope when it limits the host: "except /blog"). The rest stays as
+  `android`, `ios`, `source` or `other`, which open nothing; so does a page on an app store, code host or marketplace.
+- `rules`: `request_header`, `user_agent`, `rate_limit_rps` (the lowest one named) and `automation: "forbidden"` come from
+  sentences of the brief, not from announcements; not found = null / `unknown`, so 2 req/s. `ai_use` is `unknown`.
+  `text` is the whole page: `program page` shows it, there is no `page.json`, and `--save`/`--load` are refused (64).
+- `notes` (printed and in `--json`, not stored): the sentence behind each rule; `CHECK, …` for a line that may be a header
+  rule, an exclusion the guard can't block, and a profile the guard would refuse (saved, so its hosts can be approved, §2.2).
+- `--json`: `{handle, name, enforced, scope_in, scope_out, notes}`. Exit 0; 2 token; 3 API; 64 not a Bugcrowd link, not in
+  your list, scope not shown to you, or not open. A paused program isn't loaded; one you had gets `status: "suspended"`.
+
+`program use` on it needs `BUGCROWD_USERNAME` (else 2) and refuses a status other than `open` (64). The guard still receives
+the name as `INTIGRITI_USERNAME`. Going back to another program needs `INTIGRITI_USERNAME`, so neither platform gets the other's name.
 
 ## 3. Scope guard
 
@@ -520,6 +541,7 @@ looked up once per guard start via a `recon-source` and logged on every line.
 | `program scope [suggestions\|approve\|reject] [HOST] [--handle H] [--json]` | §2.2; approve/reject human only | 0, 64 |
 | `program scope except\|unexcept URL [--handle H]` | §2.3; human only | 0, 64 |
 | `program page [H] [--save] [--json]` | §2.4: everything saved about the program's page; `--save` stores stdin, human only | 0, 64 |
+| `program load LINK [--json]` | §2.5: load or update one Bugcrowd program; human only | 0, 2, 3, 64 |
 | `program show [H] [--json]` | profile, scope, rules, legal basis, application, recon/findings/time summary; H defaults to the guard's active program | 0, 64 |
 | `guard start` / `guard stop [--purge]` | start `kali-bounty` (stops `kali-lab`) / remove it (`--purge` also the guard volume) | 0, 5 Docker not running |
 | `guard status [--json]` | `guard.json` via docker exec | 0, 5 |
@@ -595,10 +617,11 @@ starts with a line saying so. Review evidence before submitting.
 | File | Keys | Read by |
 |---|---|---|
 | `workspace/secrets/intigriti.enc.yaml` | `INTIGRITI_TOKEN`, `INTIGRITI_USERNAME` | `host/bounty` via `sops exec-env` |
+| `workspace/secrets/bugcrowd.enc.yaml` | `BUGCROWD_TOKEN` (`Token <id>:<secret>`), `BUGCROWD_USERNAME` | the same, for §2.5 |
 | `secrets/*.enc.yaml` (repo) | project secrets (CI, signing); none yet | CI, release |
 
 `.sops.yaml` rules cover both paths. Nothing decrypted is written to disk. The required request
-header value comes from `INTIGRITI_USERNAME` and is passed to the guard at `program use` time via
+header value comes from the username of the program's platform and is passed to the guard at `program use` time via
 `docker exec -e`, kept in the guard's memory only.
 
 ## 9. App ↔ backend: Programs screen (Tauri commands)
@@ -912,9 +935,12 @@ so behaviour is unchanged). `needs-join` details are re-checked when their last 
 than **24 h** (was 7 days).
 
 ### 11.3 Manual targets in the app (BE-23)
-`bounty_use`, `bounty_guard_status` and the handle check accept `^(intigriti|manual)-[a-z0-9-]{1,100}$`.
-`bounty_manual_list()` → `[{handle, name, scope_in: int, scope_out: int, authorized_by, expires}]`
-from `programs/manual-*/program.json`. UI (FE-7): a compact **Manual targets** section under the
+`bounty_use`, `bounty_guard_status` and the handle check accept `^(intigriti|manual|bugcrowd)-[a-z0-9-]{1,100}$`.
+`bounty_manual_list()` → `[{handle, name, scope_in: int, scope_out: int, authorized_by, expires, url, status, synced_at,
+max_usd}]` from `programs/manual-*/program.json` and `programs/bugcrowd-*/program.json`.
+`bounty_program_load(link)` → the §2.5 `--json` object (BE-66); `n` opens its dialog, filled in when a Bugcrowd row is
+selected. Loaded programs are a **Bugcrowd** section above the manual targets. `open_program` also takes
+`https://bugcrowd.com/engagements/…`. UI (FE-7): a compact **Manual targets** section under the
 ranked table (only when any exist) with the same `u`/`b`/`g` keys; no ranking factors shown.
 
 ## 12. Work surface: native terminal and Claude copilot (BE-24, BE-7, FE-8)

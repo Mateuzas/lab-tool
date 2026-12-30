@@ -80,6 +80,12 @@ const programs = {
   "page-part": ["loaded", async (p) => { await p.click('tr[data-handle="intigriti-dropbox"]'); await p.keyboard.press("p"); await p.keyboard.insertText("Description\nMade-up program page.\n".repeat(30)); await p.keyboard.press("Meta+Enter"); await p.waitForFunction(() => /Not in it/.test(document.getElementById("pp-state")?.textContent ?? "")); }, "synced", "active"],
   "page-load": ["loaded", async (p) => { await p.click('tr[data-handle="intigriti-dropbox"]'); await p.keyboard.press("p"); await p.waitForFunction(() => /Not saved/.test(document.getElementById("pp-state")?.textContent ?? "")); await p.keyboard.press("Meta+l"); await p.waitForFunction(() => /Every section/.test(document.getElementById("pp-state")?.textContent ?? "")); }, "synced", "active"],
   "page-tags": ["loaded", async (p) => { await p.click('tr[data-handle="intigriti-dropbox"]'); await p.keyboard.press("p"); await p.keyboard.press("Escape"); }, "synced", "active"],
+  // Bugcrowd programs (BE-66)
+  "bugcrowd-rows": ["loaded", async (p) => { await p.click('tr[data-handle="bugcrowd-example-anvils"]'); await p.keyboard.press("End"); }, "synced", "active", "&bc=1"],
+  "bugcrowd-load": ["loaded", async (p) => { await p.keyboard.press("n"); }, "synced", "active", "&bc=1"],
+  "bugcrowd-loaded": ["loaded", async (p) => { await p.click('tr[data-handle="bugcrowd-example-anvils"]'); await p.keyboard.press("n"); await p.keyboard.press("Enter"); await p.waitForSelector("#ld-notes li"); }, "synced", "active", "&bc=1"],
+  "bugcrowd-bad-link": ["loaded", async (p) => { await p.keyboard.press("n"); await p.keyboard.type("https://example.com/x"); await p.keyboard.press("Enter"); await p.waitForFunction(() => /Not loaded/.test(document.getElementById("ld-state")?.textContent ?? "")); }, "synced", "active", "&bc=1"],
+  "bugcrowd-page": ["loaded", async (p) => { await p.click('tr[data-handle="bugcrowd-example-anvils"]'); await p.keyboard.press("p"); await p.waitForFunction(() => /Every section/.test(document.getElementById("pp-state")?.textContent ?? "")); }, "synced", "active", "&bc=1"],
   "timer-running": ["loaded", async (p) => { await p.waitForFunction(() => document.getElementById("pg-timer")?.dataset.state === "running"); }, "synced", "active", "&t=run"],
   "timer-idle": ["loaded", async (p) => { await p.keyboard.press("T"); }, "synced", "off"],
   "timer-idle-active": ["loaded", null, "synced", "active"],

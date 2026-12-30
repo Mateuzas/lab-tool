@@ -5,6 +5,7 @@ import { setupLookHere } from "./lookhere";
 import { setupAccess } from "./access";
 import { setupFindings } from "./findings";
 import { setupTimer } from "./timer";
+import { setupLoad } from "./load";
 import { describePage, setupPage, type PageState } from "./page";
 
 /**
@@ -28,8 +29,10 @@ export type RankedProgram = {
   page?: PageState | null; // CONTRACTS §2.4, without its text
   [k: string]: unknown; // e.g. industry, if the backend adds it
 };
-/** A target the owner authorised outside Intigriti (CONTRACTS §11.3). */
-export type ManualTarget = { handle: string; name: string; scope_in: number; scope_out: number; authorized_by: string; expires: string };
+/** A target the owner authorised outside a platform, or a Bugcrowd program you loaded (CONTRACTS §11.3). */
+export type ManualTarget = { handle: string; name: string; scope_in: number; scope_out: number; authorized_by: string | null; expires: string | null;
+  url: string | null; status: string | null; synced_at: string | null; max_usd: number | null };
+const isBugcrowd = (handle: string | null) => !!handle?.startsWith("bugcrowd-");
 export type SyncEvent =
   | { kind: "progress"; done: number; total: number; text: string }
   | { kind: "done"; changes: ChangeEvent[] }
@@ -210,13 +213,18 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     onClose: () => { wrap.focus({ preventScroll: true }); },
   });
   const page = setupPage({
-    nameOf: (h) => ranking?.programs.find((p) => p.handle === h)?.name || h,
+    nameOf: (h) => ranking?.programs.find((p) => p.handle === h)?.name || manual.find((m) => m.handle === h)?.name || h,
+    fromApi: isBugcrowd,
     isPublic: (h) => ranking?.programs.find((p) => p.handle === h)?.inputs.confidentiality === "public",
     onSaved: (h, s) => {
       const p = ranking?.programs.find((x) => x.handle === h);
       if (p) p.page = s;
       markActive();
     },
+    onClose: () => { wrap.focus({ preventScroll: true }); },
+  });
+  const loader = setupLoad({
+    onLoaded: (h) => void load().then(() => { select(h); rows.get(h)?.scrollIntoView({ block: "nearest" }); }),
     onClose: () => { wrap.focus({ preventScroll: true }); },
   });
   const openAccess = () => { if (guard.gate("the access check")) access.open(); };
@@ -326,16 +334,20 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     const joinCount = (ranking?.programs ?? []).filter((p) => !p.excluded && isJoin(p)).length;
     section(join, `${joinCount} need joining first. Findability and friction are assumed until you join.`);
     if (showExcluded) section(excluded, `${excluded.length} excluded: no bounty, no safe harbour or no web scope.`);
-    const man = manual.filter((m) => !q || `${m.name} ${m.handle} ${m.authorized_by}`.toLowerCase().includes(q));
-    if (man.length) {
+    const man = manual.filter((m) => !q || `${m.name} ${m.handle} ${m.authorized_by ?? ""}`.toLowerCase().includes(q));
+    for (const [title, about, list] of [
+      ["Bugcrowd", "loaded by you. Not ranked or refreshed; n loads another, or the selected one again.", man.filter((m) => isBugcrowd(m.handle))],
+      ["Manual targets", "authorised outside a platform. Not ranked; u, b and g work the same.", man.filter((m) => !isBugcrowd(m.handle))],
+    ] as const) {
+      if (!list.length) continue;
       const tr = el("tr", "pg-group pg-manual-head");
       const th = el("th");
       th.colSpan = COLS.length;
       th.scope = "rowgroup";
-      th.append(el("strong", "", "Manual targets"), el("span", "", ` ${man.length} authorised outside Intigriti. Not ranked; u, b and g work the same.`));
+      th.append(el("strong", "", title), el("span", "", ` ${list.length} ${about}`));
       tr.append(th);
       frag.append(tr);
-      for (const m of man) frag.append(manualRow(m));
+      for (const m of list) frag.append(manualRow(m));
     }
     body.replaceChildren(frag);
 
@@ -424,7 +436,7 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     return tr;
   }
 
-  /** Manual targets: name and handle, then scope counts and who authorised it, across the factor columns. */
+  /** Name and handle, then across the factor columns the scope counts and who authorised it, or its rewards and age. */
   function manualRow(m: ManualTarget) {
     const tr = el("tr", "manual");
     tr.dataset.handle = m.handle;
@@ -437,16 +449,24 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     info.colSpan = COLS.length - 2;
     const scope = el("span", "scope");
     scope.append(el("b", "", String(m.scope_in)), " in ", el("b", "", String(m.scope_out)), " out");
-    const by = el("span", "", "authorised by ");
-    by.append(el("b", "", m.authorized_by || DASH));
-    const exp = el("span", "", "expires ");
-    const t = el("time", "", m.expires || DASH);
-    t.dateTime = m.expires;
-    const days = Math.ceil((Date.parse(m.expires) - Date.now()) / 864e5);
-    if (!Number.isNaN(days) && days < 0) { tr.classList.add("expired"); exp.textContent = "expired "; }
-    else if (!Number.isNaN(days) && days <= 14) exp.classList.add("soon");
-    exp.append(t);
-    info.append(scope, by, exp);
+    info.append(scope);
+    if (isBugcrowd(m.handle)) {
+      const pays = el("span", "", m.max_usd ? "up to " : "no reward amounts");
+      if (m.max_usd) pays.append(el("b", "", `$${m.max_usd.toLocaleString("en-US")}`));
+      info.append(pays, el("span", "", `loaded ${ago(m.synced_at) ?? DASH}`));
+      if (m.status !== "open") info.append(el("span", "paused", "paused on Bugcrowd: don't test it"));
+    } else {
+      const by = el("span", "", "authorised by ");
+      by.append(el("b", "", m.authorized_by || DASH));
+      const exp = el("span", "", "expires ");
+      const t = el("time", "", m.expires || DASH);
+      t.dateTime = m.expires ?? "";
+      const days = Math.ceil((Date.parse(m.expires ?? "") - Date.now()) / 864e5);
+      if (!Number.isNaN(days) && days < 0) { tr.classList.add("expired"); exp.textContent = "expired "; }
+      else if (!Number.isNaN(days) && days <= 14) exp.classList.add("soon");
+      exp.append(t);
+      info.append(by, exp);
+    }
     tr.append(info);
     tr.addEventListener("click", () => select(m.handle));
     rows.set(m.handle, tr);
@@ -649,11 +669,14 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
       ? { code: "accepted-only", own: true, message: `Intigriti shows ${p.name || p.handle} in full only to accepted researchers. Press Enter again to open its page anyway.` }
       : refreshError?.own ? null : refreshError;
     drawChrome();
-    if (refreshError?.code === "accepted-only") return;
+    if (refreshError?.code !== "accepted-only") await openUrl(p.handle, p.url);
+  }
+
+  async function openUrl(handle: string, url: string) {
     try {
-      await invoke("open_program", { url: p.url });
+      await invoke("open_program", { url });
     } catch (e) {
-      refreshError = { code: "open", own: true, message: `couldn't open ${p.handle}: ${String(e)}` };
+      refreshError = { code: "open", own: true, message: `couldn't open ${handle}: ${String(e)}` };
       drawChrome();
     }
   }
@@ -737,6 +760,7 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     if (access.isOpen()) { if (access.key(e)) e.preventDefault(); return; }
     if (findings.isOpen()) { if (findings.key(e)) e.preventDefault(); return; }
     if (page.isOpen()) { if (page.key(e)) e.preventDefault(); return; }
+    if (loader.isOpen()) { if (loader.key(e)) e.preventDefault(); return; }
     if (t === filterBox) {
       if (e.key === "Escape") { e.preventDefault(); if (filterBox.value) { filterBox.value = ""; filter = ""; render(); } else filterBox.blur(); }
       else if (e.key === "ArrowDown") { e.preventDefault(); move(1); }
@@ -770,7 +794,8 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
       case "h": void guard.hunter(); break;
       case "v": openAccess(); break;
       case "f": if (selected) findings.open(selected); break;
-      case "p": if (ranking?.programs.some((x) => x.handle === selected)) page.open(selected!); break;
+      case "p": if (isBugcrowd(selected) || ranking?.programs.some((x) => x.handle === selected)) page.open(selected!); break;
+      case "n": loader.open((isBugcrowd(selected) && manual.find((m) => m.handle === selected)?.url) || ""); break;
       case "T": void timer.toggle(); break;
       case "g": void guard.stop(); break;
       case "a": void cycleApplication(); break;
@@ -802,7 +827,9 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
 
   function openSelected() {
     const p = ranking?.programs.find((x) => x.handle === selected);
-    if (p) void open(p);
+    if (p) return void open(p);
+    const url = manual.find((m) => m.handle === selected)?.url;
+    if (url) void openUrl(selected!, url);
   }
 
   // Background sync (CONTRACTS §9.2): Rust refreshes every 20 min and tells us.

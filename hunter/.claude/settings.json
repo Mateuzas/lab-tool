@@ -64,6 +64,7 @@
       "Bash(../host/bounty program scope except:*)",
       "Bash(../host/bounty program scope unexcept:*)",
       "Bash(../host/bounty manual:*)",
+      "Bash(../host/bounty program load:*)",
       "Bash(../host/bounty recon map:*)",
       "Bash(../host/bounty recon exposures:*)",
       "Bash(../host/bounty recon passive:*)",

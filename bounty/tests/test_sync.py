@@ -8,7 +8,7 @@ import unittest
 import urllib.parse
 from unittest import mock
 
-from bounty import changes, cli, intigriti, sync
+from bounty import bugcrowd, changes, cli, sync
 from bounty.intigriti import Client, Response
 from bounty.util import BountyError, read_json, read_jsonl
 from bounty.tests import fixtures as fx
@@ -112,10 +112,11 @@ class TestClient(unittest.TestCase):
         self.assertEqual((e.exception.exit_code, n[0]), (3, 4))
 
     def test_only_api_host(self):
-        c = Client(TOKEN, transport=lambda *a: None, sleep=lambda s: None)
-        with mock.patch.object(intigriti, "BASE_URL", "https://evil.example/x"):
-            with self.assertRaises(BountyError):
-                c.get("/v1/programs")
+        for cls in (Client, bugcrowd.Client):
+            for base in ("https://evil.example/x", "http://" + cls.host, "https://%s@evil.example" % cls.host):
+                with mock.patch.object(cls, "base", base), self.assertRaises(BountyError) as e:
+                    cls(TOKEN, transport=lambda *a: self.fail("contacted"), sleep=lambda s: None).get("/v1/programs")
+                self.assertIn("refusing to contact", e.exception.message)
 
     def test_missing_token(self):
         with self.assertRaises(BountyError) as e:

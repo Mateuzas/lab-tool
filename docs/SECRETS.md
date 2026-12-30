@@ -8,12 +8,13 @@ environment, never in a file, a log, a PR or chat.
 
 | Path | What | In git? |
 |---|---|---|
-| `workspace/secrets/*.enc.yaml` | **your** secrets: API tokens (Intigriti), later VPN files | no (`workspace/` is user data) |
+| `workspace/secrets/*.enc.yaml` | **your** secrets: API tokens (Intigriti, Bugcrowd), later VPN files | no (`workspace/` is user data) |
 | `secrets/*.enc.yaml` | project secrets (CI, signing); none yet | yes, encrypted |
 
 | File | Keys | Used by |
 |---|---|---|
 | `workspace/secrets/intigriti.enc.yaml` | `INTIGRITI_TOKEN`, `INTIGRITI_USERNAME` | `host/bounty` (CONTRACTS §8) |
+| `workspace/secrets/bugcrowd.enc.yaml` | `BUGCROWD_TOKEN`, `BUGCROWD_USERNAME` | `host/bounty program load` and `program use` (CONTRACTS §2.5) |
 
 `.sops.yaml` encrypts both paths to the kali-lab age **public** key. The private key is
 `~/.config/sops/age/kali-lab.key`, also appended to `~/.config/sops/age/keys.txt`, which sops reads
@@ -26,6 +27,7 @@ Tokens can be re-issued, but that's the only way back.
 
 ```sh
 scripts/secrets.sh edit intigriti        # opens it decrypted in $EDITOR, re-encrypts on save
+scripts/save-bugcrowd-key.sh             # asks for your Bugcrowd username and token, saves them encrypted
 scripts/secrets.sh edit --project <name> # the same for a committed project secret in secrets/
 scripts/secrets.sh list                  # names and keys, never values
 scripts/secrets.sh exec intigriti -- host/bounty programs sync   # values only in that process's env
@@ -39,7 +41,7 @@ not in a worktree. The app runs `scripts/secrets.sh exec intigriti -- …` itsel
 (a GUI app doesn't get `~/.zshrc`).
 
 Secrets in the Bug bounty flow:
-- `INTIGRITI_USERNAME` reaches the scope guard only through `docker exec -e` at `program use`
+- `INTIGRITI_USERNAME` (or `BUGCROWD_USERNAME`, for a Bugcrowd program) reaches the scope guard only through `docker exec -e` at `program use`
   and is kept in the container's tmpfs (`/dev/shm`), never on disk; a container restart drops it.
 - Access-control check sessions (`host/bounty ac session`) are read from stdin, never argv, and
   stored only in the container's tmpfs (root, 0600). `ac status` and results never show values.

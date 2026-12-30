@@ -786,6 +786,7 @@ tr.join .total .tbar {
 .pg-manual-info .scope b, .pg-manual-info time { font-family: var(--mono); }
 .pg-manual-info time { color: var(--ink); }
 .pg-manual-info .soon time { color: var(--wait); font-weight: 700; }
+.pg-manual-info .paused { color: var(--stop); font-weight: 700; }
 .pg-table tr.manual.expired .pg-manual-info time { color: var(--stop); }
 
 .pg-help {
@@ -1041,7 +1042,12 @@ tr.join .total .tbar {
 .pp-state { margin: 0; min-height: 1.4em; }
 .pp-state[data-kind="gap"] { color: var(--wait); }
 .pp-state[data-kind="error"] { color: var(--stop); }
+.ld-notes { margin: 0; padding: 0; list-style: none; overflow-y: auto; border-top: 1px solid var(--rule); color: var(--ink-soft); }
+.ld-notes[hidden] { display: none; }
+.ld-notes li { padding: 5px 0; overflow-wrap: anywhere; }
+.ld-notes .check { color: var(--ink); font-weight: 700; }
 .ac-paste-actions button { display: inline-flex; align-items: center; gap: 8px; }
+.ac-paste-actions button[hidden] { display: none; }
 .ac-paste-actions .primary kbd { background: transparent; color: inherit; border-color: color-mix(in srgb, currentColor 50%, transparent); }
 
 @media (max-width: 1000px) {

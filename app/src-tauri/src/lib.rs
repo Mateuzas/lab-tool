@@ -167,7 +167,7 @@ async fn bounty_alert_state(app: AppHandle) -> Result<alerts::AlertState, String
     tauri::async_runtime::spawn_blocking(move || app.state::<bounty::Bounty>().alert_state()).await.map_err(|e| e.to_string())
 }
 
-/// Open an Intigriti program page in the default browser (nothing else).
+/// Open a program page (Intigriti, Bugcrowd) in the default browser (nothing else).
 #[tauri::command]
 fn open_program(url: String) -> Result<(), String> {
     bounty::open_program(&url)
@@ -245,7 +245,13 @@ async fn bounty_set_application(handle: String, state: String) -> Result<(), Str
     tauri::async_runtime::spawn_blocking(move || bounty::set_application(&handle, &state)).await.map_err(|e| e.to_string())?
 }
 
-/// Manual targets from the workspace (CONTRACTS §11.3), no network.
+/// Load one Bugcrowd program by its link, or load it again (CONTRACTS §2.5).
+#[tauri::command]
+async fn bounty_program_load(link: String) -> Result<bounty::LoadedProgram, String> {
+    tauri::async_runtime::spawn_blocking(move || bounty::load_program(&link)).await.map_err(|e| e.to_string())?
+}
+
+/// Manual targets and loaded Bugcrowd programs from the workspace (CONTRACTS §11.3), no network.
 #[tauri::command]
 async fn bounty_manual_list() -> Result<Vec<bounty::ManualTarget>, String> {
     tauri::async_runtime::spawn_blocking(bounty::manual_list).await.map_err(|e| e.to_string())?
@@ -374,7 +380,7 @@ pub fn run() {
             claude_status, open_tutor,
             bounty_ranking, bounty_refresh, open_program,
             bounty_guard_status, bounty_use, bounty_guard_stop, bounty_open_burp, bounty_alert_state,
-            bounty_set_application, bounty_manual_list, bounty_open_shell, bounty_open_hunter,
+            bounty_set_application, bounty_manual_list, bounty_program_load, bounty_open_shell, bounty_open_hunter,
             bounty_recon_list, bounty_scope_suggestions, bounty_scope_decide, bounty_recon_map, bounty_recon_exposures, bounty_recon_stop,
             bounty_ac_status, bounty_ac_set_session, bounty_ac_set_key, bounty_ac_session_from_flows, bounty_ac_clear_session, bounty_ac_candidates,
             bounty_ac_replay, bounty_ac_results,
