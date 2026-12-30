@@ -464,6 +464,32 @@ class FromFlowsHelper(unittest.TestCase):
         with self.reading():
             return self.h.session_from_flows("test-acme", who, ident, 24.0)
 
+    def test_js_flows_takes_only_script_urls_from_pages(self):
+        """BE-64: any actor's page names its scripts; its text, a token and a host outside the scope stay in the store."""
+        h, stage = self.h, os.path.join(self.dir, "stage")
+        h.JS_STAGE, h.PROGRAMS = stage, os.path.join(self.dir, "programs")
+        os.makedirs(os.path.join(h.PROGRAMS, "test-acme"))
+        with open(os.path.join(h.PROGRAMS, "test-acme", "program.json"), "w") as f:
+            json.dump({"handle": "test-acme", "status": "open", "scope": {"in": [{"type": "wildcard", "value": "*.acme.test"}], "out": []},
+                       "rules": {}}, f)
+        html = (b'<p>alice@acme.test</p><script src="/main.js?v=1"></script><script src="/a.js?token=zz"></script>'
+                b'<script src="https://cdn.test/x.js"></script><script src="/api/me"></script><script src="http://[/b.js"></script>')
+        js = "application/javascript"
+        for fid, actor, path, ctype, body in (("p1", "claude", "docs", "text/html; charset=utf-8", html),
+                                              ("p2", "human", "me", "application/json", html),
+                                              ("s1", "human", "human.js", js, b"var a=1"), ("s2", "claude", "claude.js", js, b"var b=1")):
+            fl = self._flow("a" * 20, body, path)
+            fl.response.headers = {"content-type": ctype}
+            self.fake[fid] = fl
+            with open(os.path.join(h.FLOWS, "test-acme", "x.jsonl"), "a") as f:
+                f.write(json.dumps({"ts": self.ts(1), "flow_id": fid, "decision": "allowed", "category": "target", "status": 200,
+                                    "method": "GET", "actor": actor, "url": "https://app.acme.test/" + path}) + "\n")
+        with self.reading(), mock.patch.object(h, "drop_to_hunter"), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            h.cmd_js_flows(mock.Mock(handle="test-acme", since=24.0))
+        self.assertEqual(json.loads(out.getvalue()), {"staged": 1, "named": ["https://app.acme.test/main.js?v=1"]})
+        with open(os.path.join(stage, "test-acme", "index.json")) as f:
+            self.assertEqual(list(json.load(f)), ["https://app.acme.test/human.js"])
+
     def test_first_time_b_sharing_a_constant_cookie_with_a(self):
         """BE-58: a consent cookie equal in both browsers doesn't make B's requests A's."""
         k, bob = "; consent=" + "k" * 20, b'{"email":"bob@acme.test"}'

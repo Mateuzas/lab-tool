@@ -532,7 +532,7 @@ def js_cmd(ws, limit=None, run=subprocess.call, by_claude=None, hosts=(), refres
     """JavaScript reverse engineering of the guard's active program (bounty-js in kali-bounty).
     Started from the copilot (CLAUDECODE=1) it runs as `--actor claude`, so its traffic is labelled
     claude and bounty-run refuses it when the program forbids AI use. Exit: bounty-js's own code;
-    1 no scripts in the flows yet (from any --host); 64 a --host outside the scope; 3/5/6 as _active."""
+    1 no scripts in the flows or their pages yet (from any --host); 64 a --host outside the scope; 3/5/6 as _active."""
     if by_claude is None:
         by_claude = os.environ.get("CLAUDECODE") == "1"
     cfg, handle, profile, policy = _active(ws)
@@ -544,6 +544,10 @@ def js_cmd(ws, limit=None, run=subprocess.call, by_claude=None, hosts=(), refres
             raise BountyError("usage", "--host %s is not in %s's scope, nor approved for your browsing" % (h, handle), 64)
     _h, recs = guard.flow_records(handle)
     seeds = js_seeds(policy, recs)
+    # from the guard's flow store (root reads, hunter gets): your browser's scripts, for bot-protected hosts, and the
+    # scripts named in pages that were read without them (BE-64)
+    out = guard._docker(["exec", cfg["container"], "bounty-ac", "js-flows", "--handle", handle])[1]
+    seeds["scripts"] = list(dict.fromkeys(seeds["scripts"] + json.loads(out or "{}").get("named", [])))
     if not seeds["scripts"]:
         raise BountyError("nothing", "no in-scope JavaScript in %s's flows yet: browse the app through the guard "
                           "(Burp's browser) first" % handle, 1)
@@ -555,8 +559,6 @@ def js_cmd(ws, limit=None, run=subprocess.call, by_claude=None, hosts=(), refres
             raise BountyError("nothing", msg, 1)
         sys.stderr.write("bounty: %s\n" % msg)
     write_json(os.path.join(ws, "work", handle, "js", "seeds.json"), seeds)
-    # your browser's scripts from the guard's flow store, for bot-protected hosts (root reads, hunter gets)
-    guard._docker(["exec", cfg["container"], "bounty-ac", "js-flows", "--handle", handle])
     extra = [a for h in hosts for a in ("--host", h)] + (["--refresh"] if refresh else [])
     return run(["docker"] + map_args(cfg["container"], handle, limit, "bounty-js",
                                      actor="claude" if by_claude else "human", extra=extra))

@@ -867,6 +867,10 @@ writes it like a fetched file (manifest `"source": "flows"`, host count `"from_f
 the stage when it ends. A target 403/429 or `cf-mitigated: challenge` answer goes to the host's
 `"blocked": [{"url","status","reason":"blocked by the target's bot protection: browse the page in Burp
 and re-run"}]`, not `failed`.
+Scripts named in pages (BE-64): a page read with curl is in the flows without its scripts. `js-flows` also reads the HTML answers
+(any actor, GET 200, last 24 h, URL readable as above) and prints `{"staged": n, "named": [url]}`: the `.js`/`.mjs` URLs of
+`js_core.html_scripts` that are in scope now and carry no token in the query. The Mac side adds them to the seeds, before the check for
+"no scripts yet" and for `--host`. Only these URLs leave the store, never a page's text; bounty-js requests them like any seed.
 Browse-only hosts (BE-55, user decision 2026-12-27): `Policy.url_readable` = in scope now, or on a host
 approved with `program browse allow` (§3.5) and not out of scope. Their scripts your browser loaded are
 seeds, are staged by `js-flows` (same filter and redaction) and may be named with `--host`; bounty-js reads
