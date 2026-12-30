@@ -93,14 +93,15 @@ programs.slice(1, 3).forEach((p, n) => { p.page = { saved_at: iso(60 * 24 * (n +
 // Application state (CONTRACTS §11.1) on the first few join programs.
 programs.filter((p) => !p.excluded && p.flags.includes("join")).slice(0, 3)
   .forEach((p, n) => { p.application = { state: ["applied", "accepted", "rejected"][n], ts: iso(60 * 24 * (n + 2)) }; });
-// ?made=1 (BE-61): a made-up application-only program first in the join list, and one whose sync failed.
+// ?made=1 (BE-61, BE-63): a made-up application-only program first in the join list, one whose sync failed, one that keeps reopening.
 if (new URLSearchParams(location.search).has("made") && programs.length) {
-  const like = (name: string, flag: string, inputs: Record<string, string>) => {
+  const like = (name: string, flag: string, inputs: Record<string, string | number>) => {
     const p = structuredClone(programs[0]);
     programs.push({ ...p, handle: `intigriti-${name.toLowerCase().replace(/ /g, "-")}`, name, flags: [flag], application: null, inputs: { ...p.inputs, surface: null, ...inputs } });
   };
   like("Example Application Program", "join", { confidentiality: "application" });
   like("Example Failed Program", "detail-error", { detail_error: "after 3 retries: network error (URLError)" });
+  like("Example Reopening Program", "on-off", { openings: 4 });
 }
 // Manual targets (CONTRACTS §11.3): ?m=0 hides them.
 const MANUAL = new URLSearchParams(location.search).get("m") === "0" || progMode.startsWith("empty") ? [] : [

@@ -12,6 +12,7 @@ WEB_TYPES = ("wildcard", "domain", "url")
 FACTORS = ("payout", "findability", "competition", "friction")
 ASSUMED_FINDABILITY = 0.5   # an average program, when its scope is hidden (needs-join)
 ASSUMED_FRICTION = 0.15     # same as "rate limit unknown"
+ON_OFF = 3                  # reopened this often in 60 days: it may close again while you work on it
 
 
 def percentile_ranker(values):
@@ -61,6 +62,7 @@ def inputs(p, now):
         "min_eur": b.get("min_eur"),
         "confidentiality": p.get("confidentiality"),
         "following": bool(p.get("following")),
+        "openings": p.get("openings"),
         "first_seen_at": p.get("first_seen_at"),
         "days_since_first_seen": _days_since(p.get("first_seen_at"), now),
         "paid_share": None, "surface": None, "web_entries": None, "text_hosts": None,
@@ -147,6 +149,8 @@ def score(programs, weights, now, include_no_bounty=False, include_join=False):
             flags.append("no-auto")
         if inp["request_header"]:
             flags.append("hdr")
+        if (inp["openings"] or 0) >= ON_OFF:
+            flags.append("on-off")
         r["flags"] = flags
         if r["excluded"]:
             r["total"], r["factors"], r["parts"] = None, {k: None for k in FACTORS}, {}

@@ -1,5 +1,6 @@
 """`program page` (CONTRACTS §2.4): the pasted program page, its date and what's missing. Made-up program."""
 
+import datetime
 import io
 import json
 import os
@@ -10,7 +11,7 @@ from unittest import mock
 
 from bounty import cli, page, show
 from bounty.intigriti import Response
-from bounty.util import BountyError, read_json, write_json
+from bounty.util import BountyError, append_jsonl, iso, read_json, utcnow, write_json
 
 # laid out like a copied page: excluded assets carry an "Out of scope" label above the real headings
 TOP = "Detail\nDescription\nWe make anvils.\nBounties\nRules of engagement\nBe nice.\nAssets\nstatus.acme.test\nOut of scope\n"
@@ -88,6 +89,33 @@ class Page(unittest.TestCase):
             self.assertEqual(cli.main(["programs", "rank", "--json", "--include-no-bounty"]), 0)
         row, = json.loads(out.getvalue())
         self.assertEqual((row["page"]["missing"], row["page"]["outdated"], "text" in row["page"]), ([], False, False))
+
+    def test_program_that_keeps_opening_and_closing(self):
+        self.assertIn("\nstatus at the last sync: open\n", self.run_page())
+        def rank():
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(cli.main(["programs", "rank", "--json", "--include-no-bounty"]), 0)
+            row, = json.loads(out.getvalue())
+            return row["inputs"]["openings"], row["flags"]
+        def seen(days_ago, kind, to):
+            ts = iso(utcnow() - datetime.timedelta(days=days_ago))
+            append_jsonl(os.path.join(self.ws, "programs", "test-acme", "history.jsonl"), [{"ts": ts, "kind": kind, "detail": {"to": to}}])
+            return ts
+        for d in (70, 30, 20):   # the first one is too long ago to count
+            seen(d + 1, "program-closed", "suspended")
+            seen(d, "program-reopened", "open")
+        self.assertEqual(rank(), (2, []))
+        seen(11, "program-closed", "suspended")
+        opened = seen(10, "program-reopened", "open")
+        seen(9, "rules-changed", None)
+        self.assertEqual(rank(), (3, ["on-off"]))
+        self.assertIn("status at the last sync: open since %s, reopened 3× in 60 days\n" % opened, self.run_page())
+        p = read_json(os.path.join(self.ws, "programs", "test-acme", "program.json"))
+        self.profile(dict(p, status="suspended"))   # synced, but `programs changes` hasn't run yet
+        s = json.loads(self.run_page(as_json=True))
+        self.assertEqual((s["status"], s["status_since"], s["openings"]), ("suspended", None, 3))
+        closed = seen(0, "program-closed", "suspended")
+        self.assertEqual(json.loads(self.run_page(as_json=True))["status_since"], closed)
 
     def test_refusals_keep_the_saved_page(self):
         self.run_page(TOP + REST)

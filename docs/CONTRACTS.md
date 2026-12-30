@@ -200,8 +200,10 @@ Stored as `programs/<h>/page.json`: `{"saved_at", "basis": [scope version, rules
 - `outdated`: the scope or rules version changed since the page was saved.
 - `stats`: the page's own numbers, `{received, accepted, average_payout, new_per_day}`, null where it has none.
   `new_per_day` = "created a submission" events per day, over the few newest events the page lists.
-- `program page [H]` prints both, then the last sync's scope notes and rules text, then the saved page, each with its date.
-  `--json`: `{handle, saved_at, missing, stats, outdated, text}`. `program show --json` and `programs rank --json` carry
+- `status`, `status_since`, `openings` (BE-63): the status at the last sync, the sync that first saw it (null when no
+  change was seen) and how often the program reopened in 60 days. The saved text may still say "Open".
+- `program page [H]` prints these, then the last sync's scope notes and rules text, then the saved page, each with its date.
+  `--json`: `{handle, saved_at, missing, stats, outdated, text, status, status_since, openings}`. `program show --json` and `programs rank --json` carry
   `page: {saved_at, missing, stats, outdated}`, null for a manual target, which has no page (`program page`: 64).
 - App: `bounty_page(handle, text?, load)` → the same state with `text`; `text` given = save it first, `load` = load it first. A program's row says
   `page`, `part page` or `old page`, and `no page` when it's the active program and nothing is saved.
@@ -460,7 +462,9 @@ total = w.payout·payout + w.findability·findability + w.competition·(1 − co
 Hard filters (shown in a separate "excluded" list with the reason): `max_eur == 0` (`no-bounty`,
 unless `--include-no-bounty`), `safe_harbour == false` (`no-safe-harbour`), no enforceable web entry
 in scope and no host named in its text (`no-web-scope`). With hosts only in the text (`text_hosts` =
-number of `scope_suggestions`) the program is ranked and flagged `scope-gap` (BE-49). Programs without detail (`needs-join`, `error`) are ranked on list fields: payout without
+number of `scope_suggestions`) the program is ranked and flagged `scope-gap` (BE-49). A program that
+reopened 3 or more times in the last 60 days (`inputs.openings`, from `program-reopened` in `history.jsonl`) is flagged `on-off`;
+the flag doesn't change the total (BE-63). Programs without detail (`needs-join`, `error`) are ranked on list fields: payout without
 `paid_share`, competition, and **assumed** findability 0.5 and friction 0.15 (shown in `--explain`).
 They are marked `join` and listed after the others unless `--include-join` mixes them in.
 A "web entry" is `wildcard`, `domain` or `url`. In `--json`, excluded programs have `total` and
@@ -616,7 +620,7 @@ type RankedProgram = {
   inputs: { max_eur: number | null; min_eur: number | null; surface: number | null;
             days_since_scope_change: number | null; confidentiality: string | null;
             rate_limit_rps: number | null; [k: string]: unknown };
-  flags: string[];                      // "join", "hdr", "no-auto", "scope-gap", …
+  flags: string[];                      // "join", "hdr", "no-auto", "scope-gap", "on-off", …
   excluded: string | null;              // "no-bounty" | "no-safe-harbour" | "no-web-scope" | null
 };
 type SyncEvent =

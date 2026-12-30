@@ -337,6 +337,8 @@ def cmd_list(args, ws):
 def cmd_rank(args, ws):
     cfg = load_ranking(ws)
     progs = _intigriti(Store(ws).programs())
+    for p in progs:
+        p["openings"] = changes_mod.openings(ws, p)["openings"]
     res = rank_mod.score(progs, cfg["weights"], utcnow(), include_no_bounty=args.include_no_bounty,
                          include_join=args.include_join)
     if args.explain:
