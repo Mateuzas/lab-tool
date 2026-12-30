@@ -263,6 +263,12 @@ async fn bounty_open_hunter() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(bounty::open_hunter).await.map_err(|e| e.to_string())?
 }
 
+/// The program page you pasted; `text` stores a new copy first (CONTRACTS §2.4).
+#[tauri::command]
+async fn bounty_page(handle: String, text: Option<String>) -> Result<bounty::PageState, String> {
+    tauri::async_runtime::spawn_blocking(move || bounty::page(&handle, text.as_deref())).await.map_err(|e| e.to_string())?
+}
+
 /// Which access-check sessions are set for the active program: header names only (CONTRACTS §13.4).
 #[tauri::command]
 async fn bounty_ac_status() -> Result<bounty::AcStatus, String> {
@@ -372,7 +378,7 @@ pub fn run() {
             bounty_recon_list, bounty_scope_suggestions, bounty_scope_decide, bounty_recon_map, bounty_recon_exposures, bounty_recon_stop,
             bounty_ac_status, bounty_ac_set_session, bounty_ac_set_key, bounty_ac_session_from_flows, bounty_ac_clear_session, bounty_ac_candidates,
             bounty_ac_replay, bounty_ac_results,
-            bounty_findings, bounty_finding_new, bounty_finding_open,
+            bounty_findings, bounty_finding_new, bounty_finding_open, bounty_page,
             bounty_time_status, bounty_time_start, bounty_time_stop, bounty_time_report
         ])
         .setup(|app| {

@@ -86,7 +86,10 @@ const programs = progMode.startsWith("empty") ? [] : ROWS.map(([handle, name, ur
   inputs: { max_eur: i[0], min_eur: i[1], surface: i[2], days_since_scope_change: i[3], confidentiality: i[4], rate_limit_rps: i[5] },
   flags, excluded,
   application: null as { state: string; ts: string } | null,
+  page: { saved_at: null, missing: ["Description", "FAQ", "Activity"], outdated: false } as { saved_at: string | null; missing: string[]; outdated: boolean; text?: string },
 }));
+// Pasted program pages (CONTRACTS §2.4): one complete, one the program has changed since.
+programs.slice(1, 3).forEach((p, n) => { p.page = { saved_at: iso(60 * 24 * (n + 2)), missing: [], outdated: n === 1, text: "Description\nMade-up program page.\nFAQ\nActivity" }; });
 // Application state (CONTRACTS §11.1) on the first few join programs.
 programs.filter((p) => !p.excluded && p.flags.includes("join")).slice(0, 3)
   .forEach((p, n) => { p.application = { state: ["applied", "accepted", "rejected"][n], ts: iso(60 * 24 * (n + 2)) }; });
@@ -411,6 +414,13 @@ async function bountyRefresh(channel: { id: number }) {
       await sleep(120);
       findings = [{ id, program: a.handle, title: a.title ?? "", severity: "tbd", status: "draft", flows: 0, created: iso(0), payout_eur: null }, ...findings];
       return null;
+    }
+    if (cmd === "bounty_page") {
+      const a = args as unknown as { handle: string; text: string | null };
+      await sleep(80);
+      const p = programs.find((x) => x.handle === a.handle)!;
+      if (a.text !== null) p.page = { saved_at: iso(0), missing: /FAQ/.test(a.text) ? [] : ["FAQ", "Activity"], outdated: false, text: a.text };
+      return p.page;
     }
     if (cmd === "bounty_finding_open") { console.info("open -t", args.id); return null; }
     if (cmd === "bounty_time_start") {

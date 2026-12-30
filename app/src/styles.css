@@ -770,6 +770,8 @@ tr.join .total .tbar {
   margin-left: 8px; padding: 0 6px; border-radius: 4px; font-size: 0.82em; font-weight: 700; line-height: 1.6;
   border: 1px dashed var(--hair); color: var(--ink-soft); vertical-align: 1px;
 }
+.pg-page { margin-left: 8px; font-size: 0.82em; color: var(--ink-soft); }
+.pg-page.gap { color: var(--wait); }
 .pg-app.app-applied { color: var(--wait); border-color: color-mix(in srgb, var(--wait) 55%, transparent); }
 .pg-app.app-accepted { color: var(--go); border-style: solid; border-color: color-mix(in srgb, var(--go) 55%, transparent); }
 .pg-app.app-rejected { color: var(--ink-soft); text-decoration: line-through; }
@@ -1030,6 +1032,14 @@ tr.join .total .tbar {
 .ac-paste-error[hidden] { display: none; }
 .ac-paste-actions { display: flex; justify-content: flex-end; gap: 8px; }
 #ac-key-instead { margin-right: auto; }
+/* Program page (BE-59): the same dialog over the whole Programs screen, with room for prose. */
+.pp { position: fixed; z-index: 30; }
+.pp .ac-paste-card { width: min(760px, 100%); max-height: 100%; }
+.pp .ac-field { min-height: 0; }
+.pp textarea { min-height: 90px; font-family: var(--sans); }
+.pp-state { margin: 0; min-height: 1.4em; }
+.pp-state[data-kind="gap"] { color: var(--wait); }
+.pp-state[data-kind="error"] { color: var(--stop); }
 .ac-paste-actions button { display: inline-flex; align-items: center; gap: 8px; }
 .ac-paste-actions .primary kbd { background: transparent; color: inherit; border-color: color-mix(in srgb, currentColor 50%, transparent); }
 

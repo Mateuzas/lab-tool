@@ -69,6 +69,18 @@ pub struct RankedProgram {
     /// `{state, ts}` from applications.json (CONTRACTS §11.1); null when none.
     #[serde(default)]
     pub application: Option<Application>,
+    #[serde(default)]
+    pub page: Option<PageState>,
+}
+
+/// The program page the user pasted (CONTRACTS §2.4); `text` only from `bounty_page`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PageState {
+    pub saved_at: Option<String>,
+    pub missing: Vec<String>,
+    pub outdated: bool,
+    #[serde(default)]
+    pub text: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -935,7 +947,7 @@ fn ac_failure(code: Option<i32>, stderr_lines: &[String], what: &str, status: st
     }
 }
 
-/// Run `host/bounty ac …`, `stdin` (if any) written to the CLI and closed; stdout on success.
+/// Run `host/bounty <args>`, `stdin` (if any) written to the CLI and closed; stdout on success.
 /// `what` names the run in errors and never includes argument values.
 fn ac_run(args: &[String], stdin: Option<&[u8]>, what: &str) -> Result<Vec<u8>, String> {
     let repo = repo_dir()?;
@@ -1282,6 +1294,17 @@ fn bounty_json<T: serde::de::DeserializeOwned>(args: &[String], what: &str) -> R
 
 fn strings(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| s.to_string()).collect()
+}
+
+/// `bounty_page` (BE-59): the pasted program page, after storing `text` if given. It goes to the CLI's stdin.
+pub fn page(handle: &str, text: Option<&str>) -> Result<PageState, String> {
+    if !time_handle_ok(handle) {
+        return Err("That isn't a program handle.".into());
+    }
+    let mut args = strings(&["program", "page", handle, "--json"]);
+    args.extend(text.map(|_| "--save".into()));
+    let out = ac_run(&args, text.map(str::as_bytes), "program page")?;
+    serde_json::from_slice(&out).map_err(|e| format!("program page: unexpected output ({e})"))
 }
 
 pub fn findings_args(handle: Option<&str>) -> Result<Vec<String>, String> {
@@ -1711,6 +1734,9 @@ mod tests {
             "flags": ["join"], "excluded": null, "application": {"state": "applied", "ts": "2026-11-15T10:00:00Z"}});
         let p: RankedProgram = serde_json::from_value(with_app).unwrap();
         assert_eq!(p.application.as_ref().map(|a| a.state.as_str()), Some("applied"));
+        assert_eq!(p.page, None);
+        let page: PageState = serde_json::from_value(serde_json::json!({"saved_at": null, "missing": ["FAQ"], "outdated": false})).unwrap();
+        assert_eq!((page.missing.len(), page.text.as_str()), (1, ""));
     }
 
     #[test]

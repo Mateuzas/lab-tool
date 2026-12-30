@@ -18,6 +18,12 @@ class BountyError(Exception):
         self.exit_code = exit_code
 
 
+def human_only(why):
+    """Refuse from the copilot: Claude Code sets CLAUDECODE=1 for every command it runs."""
+    if os.environ.get("CLAUDECODE") == "1":
+        raise BountyError("usage", why, 64)
+
+
 def workspace_dir(env=None):
     """BOUNTY_WORKSPACE, default <repo>/workspace/bounty."""
     env = os.environ if env is None else env
