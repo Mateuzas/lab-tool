@@ -32,9 +32,20 @@ METRICS = {  # shortcut: CVSS 3.1 only, add 4.0 when a program asks for it
     "S": ("Scope", {"U": ("Unchanged", 0), "C": ("Changed", 1)}),
     "C": ("Confidentiality", _CIA), "I": ("Integrity", _CIA), "A": ("Availability", _CIA)}
 
-# what may stand in for a credential: <placeholder>, [redacted], name=<placeholder>, ...
-_HIDDEN = re.compile(r"<[^<>]*>|\[redacted[^\]]*\]|[^=;,\s<>\[\]]+=(?=[<\[])|\b(?:Bearer|Basic|null|true|false)\b"
-                     r"|\.{3}|[\s;,\"'\\…]", re.I)
+# what may stand in for a credential: <placeholder>, [redacted], ***, $TOKEN, name=<placeholder>, ...
+_HIDDEN = re.compile(r"<[^<>]*>|\[redacted[^\]]*\]|(?-i:\$\{?[A-Z][A-Z0-9_]*\}?(?!\w))"
+                     r"|(?<![^=:;,\s<>\[\]])[^=:;,\s<>\[\]]+[=:](?=[<\[*$…]|\.{3})"
+                     r"|\b(?:Bearer|Basic|Token|null|true|false|none)\b|\.{3}|[\s;,\"'`\\…(){}\[\]]", re.I)
+# a header or field anywhere in the text: in a curl command, JSON, a URL, a table, a sentence. The names are
+# those bounty-evidence hides (SECRET_FIELD), but not "code", which is an error code most of the time
+_FIELD = re.compile(r"([\"'`]?)(?<![\w.-])([\w.-]*(?:(?<!by)pass(?:word|wd)?|secret|token|otp|mfa|(?:api|private)[ _-]?key|"
+                    r"session(?:[ -]id)?|cookie|auth(?:orization)?|credential|refresh|pin))\\?[\"'`]?[ \t]*[:=][ \t*]*"
+                    r"(?:\\?[\"'`](?=\S))?([^\"'`|&\\\r\n]*)", re.I)
+_SECRET = re.compile(r"(?!/|https?:|[a-z_]+=\w)(?=\S*\d)\S{8,}", re.I)  # not a word, a path or userId=7
+# curl's cookie and user:password; without = or : it's a file, and with :// it's another tool's URL
+# shortcut: https://user:password@host passes, because redirect and SSRF payloads look the same
+_CURL = re.compile(r"(?<!\S)(-\w*[bu]|--cookie|--user)[ \t]+\$?(?:[\"'][^\"'=:]+[=:](?!//)([^\"'\r\n]*)"
+                   r"|[^\s\"'=:]+[=:](?!//)((?:<[^<>]*>|\S)*))")
 _PERSONAL = re.compile(r'"(\w*(?:first_?name|last_?name|full_?name|surname|phone|mobile|street|address|zip|postal|'
                        r'birth|iban)\w*)"\s*:\s*"([^"]+)"', re.I)
 _EMAIL = re.compile(r"[\w.+-]+@(?!(?:intigriti\.me|wearehackerone\.com|bugcrowdninja\.com)\b)[\w-]+\.[\w.-]+")
@@ -75,25 +86,39 @@ def cvss(vector):
     return score, rating, ["%s: %s" % (name, values[got[k]][0]) for k, (name, values) in METRICS.items()]
 
 
+def _left(value):
+    """The words of a value that are no placeholder."""
+    return [w for w in _HIDDEN.sub(" ", value).split() if re.search(r"\w", w)]
+
+
 def credentials(text):
     """Names of the credentials still readable in the text."""
     text = _TRACING.sub("", text)
     found = {"JWT"} if redact_core._JWT.search(text) else set()
     for m in redact_core._HEADER.finditer(text):
         name, _, value = m.group(0).strip().partition(":")
-        if _HIDDEN.sub("", value.split(";")[0] if name.lower() == "set-cookie" else value):
+        if _left(value.split(";")[0] if name.lower() == "set-cookie" else value):
             found.add(name)
     for pattern, sep in ((redact_core._JSONKEY, ":"), (redact_core._PARAM, "=")):
         for m in pattern.finditer(text):
             name, _, value = m.group(0).partition(sep)
-            if _HIDDEN.sub("", value):
+            if _left(value):
                 found.add(name.strip("\\\"'"))
+    for m in redact_core._CODE.finditer(text):
+        if redact_core._code(m) != m.group(0) and _left(m.group(0)[5:]):
+            found.add("code")
+    found |= {option for option, *value in _CURL.findall(text) if _left("".join(value))}
+    for quote, name, value in _FIELD.findall(text):
+        left = _left(value.split(";")[0] if name.lower() == "set-cookie" else value)
+        if left and (quote and len(left) == 1 or _SECRET.match(left[0]) or
+                     "=" in left[0] and re.search("cookie|session", name, re.I)):
+            found.add(name)
     return sorted(found)
 
 
 def personal(text):
     """Names of the fields that hold somebody's details."""
-    found = {k for k, v in _PERSONAL.findall(text) if "email" not in k.lower() and _HIDDEN.sub("", v)}
+    found = {k for k, v in _PERSONAL.findall(text) if "email" not in k.lower() and _left(v)}
     return sorted(found | ({"email address"} if _EMAIL.search(text) else set()))
 
 

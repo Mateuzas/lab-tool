@@ -5,6 +5,7 @@ import io
 import os
 import shutil
 import tempfile
+import time
 import unittest
 import zipfile
 
@@ -71,6 +72,29 @@ Set-Cookie: sid=<redacted>; Path=/; HttpOnly
 {"owner": "tester+b@intigriti.me", "firstName": "", "session": "<redacted>"}
 """
 
+INLINE = (  # a line in the report, and the name the message has to give
+    ("curl -H 'Cookie: sid=%s' https://a.test", "Cookie"),
+    ('curl -H "Authorization: Bearer %s" https://a.test', "Authorization"),
+    ("curl -s -k $'https://a.test' -H $'X-Session-Id: %s'", "X-Session-Id"),
+    ("curl -b 'sid=%s' https://a.test", "-b"),
+    ("curl -b $'theme=<x>; sid=%s' https://a.test", "-b"),
+    ("curl -sb sid=%s https://a.test", "-sb"),
+    ("curl -u admin:%s https://a.test", "-u"),
+    ("send `Cookie: sid=%s` as B", "Cookie"),
+    ("Send it with **Authorization:** `Bearer %s`.", "Authorization"),
+    ("> Authorization: Token %s", "Authorization"),
+    ("| 1 | Cookie: sid=%s | 200 |", "Cookie"),
+    ("B's API key: %s", "API key"),
+    ("B's session: sid=%s", "session"),
+    ('{"accessToken":"%s"}', "accessToken"),
+    ('{"X-API-Key":"%s"}', "X-API-Key"),
+    (r'{\"refreshToken\":\"%s\"}', "refreshToken"),
+    ("fetch(u, {headers: {authorization: 'Bearer %s'}})", "authorization"),
+    ("https://a.test/callback?code=%s&state=x", "code"),
+    ("https://a.test/files?accessToken=%s&page=2", "accessToken"),
+    ("curl -d 'newPassword=%s' https://a.test", "newPassword"),
+)
+
 
 class Pack(unittest.TestCase):
     def setUp(self):
@@ -135,6 +159,8 @@ class Pack(unittest.TestCase):
             ("personal field", {"evidence/aaaaaaaa-1111.txt": FLOW.replace('"firstName": ""',
                                                                           '"firstName": "%s"' % secret)}, "firstName"),
             ("someone's email", {"evidence/aaaaaaaa-1111.txt": FLOW + "\n%s@example.org" % secret}, "email"),
+            *((line, {"finding.md": GOOD + line % secret}, "finding.md: readable credential in %s\n" % field)
+              for line, field in INLINE),
         ):
             with self.subTest(name):
                 self.write("finding.md", GOOD)
@@ -186,8 +212,28 @@ class Pack(unittest.TestCase):
 
     def test_placeholders_are_no_credentials(self):
         for text in ("Cookie: ...", "Authorization: Bearer …", 'Cookie: sid=<yours>; b=[redacted]', '"token": null',
-                     '"password": ""', "?token=[redacted]&x=1"):
+                     '"password": ""', "?token=[redacted]&x=1", "GET https://a.test/x?authToken=***&page=12&size=50",
+                     "(`?token=...`).", "| Cookie: none | 401 |", "/callback?code=<code>&state=x",
+                     "curl -H 'Authorization: Bearer <token of B>' -b 'sid=<B>; x=...' -u admin:<password> https://a.test",
+                     'curl -H "Authorization: Bearer $TOKEN" -b "sid=${SID}" https://a.test',
+                     "curl -b jar.txt https://a.test",
+                     '{"accessToken": "<redacted>", "auth": {"type": "none"}, "mfa": false}'):
             self.assertEqual(pack.credentials("GET / HTTP/1.1\n" + text), [], text)
+
+    def test_a_long_value_is_checked_quickly(self):
+        start = time.monotonic()
+        self.assertEqual(pack.credentials('{"session": "%s"}' % ("ab1." * 50000)), ["session"])
+        self.assertLess(time.monotonic() - start, 5)  # minutes when a rule starts again at every character
+
+    def test_talking_about_credentials_is_fine(self):
+        for text in ("The `Authorization` header is ignored.", "Without the `Cookie:` header the answer is 401.",
+                     "Missing authorization: GET /api/v1/invoices/1234567 returns any invoice",
+                     "Auth bypass: role=admin is enough",
+                     "Broken authorization: userId=1234567 in the body is trusted", "| Cookie: removed | 401 |",
+                     "The session token: valid for 30 days", '"newPassword": "New password"', "The status code=403",
+                     '{"code": "ERR_1234567", "statusCode": 403, "maxTokens": 4096, "author": "x"}',
+                     "sqlmap -u 'https://a.test/?id=1' -p id", "ffuf -u https://a.test/FUZZ"):
+            self.assertEqual(pack.credentials("Text. " + text), [], text)
 
     def test_leftovers_in_submit_are_named(self):
         self.run_pack()
