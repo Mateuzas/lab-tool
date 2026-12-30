@@ -33,6 +33,7 @@ SCOPE = {"last_updated_at": "2026-12-01T00:00:00Z", "vrt_exclusions": [],
                           {"type": "other", "value": "Contact forms", "reason": None}]}
 BRIEF = {"version_id": "v7", "published_at": "2026-11-01T00:00:00Z", "tagline": "Anvils.", "description": "We make \x1b[31manvils.",
          "targets_overview": "Send at most **5 requests per second**.", "additional_information": "Set the header `X-Bug-Bounty:<bugcrowdusername>`",
+         "resources": [{"name": "Excluded%20anvils.xlsx", "file_type": "application/x"}, {"name": "anvil.png", "file_type": "image/png"}],
          "disclosure": {"coordinated_disclosure": False}}
 NEWS = {"data": [{"attributes": {"title": "New anvil", "body": "Out now, 900 requests per second.", "published_at": "2026-12-20T00:00:00Z"}}]}
 
@@ -95,6 +96,9 @@ class Bugcrowd(unittest.TestCase):
         self.assertIn("2 of 5 targets are hosts the guard can open, 3 out of scope", out)
         self.assertIn("rate rule: Send at most 5 requests per second", out)
         self.assertIn("CHECK, out of scope but not a host the guard can block: Contact forms", out)
+        self.assertIn("open it on Bugcrowd: Excluded anvils.xlsx", out)
+        self.assertNotIn("anvil.png", out)
+        self.assertIn("anvil.png", r["text"])
 
     def test_the_page_is_the_apis_text(self):
         self.load()
@@ -168,13 +172,18 @@ class Bugcrowd(unittest.TestCase):
                 ("The shop closes after 10,800 requests per hour.", "rate_limit_rps", 3),
                 ("Our automated defenses bite. Throwing anvils is prohibited.", "automation", "unknown"),
                 ("Hammers are fine. Do not use automated anvil scanners.", "automation", "forbidden"),
+                ("2. Run scanners unless expressly permitted by the smith.", "automation", "forbidden"),
+                ("No automated scans without our written approval", "automation", "forbidden"),
                 ("+ Scanners of any kind are forbidden here", "automation", "forbidden"),
                 ("- Reports from automated scanners are not allowed", "automation", "unknown"),
                 ("+ X-Frame-Options.", "request_header", None)):
             found, notes = bugcrowd.rules_from(line)
             self.assertEqual(found[field], want, line)
             self.assertEqual(bool(notes), want not in (None, "unknown"), line)
-        self.assertIn("CHECK", bugcrowd.rules_from("Please add a custom header with your Bugcrowd name")[1][0])
+        for line in ("Please add a custom header with your Bugcrowd name", "Automated scanners are fine on the test forge",
+                     "Reports written by AI must say so", "AI agents are prohibited"):
+            self.assertEqual([n[:12] for n in bugcrowd.rules_from(line)[1]], ["CHECK, maybe"], line)
+        self.assertEqual(bugcrowd.rules_from("Our AI chatbot answers questions about anvils.")[1], [])
 
     def test_token_errors_never_show_it(self):
         with mock.patch.dict(os.environ, {"BUGCROWD_TOKEN": "Token id:secret"}):

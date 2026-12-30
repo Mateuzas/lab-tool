@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 
 from bounty import guard, intigriti, manual, normalise
 from bounty.config import load_ranking
@@ -27,7 +28,10 @@ _AGENT = re.compile(r"[^\s\"'`]*%s[^\s\"'`]*" % _WHO, re.I)
 _RATE = re.compile(r"\b(\d[\d,]*(?:\.\d+)?) ?(?:https? )?(?:(?:requests?|reqs?) ?(?:/|per|an?|each|every) ?(second|sec|s|minute|min|m|hour|h)|(rps))\b", re.I)
 _PER = {"s": 1.0, "m": 60.0, "h": 3600.0, "r": 1.0}
 _TOOLS = re.compile(r"\bautomat\w*[ /-](?:\w+[ /-]){0,3}(?:scan|tool|test)|\bscanners?\b", re.I)
-_BANNED = re.compile(r"prohibited|forbidden|not (?:be )?(?:allowed|permitted)|(?:do not|don't|never) (?:use|run|perform)|refrain", re.I)
+_BANNED = re.compile(r"prohibited|forbidden|not (?:be )?(?:allowed|permitted)|(?:do not|don't|never) (?:use|run|perform)|refrain"
+                     r"|unless (?:\w+ )?(?:allowed|permitted|approved)|without (?:\w+ ){0,3}(?:permission|approval|consent)", re.I)
+_AI = re.compile(r"\b(?:AI|LLMs?|ChatGPT|Claude)\b|artificial intelligence|language models?", re.I)
+_RULE = re.compile(r"\b(?:must|may not|should not|allowed|permitted|disclose[ds]?|avoid|restricted|automated|generated)\b", re.I)
 _LIMITS = re.compile(r"\b(?:except|exclu\w+|only|not?|without|other than)\b", re.I)
 _REPORTS = re.compile(r"\b(?:reports?|submissions?|findings|results|output|vulnerabilities)\b[^.]*\b(?:from|by)\b", re.I)
 
@@ -108,9 +112,12 @@ def rules_from(text):
             rates.append(float(m[1].replace(",", "")) / _PER[(m[2] or m[3])[0].lower()])
             notes.append("rate rule: " + line)
         for x in re.split(r"(?<=[.!?])\s+", line):
-            if _TOOLS.search(x) and _BANNED.search(x) and not _REPORTS.search(x):
-                found["automation"] = "forbidden"
-                notes.append("no automated tools: " + x)
+            if _TOOLS.search(x) and not _REPORTS.search(x):
+                banned = _BANNED.search(x)
+                found["automation"] = "forbidden" if banned else found["automation"]
+                notes.append(("no automated tools: " if banned else "CHECK, maybe a rule about tools: ") + x)
+            elif _AI.search(x) and (_BANNED.search(x) or _RULE.search(x)):
+                notes.append("CHECK, maybe a rule about AI: " + x)
     rates = [r for r in rates if r > 0]
     found["rate_limit_rps"] = normalise._num(round(min(rates), 3)) or None if rates else None
     return found, [n[:300] for n in dict.fromkeys(notes)]
@@ -128,6 +135,10 @@ def _money(r):
                      if isinstance(v, dict) and v.get("min_cents") is not None and v.get("max_cents") is not None)
 
 
+def _file(resource):
+    return urllib.parse.unquote(resource.get("name") or "unnamed")
+
+
 def page_text(brief, scope, news):
     parts = [brief.get("tagline"), brief.get("description")]
     for title, k in (("Targets", "targets_overview"), ("More rules", "additional_information")):
@@ -140,6 +151,8 @@ def page_text(brief, scope, news):
               for name, (money, text, names) in groups.items()]
     if scope.get("vrt_exclusions"):
         parts.append("# Excluded vulnerability types\n" + json.dumps(scope["vrt_exclusions"], ensure_ascii=False))
+    if brief.get("resources"):
+        parts.append("# Attached files (on Bugcrowd only, not read here)\n" + "\n".join(map(_file, brief["resources"])))
     terms = brief.get("disclosure") or {}
     parts.append("# Disclosure\n" + ("Coordinated disclosure is possible: ask first." if terms.get("coordinated_disclosure") else "Don't disclose."))
     parts += ["# Announcement %s: %s\n%s" % ((a.get("published_at") or "")[:10], a.get("title"), a.get("body") or "")
@@ -160,6 +173,8 @@ def profile(row, scope, brief, news, prev, fx, now):
     ins, outs = [entry(t) for t in scope.get("in_scope") or []], [entry(t, True) for t in scope.get("out_of_scope") or []]
     notes += ["CHECK, out of scope but not a host the guard can block: " + e["value"] for e in outs if e["type"] == "other"
               and guard._policy_module().compile_entry(e, True) is None]
+    notes += ["CHECK, an attached file that may hold scope or rules, open it on Bugcrowd: " + _file(f)
+              for f in brief.get("resources") or [] if not (f.get("file_type") or "").startswith("image/")]
     lo, hi = normalise._num(min(lows) / 100.0) if lows else None, normalise._num(max(cents) / 100.0) if cents else None
     harbour = a.get("safe_harbor_status")
     return {

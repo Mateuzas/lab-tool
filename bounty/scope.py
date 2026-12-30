@@ -36,7 +36,7 @@ from bounty.util import BountyError, append_jsonl, human_only, iso, read_json, u
 # Hosts a program's text names that are never its target: the platforms (and their KB/mail), and
 # placeholders/references rules cite. Kept small on purpose; matched by registrable domain.
 NON_TARGETS = frozenset(("intigriti.com", "intigriti.me", "intigriti.io", "hackerone.com", "bugcrowd.com",
-                         "yeswehack.com", "example.com", "example.org", "example.net", "owasp.org",
+                         "yeswehack.com", "bugcrowd-support.freshdesk.com", "example.com", "example.org", "example.net", "owasp.org",
                          "mitre.org", "first.org", "nist.gov"))
 # Last labels that are file names, not hosts ("app.js", "config.json").
 FILE_EXTS = frozenset(("js", "mjs", "json", "html", "htm", "php", "asp", "aspx", "jsp", "css", "png", "jpg",
@@ -109,7 +109,7 @@ def from_text(profile):
                     continue
                 if host.rsplit(".", 1)[-1] in FILE_EXTS or not gp.HOSTNAME_RE.match(host):
                     continue
-                if gp.registrable_domain(host) in NON_TARGETS or _standing(host, ins, outs, gp):
+                if {host, gp.registrable_domain(host)} & NON_TARGETS or _standing(host, ins, outs, gp):
                     continue
                 value = host + (m.group(2) or "") + (path if path.strip("/*") else "")
                 found[host] = {"host": host, "entry": {"type": "url" if limited else "domain", "value": value},
