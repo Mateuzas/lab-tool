@@ -71,6 +71,10 @@ const programs = {
   "findings-new": ["loaded", async (p) => { await p.click('tr[data-handle="intigriti-dropbox"]'); await p.keyboard.press("f"); await p.waitForSelector("#fd-body tr"); await p.keyboard.press("n");
     await p.keyboard.type("SSRF in Paper preview"); await p.keyboard.press("Tab"); await p.keyboard.type("SSRF: Paper link previews fetch internal hosts"); }, "synced", "active"],
   "findings-empty": ["loaded", async (p) => { await p.click('tbody tr[data-handle]:not([data-handle="intigriti-dropbox"]):not([data-handle="intigriti-intergamma"])'); await p.keyboard.press("f"); await p.waitForFunction(() => /^No findings for/.test(document.getElementById("fd-empty")?.textContent ?? "")); }, "synced", "active"],
+  // Program page (BE-59)
+  "page-paste": ["loaded", async (p) => { await p.click('tr[data-handle="intigriti-dropbox"]'); await p.keyboard.press("p"); await p.waitForFunction(() => /Not saved/.test(document.getElementById("pp-state")?.textContent ?? "")); }, "synced", "active"],
+  "page-part": ["loaded", async (p) => { await p.click('tr[data-handle="intigriti-dropbox"]'); await p.keyboard.press("p"); await p.keyboard.insertText("Description\nMade-up program page.\n".repeat(30)); await p.keyboard.press("Meta+Enter"); await p.waitForFunction(() => /Not in it/.test(document.getElementById("pp-state")?.textContent ?? "")); }, "synced", "active"],
+  "page-tags": ["loaded", async (p) => { await p.click('tr[data-handle="intigriti-dropbox"]'); await p.keyboard.press("p"); await p.keyboard.press("Escape"); }, "synced", "active"],
   "timer-running": ["loaded", async (p) => { await p.waitForFunction(() => document.getElementById("pg-timer")?.dataset.state === "running"); }, "synced", "active", "&t=run"],
   "timer-idle": ["loaded", async (p) => { await p.keyboard.press("T"); }, "synced", "off"],
   "timer-idle-active": ["loaded", null, "synced", "active"],

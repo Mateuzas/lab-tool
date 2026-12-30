@@ -127,6 +127,7 @@ per approach (`time.jsonl` + `/v1/payouts`) after 3–4 weeks and tune the ranki
 | BE-54 | Architect | `host/bounty burp`: passes the installed MCP extension to Burp (own options file, so the guard's proxy settings can't be lost with it), says when an open Burp has no MCP extension, refuses to start while Burp's updater runs, names a leftover Burp Browser | done |
 | BE-55 | Architect | `recon js` also reads scripts your browser already loaded from approved browse-only hosts, out of the guard's store; it never requests those hosts (CONTRACTS §10.7) | done |
 | BE-56 | Architect | `flows export` is human only: it copies raw requests with session values to the Mac, and the copilot's `flows` allow rule covered it | done |
+| BE-59 | Architect | `program page`: the whole program page for the copilot. The API leaves out exclusions, known issues, FAQ and activity, so `p` in the app stores a pasted copy with its date; the command, `program show` and the program's row say what's missing or older than the current rules (hunter N21, CONTRACTS §2.4) | done |
 | FE-11 | Frontender | Approve browse-only hosts from the app: candidates in the refusals panel (`R`), one key to approve (read) or approve for any method (§3.5) | todo |
 | FE-12 | Frontender | Guide screen (`w`, mode bar): the bounty workflow as static, scannable stages 0–7 with keys, copyable commands and what's not built yet | done |
 | BE-21b | Backender | Application state + `apply-state` + auto-accept on access-granted (CONTRACTS §11.1) | done (#31) |

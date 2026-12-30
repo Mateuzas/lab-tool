@@ -5,7 +5,7 @@ import json
 import os
 import sys
 
-from bounty import applications, findings, recon, scope as scope_mod, timelog
+from bounty import applications, findings, page, recon, scope as scope_mod, timelog
 from bounty.util import BountyError, read_json
 
 
@@ -44,6 +44,7 @@ def summary(ws, handle):
                   "new": sum(1 for r in ins if r["new"]),
                   "exposed": sum(1 for r in ins if r.get("exposures"))},
         "findings": findings.rows(ws, handle),
+        "page": page.brief(ws, profile),
         "time": t[0] if t else {"hours": 0, "payout_eur": 0, "eur_per_hour": None},
     }
 
@@ -67,6 +68,8 @@ def show(ws, handle=None, as_json=False, out=sys.stdout):
     if s["legal_basis"] == "authorization":
         w(" (owner %s; written note: %s)" % (a.get("owner") or "?", a.get("note_path") or "NOT RECORDED"))
     w("\n")
+    if s["page"]:
+        w(page.line(s["page"]) + "\n")
     if s["application"]:
         w("application: %s since %s\n" % (s["application"]["state"], s["application"]["ts"]))
     w("scope in (%d):\n" % len(s["scope"]["in"]))
