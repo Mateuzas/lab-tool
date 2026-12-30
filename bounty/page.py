@@ -12,7 +12,7 @@ import re
 import sys
 from html.parser import HTMLParser
 
-from bounty import findings, scope
+from bounty import changes, findings, scope
 from bounty.intigriti import USER_AGENT, _urllib_transport
 from bounty.util import BountyError, human_only, iso, read_json, utcnow, write_json
 
@@ -145,7 +145,7 @@ def run(ws, handle=None, save=False, as_json=False, stdin=None, out=sys.stdout, 
         raise BountyError("usage", "%s is a manual target: it has no program page" % h if p else "no program %s" % h, 64)
     if save or load:
         _save(ws, p, load, stdin or sys.stdin, out)
-    s = state(ws, p)
+    s = dict(state(ws, p), **changes.openings(ws, p))
     if as_json:
         out.write(json.dumps(dict(s, handle=h)) + "\n")
         return 0
@@ -153,7 +153,10 @@ def run(ws, handle=None, save=False, as_json=False, stdin=None, out=sys.stdout, 
         out.write(line(s) + "\n")
         return 0
     sc, rules = p.get("scope") or {}, p.get("rules") or {}
-    parts = ["%s (%s)\n%s\n%s" % (p.get("name"), h, p.get("url") or "", line(s)),
+    parts = ["%s (%s)\n%s\nstatus at the last sync: %s%s%s\n%s" % (
+                 p.get("name"), h, p.get("url") or "", s["status"],
+                 " since " + s["status_since"] if s["status_since"] else "",
+                 ", reopened %d× in 60 days" % s["openings"] if s["openings"] else "", line(s)),
              "== From the sync of %s: scope since %s, rules since %s" % (
                  p.get("synced_at"), sc.get("changed_at") or "unknown", rules.get("changed_at") or "unknown")]
     for k in ("in", "out"):

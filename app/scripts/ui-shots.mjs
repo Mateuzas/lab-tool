@@ -74,6 +74,7 @@ const programs = {
   // Enter on a program only accepted researchers can open, and a failed sync (BE-61)
   "programs-accepted-only": ["loaded", async (p) => { await p.click('tr[data-handle="intigriti-example-application-program"]'); await p.keyboard.press("Enter"); await p.waitForFunction(() => /accepted researchers/.test(document.getElementById("pg-error")?.textContent ?? "")); }, "synced", null, "&made=1"],
   "programs-detail-error": ["loaded", async (p) => { await p.hover('tr[data-handle="intigriti-example-failed-program"] .flag'); }, "synced", null, "&made=1"],
+  "programs-on-off": ["loaded", async (p) => { await p.hover('tr[data-handle="intigriti-example-reopening-program"] .flag'); }, "synced", null, "&made=1"],
   // Program page (BE-59)
   "page-paste": ["loaded", async (p) => { await p.click('tr[data-handle="intigriti-dropbox"]'); await p.keyboard.press("p"); await p.waitForFunction(() => /Not saved/.test(document.getElementById("pp-state")?.textContent ?? "")); }, "synced", "active"],
   "page-part": ["loaded", async (p) => { await p.click('tr[data-handle="intigriti-dropbox"]'); await p.keyboard.press("p"); await p.keyboard.insertText("Description\nMade-up program page.\n".repeat(30)); await p.keyboard.press("Meta+Enter"); await p.waitForFunction(() => /Not in it/.test(document.getElementById("pp-state")?.textContent ?? "")); }, "synced", "active"],

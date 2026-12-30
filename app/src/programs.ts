@@ -61,7 +61,7 @@ const COLS: Col[] = [
   { key: "surface", label: "Surf", title: "Scope surface (5 per wildcard, 2 per CIDR, 1 per domain or URL)", num: true, sort: "desc", cls: "wide" },
   { key: "scope", label: "Scope", title: "Days since the scope last changed", num: true, sort: "asc", cls: "wide" },
   { key: "conf", label: "Access", title: "pub = public, reg = registered, app = application", sort: "asc" },
-  { key: "flags", label: "Flags", title: "join = join first, hdr = header or user agent required, no-auto = automation forbidden, scope-gap = web hosts only in its text, approve them with l", sort: "asc" },
+  { key: "flags", label: "Flags", title: "join = join first, hdr = header or user agent required, no-auto = automation forbidden, scope-gap = web hosts only in its text, approve them with l, on-off = reopened 3 or more times in 60 days", sort: "asc" },
   { key: "link", label: "", title: "Open on Intigriti" },
 ];
 
@@ -403,6 +403,7 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     for (const f of p.flags) {
       const tag = el("span", `flag flag-${f}`, f);
       if (f === "detail-error") tag.title = `No scope or rules: the last sync failed (${p.inputs.detail_error ?? "no reason stored"}). The next one tries again.`;
+      if (f === "on-off") tag.title = `Reopened ${p.inputs.openings} times in 60 days: it may close again while you work on it.`;
       flags.append(tag);
     }
 

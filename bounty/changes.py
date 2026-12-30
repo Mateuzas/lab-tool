@@ -6,11 +6,12 @@ snapshot at or before the baseline (the previous sync, or --since). Events alrea
 are not appended or printed again, so a second run on the same syncs reports nothing (exit 1).
 """
 
+import datetime
 import json
 
 from bounty import applications
 from bounty.store import Store
-from bounty.util import append_jsonl, read_json, read_jsonl, ts_name, BountyError
+from bounty.util import append_jsonl, iso, read_json, read_jsonl, ts_name, utcnow, BountyError
 
 
 def _entry_key(e):
@@ -75,6 +76,16 @@ def diff(prev, cur):
                 "fields": dict((k, {"from": pr.get(k), "to": cr.get(k)}) for k in changed if k != "text"),
                 "text_changed": "text" in changed}))
     return events
+
+
+def openings(ws, profile):
+    """{"status", "status_since", "openings"}: the status, the sync that first saw it (None: no change seen) and
+    how often the program reopened in the last 60 days."""
+    ev = [e for e in read_jsonl(Store(ws).history_path(profile["handle"])) if e["kind"] in ("program-closed", "program-reopened")]
+    first, status = iso(utcnow() - datetime.timedelta(days=60)), profile.get("status")
+    return {"status": status,
+            "status_since": ev[-1]["ts"] if ev and ev[-1]["detail"].get("to") == status else None,
+            "openings": sum(e["kind"] == "program-reopened" and e["ts"] >= first for e in ev)}
 
 
 def _canon(kind, detail):
