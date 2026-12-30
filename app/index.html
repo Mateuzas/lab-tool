@@ -431,7 +431,7 @@
       <div class="ac-paste pp" id="pp" hidden>
         <form class="ac-paste-card" id="pp-form" role="dialog" aria-modal="true" aria-labelledby="pp-title" autocomplete="off">
           <h3 id="pp-title"></h3>
-          <p class="ac-paste-lead">Intigriti's API leaves out the exclusions, known issues, FAQ and activity. Copy the whole page there (<kbd>⌘A</kbd> <kbd>⌘C</kbd>) and paste it here, so Claude can read it.</p>
+          <p class="ac-paste-lead">Intigriti's API leaves out the exclusions, known issues, FAQ and activity. <span id="pp-how">Copy</span> the whole page on Intigriti (<kbd>⌘A</kbd> <kbd>⌘C</kbd>) and paste it here, so Claude can read it.</p>
           <label class="ac-field">
             <span>Page text</span>
             <textarea id="pp-text" rows="14" maxlength="1000000" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-describedby="pp-state"></textarea>
@@ -439,6 +439,7 @@
           <p class="pp-state" id="pp-state" role="status"></p>
           <div class="ac-paste-actions">
             <button type="button" id="pp-close">Close <kbd>Esc</kbd></button>
+            <button type="button" id="pp-load">Load page <kbd>⌘L</kbd></button>
             <button type="submit" class="primary" id="pp-save">Save page <kbd>⌘↵</kbd></button>
           </div>
         </form>

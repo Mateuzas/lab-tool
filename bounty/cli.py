@@ -89,7 +89,9 @@ def build_parser():
     psh.add_argument("--json", action="store_true")
     pp = prs.add_parser("page", help="everything saved about a program's page, with what's missing (CONTRACTS §2.4)")
     pp.add_argument("handle", nargs="?", help="default: the guard's active program")
-    pp.add_argument("--save", action="store_true", help="store the page's text from stdin (you only): pbpaste | …")
+    how = pp.add_mutually_exclusive_group()
+    how.add_argument("--save", action="store_true", help="store the page's text from stdin (you only): pbpaste | …")
+    how.add_argument("--load", action="store_true", help="read a public program's page once, without a login, and store it (you only)")
     pp.add_argument("--json", action="store_true")
     pb = prs.add_parser("browse", help="hosts the program's site needs but aren't in scope: approve them "
                                        "for your own browsing only (CONTRACTS §3.5)")
@@ -470,7 +472,7 @@ def main(argv=None):
         ("program", "browse"): cmd_browse,
         ("program", "scope"): cmd_scope,
         ("program", "show"): lambda a, w: show_mod.show(w, a.handle, a.json),
-        ("program", "page"): lambda a, w: page_mod.run(w, a.handle, a.save, a.json),
+        ("program", "page"): lambda a, w: page_mod.run(w, a.handle, a.save, a.json, load=a.load),
         ("payouts", "sync"): cmd_payouts_sync,
         ("time", "start"): lambda a, w: time_mod.start(w, a.note, a.handle),
         ("time", "stop"): lambda a, w: time_mod.stop(w),

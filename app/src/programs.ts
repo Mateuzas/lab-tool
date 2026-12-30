@@ -210,6 +210,7 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
   });
   const page = setupPage({
     nameOf: (h) => ranking?.programs.find((p) => p.handle === h)?.name || h,
+    isPublic: (h) => ranking?.programs.find((p) => p.handle === h)?.inputs.confidentiality === "public",
     onSaved: (h, s) => {
       const p = ranking?.programs.find((x) => x.handle === h);
       if (p) p.page = s;
@@ -509,7 +510,7 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     const gap = !s.saved_at || s.outdated || s.missing.length > 0;
     const tag = el("span", "pg-page", !s.saved_at ? "no page" : s.outdated ? "old page" : gap ? "part page" : "page");
     tag.classList.toggle("gap", gap);
-    tag.title = `Program page: ${describePage(s)} Press p to ${s.saved_at ? "see or replace it" : "paste it"}.`;
+    tag.title = `Program page: ${describePage(s)} Press p to ${s.saved_at ? "see or replace it" : "save it"}.`;
     name.append(tag);
   }
 

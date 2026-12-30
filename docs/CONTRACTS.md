@@ -181,19 +181,28 @@ projects are in scope."). You can open one path inside it, e.g. your own account
 `guard status` lists the active ones (`exceptions`). The guard sees the path, not who owns it: open only your
 own test accounts' paths.
 
-## 2.4 The program page you paste (BE-59)
+## 2.4 The program page you save (BE-59, BE-62)
 The API has no field for a page's in-scope and out-of-scope text (known issues, what not to test), severity
-assessment, FAQ or activity. The user copies the whole page and pastes it: `p` in the app, or
-`pbpaste | host/bounty program page H --save` (human only, `CLAUDECODE=1`: 64; at most 1 MB). A new paste replaces
-the old one. Stored as `programs/<h>/page.json`: `{"saved_at", "basis": [scope version, rules version], "text"}`.
+assessment, FAQ or activity. The user saves the page with `p` in the app (human only, `CLAUDECODE=1`: 64; at most
+1 MB), a new copy replaces the old one:
+- **load** (`--load`, user decision 2026-12-30): one GET of `https://app.intigriti.com/programs/<company>/<handle>/detail`
+  per key press, from the Mac, without a login or token, no retry, no redirect. `confidentiality: public` only (else 64).
+  Keeps the text of `<main>` without researchers' names (contributors, leaderboard, activity). An answer without
+  Description or Rules of engagement, or with fewer sections than the saved copy, is refused (3) and changes nothing.
+  Never run for many programs in a row: Intigriti's researcher terms (3.4) restrict collecting information.
+- **paste** (`--save`): `pbpaste | host/bounty program page H --save`, for every other program.
+
+Stored as `programs/<h>/page.json`: `{"saved_at", "basis": [scope version, rules version], "text"}`.
 - `missing`: which of the page's headings no line of the text consists of: Description, Bounties, Rules of
   engagement, In scope, Out of scope, Severity assessment, FAQ, Activity (the last one shows the copy is whole).
   "Out of scope" counts only below "In scope", because excluded assets carry that label too.
-- `outdated`: the scope or rules version changed since the paste.
-- `program page [H]` prints both, then the last sync's scope notes and rules text, then the paste, each with its date.
-  `--json`: `{handle, saved_at, missing, outdated, text}`. `program show` and `programs rank --json` carry
-  `page: {saved_at, missing, outdated}`, null for a manual target, which has no page (`program page`: 64).
-- App: `bounty_page(handle, text?)` → the same state with `text`; `text` given = save first. A program's row says
+- `outdated`: the scope or rules version changed since the page was saved.
+- `stats`: the page's own numbers, `{received, accepted, average_payout, new_per_day}`, null where it has none.
+  `new_per_day` = "created a submission" events per day, over the few newest events the page lists.
+- `program page [H]` prints both, then the last sync's scope notes and rules text, then the saved page, each with its date.
+  `--json`: `{handle, saved_at, missing, stats, outdated, text}`. `program show --json` and `programs rank --json` carry
+  `page: {saved_at, missing, stats, outdated}`, null for a manual target, which has no page (`program page`: 64).
+- App: `bounty_page(handle, text?, load)` → the same state with `text`; `text` given = save it first, `load` = load it first. A program's row says
   `page`, `part page` or `old page`, and `no page` when it's the active program and nothing is saved.
 
 ## 2.1 Manual targets (ADR 010)

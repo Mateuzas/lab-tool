@@ -73,7 +73,7 @@ pub struct RankedProgram {
     pub page: Option<PageState>,
 }
 
-/// The program page the user pasted (CONTRACTS §2.4); `text` only from `bounty_page`.
+/// The program page the user saved (CONTRACTS §2.4); `text` only from `bounty_page`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct PageState {
     pub saved_at: Option<String>,
@@ -1296,13 +1296,15 @@ fn strings(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| s.to_string()).collect()
 }
 
-/// `bounty_page` (BE-59): the pasted program page, after storing `text` if given. It goes to the CLI's stdin.
-pub fn page(handle: &str, text: Option<&str>) -> Result<PageState, String> {
+/// `bounty_page` (BE-59): the saved program page, after storing `text` (to the CLI's stdin) or loading it if asked.
+pub fn page(handle: &str, text: Option<&str>, load: bool) -> Result<PageState, String> {
     if !time_handle_ok(handle) {
         return Err("That isn't a program handle.".into());
     }
     let mut args = strings(&["program", "page", handle, "--json"]);
-    args.extend(text.map(|_| "--save".into()));
+    if load || text.is_some() {
+        args.push(if load { "--load" } else { "--save" }.into());
+    }
     let out = ac_run(&args, text.map(str::as_bytes), "program page")?;
     serde_json::from_slice(&out).map_err(|e| format!("program page: unexpected output ({e})"))
 }

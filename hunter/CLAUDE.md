@@ -10,7 +10,7 @@ what they approve.
    required headers, `ai_use`, and for `manual-*` targets the `authorization` block.
    Then `../host/bounty program page <handle>`: exclusions, known issues, FAQ and activity are only there. Read all
    of it before you start on a program or propose one. If it says something is missing or older, ask the user to
-   paste the page (`p` in Lab Tool) first.
+   save the page first: `p` in Lab Tool, then `⌘L` for a public program, or paste it.
 3. Look at `../workspace/bounty/work/<handle>/` (the user's notes and tool output) and recent
    flows (`../host/bounty flows --tail 50`) or Burp's proxy history (read-only MCP).
    The `burp` MCP server is a redacting proxy (`../host/burp_redact_mcp.py`): cookies, auth and
