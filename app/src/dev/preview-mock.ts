@@ -451,6 +451,18 @@ async function bountyRefresh(channel: { id: number }) {
     if (cmd === "bounty_use") { await sleep(500); guard = gActive(args.handle); return guard; }
     if (cmd === "bounty_guard_stop") { await sleep(300); guard = G0; return null; }
     if (cmd === "bounty_manual_list") return MANUAL;
+    if (cmd === "bounty_manual_add") {
+      const t = (args as unknown as { target: { name: string; scopeIn: string[]; scopeOut: string[]; authorizedBy: string; expires: string; replace: boolean } }).target;
+      await sleep(200);
+      const handle = "manual-" + t.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const i = MANUAL.findIndex((m) => m.handle === handle);
+      if (i >= 0 && !t.replace) throw `${handle} already exists (use --force to overwrite)`;
+      const bad = [...t.scopeIn, ...t.scopeOut].find((l) => /\s/.test(l));
+      if (bad) throw `this scope can't be enforced: the guard can't read '${bad}'`;
+      MANUAL.splice(i >= 0 ? i : MANUAL.length, i >= 0 ? 1 : 0, { handle, name: t.name, scope_in: t.scopeIn.length,
+        scope_out: t.scopeOut.length, authorized_by: t.authorizedBy, expires: t.expires, url: "", status: "open", synced_at: iso(0), max_usd: null });
+      return { handle, scope_in: t.scopeIn.length, scope_out: t.scopeOut.length };
+    }
     if (cmd === "bounty_program_load") {
       await sleep(400);
       if (!/bugcrowd\.com\/engagements\//.test(String(args.link))) throw "that isn't a Bugcrowd program link (https://bugcrowd.com/engagements/…)";

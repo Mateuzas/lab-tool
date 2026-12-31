@@ -213,12 +213,13 @@ Stored as `programs/<h>/page.json`: `{"saved_at", "basis": [scope version, rules
 
 A system you were **authorised by its owner** to test directly, outside any platform.
 `host/bounty manual add "<name>" --scope <entry>... [--out <entry>...] [--rate <rps>]
-[--header 'Name: value'] [--authorized-by <who>] [--auth-note <path>] [--expires <date>]` writes a
+[--header 'Name: value'] [--authorized-by <who>] [--auth-note <path>] [--expires <date>] [--force] [--json]` (human only) writes a
 profile at `programs/manual-<slug>/program.json` with `platform: "manual"`, `legal_basis:
 "authorization"` and an `authorization` object `{owner, note_path, granted_at, expires}`. The guard
 enforces it exactly like a platform profile (it reads scope and rules, not `legal_basis`). `sync`,
 `rank`, `changes` and the notifier ignore manual targets (`platform != "intigriti"`, no
-`platform_id`). Activate with `u` in the app, or `host/bounty guard start && host/bounty program use manual-<slug>`.
+`platform_id`). Every entry must be one the guard can enforce, in and out: a line it would skip is refused by
+name (64), and so is a rate that isn't a number. An existing target needs `--force`. `--json`: `{handle, scope_in, scope_out}`. Activate with `u` in the app, or `host/bounty guard start && host/bounty program use manual-<slug>`.
 
 ## 2.5 Bugcrowd programs you load (BE-66, ADR 014)
 `scripts/secrets.sh exec bugcrowd -- host/bounty program load LINK [--json]` (human only; `n` in the app) reads one program
@@ -946,7 +947,9 @@ than **24 h** (was 7 days).
 `bounty_manual_list()` → `[{handle, name, scope_in: int, scope_out: int, authorized_by, expires, url, status, synced_at,
 max_usd}]` from `programs/manual-*/program.json` and `programs/bugcrowd-*/program.json`.
 `bounty_program_load(link)` → the §2.5 `--json` object (BE-66); `n` opens its dialog, filled in when a Bugcrowd row is
-selected. Loaded programs are a **Bugcrowd** section above the manual targets. `open_program` also takes
+selected. `bounty_manual_add({name, scopeIn, scopeOut, rate, authorizedBy, note, expires, header, replace})` → the §2.1 `--json`
+object (BE-68): the dialog's other choice, picked when a manual target is selected. A name that is taken comes back as an
+error; the form then offers "Replace target", until anything in it changes. Loaded programs are a **Bugcrowd** section above the manual targets. `open_program` also takes
 `https://bugcrowd.com/engagements/…`. UI (FE-7): a compact **Manual targets** section under the
 ranked table (only when any exist) with the same `u`/`b`/`g` keys; no ranking factors shown.
 

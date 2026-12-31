@@ -432,7 +432,7 @@
         <p class="pg-keys" aria-label="Keyboard shortcuts">
           <span><kbd>/</kbd> filter</span><span><kbd>j</kbd><kbd>k</kbd> move</span><span><kbd>↵</kbd> or <kbd>o</kbd> open</span>
           <span><kbd>r</kbd> refresh</span><span><kbd>c</kbd> changes</span><span><kbd>x</kbd> excluded</span><span><kbd>J</kbd> join</span>
-          <span><kbd>n</kbd> load program</span><span><kbd>u</kbd> use program</span><span><kbd>l</kbd> look here</span><span><kbd>m</kbd> map</span><span><kbd>t</kbd> shell</span><span><kbd>h</kbd> Claude</span><span><kbd>v</kbd> access check</span><span><kbd>f</kbd> findings</span><span><kbd>p</kbd> page</span><span><kbd>T</kbd> timer</span><span><kbd>b</kbd> Burp</span><span><kbd>g</kbd> stop guard</span><span><kbd>R</kbd> refusals</span><span><kbd>a</kbd> application</span>
+          <span><kbd>n</kbd> add program</span><span><kbd>u</kbd> use program</span><span><kbd>l</kbd> look here</span><span><kbd>m</kbd> map</span><span><kbd>t</kbd> shell</span><span><kbd>h</kbd> Claude</span><span><kbd>v</kbd> access check</span><span><kbd>f</kbd> findings</span><span><kbd>p</kbd> page</span><span><kbd>T</kbd> timer</span><span><kbd>b</kbd> Burp</span><span><kbd>g</kbd> stop guard</span><span><kbd>R</kbd> refusals</span><span><kbd>a</kbd> application</span>
           <span><kbd>w</kbd> guide</span><span><kbd>?</kbd> all keys</span>
         </p>
         <p class="pg-note">All target traffic goes through the scope guard. Using a program starts it; Lab stops it.</p>
@@ -440,17 +440,59 @@
 
       <div class="ac-paste pp" id="ld" hidden>
         <form class="ac-paste-card" id="ld-form" role="dialog" aria-modal="true" aria-labelledby="ld-title" autocomplete="off">
-          <h3 id="ld-title">Load a Bugcrowd program</h3>
-          <p class="ac-paste-lead">Reads its scope, rules and page through Bugcrowd's API. Lab Tool doesn't refresh it by itself: load it again before you start testing.</p>
-          <label class="ac-field">
-            <span>Program link</span>
-            <input id="ld-link" type="text" maxlength="500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="https://bugcrowd.com/engagements/…" aria-describedby="ld-state" />
-          </label>
+          <h3 id="ld-title">Add a program</h3>
+          <fieldset class="ac-kind" id="ld-kind">
+            <legend>Where it comes from</legend>
+            <label><input type="radio" name="ld-kind" value="bugcrowd" checked /> Bugcrowd, by its link</label>
+            <label><input type="radio" name="ld-kind" value="manual" /> Somewhere else, with written permission</label>
+          </fieldset>
+          <div class="ld-part" id="ld-bugcrowd">
+            <p class="ac-paste-lead">Reads its scope, rules and page through Bugcrowd's API. Lab Tool doesn't refresh it by itself: load it again before you start testing.</p>
+            <label class="ac-field">
+              <span>Program link</span>
+              <input id="ld-link" type="text" maxlength="500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="https://bugcrowd.com/engagements/…" aria-describedby="ld-state" />
+            </label>
+          </div>
+          <div class="ld-part ld-grid" id="ld-manual" hidden>
+            <p class="ac-paste-lead wide">Copy the scope exactly as the owner or the program's page gives it. <code>*.example.com</code> covers the subdomains, not <code>example.com</code> itself.</p>
+            <label class="ac-field wide">
+              <span>Name</span>
+              <input id="ld-name" type="text" maxlength="200" autocomplete="off" autocorrect="off" spellcheck="false" />
+            </label>
+            <label class="ac-field">
+              <span>In scope, one per line</span>
+              <textarea id="ld-in" rows="4" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="*.example.com&#10;https://example.com/app&#10;203.0.113.0/24"></textarea>
+            </label>
+            <label class="ac-field">
+              <span>Out of scope, one per line</span>
+              <textarea id="ld-out" rows="4" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+            </label>
+            <label class="ac-field">
+              <span>Requests per second (0: no tools, no Claude)</span>
+              <input id="ld-rate" type="text" inputmode="decimal" value="5" autocomplete="off" />
+            </label>
+            <label class="ac-field">
+              <span>Header every request must carry (optional)</span>
+              <input id="ld-header" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="X-Bug-Bounty: your-name" />
+            </label>
+            <label class="ac-field">
+              <span>Who allowed the test</span>
+              <input id="ld-by" type="text" autocomplete="off" autocorrect="off" spellcheck="false" />
+            </label>
+            <label class="ac-field">
+              <span>Allowed until (optional)</span>
+              <input id="ld-expires" type="date" />
+            </label>
+            <label class="ac-field wide">
+              <span>File with the permission or the rules (optional; in Finder, <kbd>⌥⌘C</kbd> copies its path)</span>
+              <input id="ld-note" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="~/Documents/permission.pdf" />
+            </label>
+          </div>
           <p class="pp-state" id="ld-state" role="status"></p>
           <ul class="ld-notes" id="ld-notes" hidden></ul>
           <div class="ac-paste-actions">
             <button type="button" id="ld-close">Close <kbd>Esc</kbd></button>
-            <button type="submit" class="primary" id="ld-load">Load program <kbd>↵</kbd></button>
+            <button type="submit" class="primary"><span id="ld-do">Load program</span> <kbd id="ld-do-key">↵</kbd></button>
           </div>
         </form>
       </div>
@@ -493,7 +535,7 @@
             <dl>
               <dt>Programs</dt><dd></dd>
               <dt><kbd>r</kbd></dt><dd>Refresh from Intigriti</dd>
-              <dt><kbd>n</kbd></dt><dd>Load a Bugcrowd program by its link, or load the selected one again</dd>
+              <dt><kbd>n</kbd></dt><dd>Add a program: a Bugcrowd one by its link (or load the selected one again), or a target you have written permission for</dd>
               <dt><kbd>c</kbd></dt><dd>Changes since the last sync</dd>
               <dt><kbd>x</kbd></dt><dd>Show or hide excluded programs</dd>
               <dt><kbd>J</kbd></dt><dd>Join programs last or mixed in</dd>

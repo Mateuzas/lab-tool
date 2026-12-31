@@ -1047,6 +1047,11 @@ tr.join .total .tbar {
 .pp-state { margin: 0; min-height: 1.4em; }
 .pp-state[data-kind="gap"] { color: var(--wait); }
 .pp-state[data-kind="error"] { color: var(--stop); }
+.ld-part { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.ld-part[hidden] { display: none; }
+.ld-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; margin: -4px; padding: 4px; overflow-y: auto; }   /* room for the focus ring */
+.ld-grid .wide { grid-column: 1 / -1; }
+.ld-grid textarea { font-family: var(--mono); }
 .ld-notes { margin: 0; padding: 0; list-style: none; overflow-y: auto; border-top: 1px solid var(--rule); color: var(--ink-soft); }
 .ld-notes[hidden] { display: none; }
 .ld-notes li { padding: 5px 0; overflow-wrap: anywhere; }
