@@ -122,7 +122,7 @@ class Bugcrowd(unittest.TestCase):
 
     def test_refuses_what_it_cannot_load(self):
         for link in ("https://bugcrowd.com.evil.test/engagements/acme", "https://hackerone.com/acme", "http://bugcrowd.com/a b", ""):
-            self.fails(64, "isn't a Bugcrowd program link", link=link)
+            self.fails(64, "isn't a Bugcrowd or HackerOne program link", link=link)
         self.assertEqual(transport.seen, [])
         self.fails(64, "no program nope", link="bugcrowd.com/engagements/nope")
         self.fails(64, "join the program", link="bugcrowd.com/engagements/closed-door")
@@ -212,6 +212,8 @@ class Bugcrowd(unittest.TestCase):
         for line in ("Please add a custom header with your Bugcrowd name", "Automated scanners are fine on the test forge",
                      "Your own scripts are allowed when you aim them well", "Reports written by AI must say so", "AI agents are prohibited"):
             self.assertEqual([n[:12] for n in bugcrowd.rules_from(line)[1]], ["CHECK, maybe"], line)
+        self.assertEqual(bugcrowd.rules_from("No Automated Scans.")[0]["automation"], "forbidden")
+        self.assertEqual(bugcrowd.rules_from("Please limit automated scanning to 1qps.")[0]["rate_limit_rps"], 1)
         self.assertEqual(bugcrowd.rules_from("Our AI chatbot answers questions about anvils.")[1], [])
 
     def test_token_errors_never_show_it(self):

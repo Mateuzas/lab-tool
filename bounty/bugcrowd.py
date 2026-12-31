@@ -13,7 +13,7 @@ import urllib.parse
 
 from bounty import guard, intigriti, manual, normalise
 from bounty.config import load_ranking
-from bounty.util import BountyError, human_only, iso, read_json, utcnow, write_json
+from bounty.util import LOADED, BountyError, human_only, iso, read_json, utcnow, write_json
 
 TOKEN_ENV, USERNAME_ENV = "BUGCROWD_TOKEN", "BUGCROWD_USERNAME"
 _LINK = re.compile(r"^(?:https://)?(?:www\.)?bugcrowd\.com/(?:engagements/)?([A-Za-z0-9][A-Za-z0-9_-]{0,99})/?(?:[?#].*)?$")
@@ -22,16 +22,16 @@ _LISTINGS = {"play.google.com": "android", "apps.apple.com": "ios", "itunes.appl
              "gitlab.com": "source", "bitbucket.org": "source", "npmjs.com": "source", "www.npmjs.com": "source",
              "pypi.org": "source", "hub.docker.com": "source", "wordpress.org": "source",
              "marketplace.atlassian.com": "other", "chromewebstore.google.com": "other", "chrome.google.com": "other"}
-_WHO = r"[<{\[][^<>{}\[\]\n]*user ?name[^<>{}\[\]\n]*[>}\]]"   # <BugcrowdUsername>, {username}, [your username]
+_WHO = r"[<{\[][^<>{}\[\]\n]*(?:user ?name|handle)[^<>{}\[\]\n]*[>}\]]"   # <BugcrowdUsername>, {username}, [your H1 handle]
 _HEADER = re.compile(r"\b(X-[\w-]+) ?: ?([^\s\"'`:]*%s[^\s\"'`]*)" % _WHO, re.I)
 _AGENT = re.compile(r"[^\s\"'`]*%s[^\s\"'`]*" % _WHO, re.I)
 _WORDS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
-_RATE = re.compile(r"\b(?:(less than|fewer than|under|below) )?(\d[\d,]*(?:\.\d+)?|" + "|".join(_WORDS[1:]) + r") ?(?:https? )?(?:(?:requests?|reqs?) ?(?:/|per|an?|each|every) ?(second|sec|s|minute|min|m|hour|h)|(rps))\b", re.I)
-_PER = {"s": 1.0, "m": 60.0, "h": 3600.0, "r": 1.0}
+_RATE = re.compile(r"\b(?:(less than|fewer than|under|below) )?(\d[\d,]*(?:\.\d+)?|" + "|".join(_WORDS[1:]) + r") ?(?:https? )?(?:(?:requests?|reqs?) ?(?:/|per|an?|each|every) ?(second|sec|s|minute|min|m|hour|h)|(rps|qps))\b", re.I)
+_PER = {"s": 1.0, "m": 60.0, "h": 3600.0, "r": 1.0, "q": 1.0}
 _TOOLS = re.compile(r"\bautomat\w*[ /-](?:\w+[ /-]){0,3}(?:scan|tool|test)|\bscanners?\b", re.I)
 _SCRIPTS = re.compile(r"\bscripts?\b|\bfuzz\w*|\btooling\b", re.I)
 _SHORTENERS = frozenset(("bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "rebrand.ly", "lnkd.in"))
-_BANNED = re.compile(r"prohibited|forbidden|not (?:be )?(?:allowed|permitted)|(?:do not|don't|never) (?:use|run|perform)|refrain"
+_BANNED = re.compile(r"\bno (?:automat|scan)|prohibited|forbidden|not (?:be )?(?:allowed|permitted)|(?:do not|don't|never) (?:use|run|perform)|refrain"
                      r"|unless (?:\w+ )?(?:allowed|permitted|approved)|without (?:\w+ ){0,3}(?:permission|approval|consent)", re.I)
 _AI = re.compile(r"\b(?:AI|LLMs?|ChatGPT|Claude)\b|artificial intelligence|language models?", re.I)
 _RULE = re.compile(r"\b(?:must|may not|should not|allowed|permitted|disclose[ds]?|avoid|restricted|automated|generated)\b", re.I)
@@ -51,7 +51,7 @@ class Client(intigriti.Client):
         if r.status == 404 and missing is not None:
             return missing
         if r.status != 200:
-            raise BountyError("api", "Bugcrowd answered HTTP %d on GET %s" % (r.status, path), 3)
+            raise BountyError("api", "%s answered HTTP %d on GET %s" % (self.platform, r.status, path), 3)
         return r.json()
 
     def find(self, slug):
@@ -71,14 +71,15 @@ class Client(intigriti.Client):
 def entry(target, out=False):
     """A target as a scope entry. Only what the guard itself can read as a host, URL, wildcard or range is
     enforceable; the rest (an app, a sentence) keeps its text as type android, ios, source or other. An app in scope
+    (or source code, or what HackerOne calls neither web nor network: "closed")
     opens nothing: its package name (com.example.app) is somebody's host name, its link often a stranger's download page."""
     gp = guard._policy_module()
     value = " ".join((target.get("value") or "").split())
     e = {"value": value, "description": target.get("reason") or target.get("description") or ""}
-    kind = target.get("type") if target.get("type") in ("android", "ios") else "other"
+    kind = target.get("type") if target.get("type") in ("android", "ios", "source") else "other"
     label = re.search(r"\s*\(([^()]*)\)$", value)   # 'https://x.com (Website)' is x.com, '(except /blog)' isn't
     host_text = value[:label.start()] if label and (out or not _LIMITS.search(label[1])) else value
-    if host_text and " " not in host_text and (out or kind == "other"):
+    if host_text and " " not in host_text and (out or kind == "other" and target.get("type") != "closed"):
         c = manual.classify(host_text)
         try:
             x = gp.compile_entry(c, out)
@@ -110,7 +111,7 @@ def rules_from(text):
             found["user_agent"] = _template(named[0], False) + " {useragent}"
             notes.append("User-Agent rule: " + line)
         elif re.search(r"\bheader\b|user[- ]?agent", line, re.I) and re.search(r"\b(?:add|include|set|append|must|identify)\b", line, re.I) \
-                and re.search(r"bugcrowd|user ?name", line, re.I):
+                and re.search(r"bugcrowd|hacker ?one|\bh1\b|user ?name|handle", line, re.I):
             notes.append("CHECK, maybe a header rule: " + line)
         for below, n, per, rps in _RATE.findall(line):
             word = n.lower() in _WORDS
@@ -143,6 +144,18 @@ def _short(url, name):
     path = url.split(host, 1)[-1].strip("/*") if host else ""
     return bool(path) and (host in _SHORTENERS or host not in name.lower()
                            and re.sub(r"[^a-z0-9]", "", host) in re.sub(r"[^a-z0-9]", "", name.lower()))
+
+
+def scope_notes(ins, outs, name):
+    """What the guard makes of the scope that you wouldn't expect, one note per kind (a program can have thousands)."""
+    def note(why, values):
+        return ["CHECK, %s: %s%s" % (why, "; ".join(values[:20]), " and %d more" % (len(values) - 20) if values[20:] else "")] if values else []
+    blocks = guard._policy_module().compile_entry
+    return (note("out of scope but not a host the guard can block", [e["value"] for e in outs if e["type"] == "other" and blocks(e, True) is None])
+            + note("in scope but not opened, because the guard can't read it as an address or it isn't listed as one",
+                   [e["value"] for e in ins if e["type"] == "other" and re.fullmatch(r"\S+\.\S+", e["value"])])
+            + note("a short link: the guard opens the link, not the site it leads to",
+                   [e["value"] for e in ins if e["type"] == "url" and _short(e["value"], name)]))
 
 
 def _money(r):
@@ -189,10 +202,7 @@ def profile(row, scope, brief, news, prev, fx, now):
     lows = [v["min_cents"] for t in scope.get("in_scope") or [] for v in (t.get("reward_range") or {}).values()
             if isinstance(v, dict) and v.get("min_cents")]
     ins, outs = [entry(t) for t in scope.get("in_scope") or []], [entry(t, True) for t in scope.get("out_of_scope") or []]
-    notes += ["CHECK, out of scope but not a host the guard can block: " + e["value"] for e in outs if e["type"] == "other"
-              and guard._policy_module().compile_entry(e, True) is None]
-    notes += ["CHECK, a short link: the guard opens the link, not the site it leads to: " + e["value"]
-              for e in ins if e["type"] == "url" and _short(e["value"], a.get("name") or "")]
+    notes += scope_notes(ins, outs, a.get("name") or "")
     notes += ["CHECK, an attached file that may hold scope or rules, open it on Bugcrowd: " + _file(f)
               for f in brief.get("resources") or [] if not (f.get("file_type") or "").startswith("image/")]
     lo, hi = normalise._num(min(lows) / 100.0) if lows else None, normalise._num(max(cents) / 100.0) if cents else None
@@ -216,23 +226,31 @@ def load(ws, link, as_json=False, out=sys.stdout, client=None):
     human_only("only you can load a program: use n in Lab Tool, or run this yourself")
     m = _LINK.match((link or "").strip())
     if not m:
-        raise BountyError("usage", "that isn't a Bugcrowd program link (https://bugcrowd.com/engagements/…)", 64)
+        raise BountyError("usage", "that isn't a Bugcrowd or HackerOne program link (https://bugcrowd.com/engagements/…, https://hackerone.com/…)", 64)
     client = client or Client(os.environ.get(TOKEN_ENV))
     row = client.find(m[1])
     a, api = row["attributes"], "/engagements/%s/" % row["id"]
     path = os.path.join(ws, "programs", "bugcrowd-" + normalise.slug(a["code"]), "program.json")
     prev = read_json(path)
     if a.get("state") != "in_progress":
-        if prev:   # `program use` refuses it from now on
-            write_json(path, dict(prev, status="suspended", synced_at=iso(utcnow())))
-        raise BountyError("usage", "%s isn't open on Bugcrowd (%s)%s. Don't test it; if the guard has it active, stop the guard" % (
-            a.get("name"), (a.get("state") or "unknown").replace("_", " "),
-            ": " + " ".join(a["paused_reason"].split())[:300].rstrip(".") if a.get("paused_reason") else ""), 64)
+        raise closed(path, prev, "bugcrowd", a.get("name"), a.get("state"), a.get("paused_reason"))
     scope, brief = client.read(api + "scope", missing={}), client.read(api + "brief", missing={})
     if not scope.get("in_scope") or not brief:
         raise BountyError("usage", "Bugcrowd doesn't show you %s's scope: join the program there first" % a.get("name"), 64)
     news = client.read(api + "announcements", {"limit": 10}, missing={}).get("data") or []
     p, notes = profile(row, scope, brief, news, prev, load_ranking(ws)["fx"], iso(utcnow()))
+    return store(ws, p, notes, as_json, out)
+
+
+def closed(path, prev, platform, name, state, reason=None):
+    if prev:   # `program use` refuses it from now on
+        write_json(path, dict(prev, status="suspended", synced_at=iso(utcnow())))
+    return BountyError("usage", "%s isn't open on %s (%s)%s. Don't test it; if the guard has it active, stop the guard" % (
+        name, LOADED[platform], (state or "unknown").replace("_", " "), ": " + " ".join(reason.split())[:300].rstrip(".") if reason else ""), 64)
+
+
+def store(ws, p, notes, as_json, out):
+    path = os.path.join(ws, "programs", p["handle"], "program.json")
     gp = guard._policy_module()
     try:
         gp.Policy(p, "check", None, p["handle"])

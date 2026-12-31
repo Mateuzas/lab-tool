@@ -8,6 +8,11 @@ import tempfile
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+# Platforms whose programs you load one at a time by their link (CONTRACTS §2.5): the API gives the whole page, and the
+# guard puts your username there in their headers. Any other profile uses Intigriti's.
+LOADED = {"bugcrowd": "Bugcrowd", "hackerone": "HackerOne"}
+
+
 class BountyError(Exception):
     """An error with a CLI exit code and a short code word (CONTRACTS §6: `bounty: <code>: <msg>`)."""
 

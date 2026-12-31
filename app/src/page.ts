@@ -4,7 +4,7 @@ import { ago } from "./programs";
 /**
  * The program page dialog (BE-59, docs/CONTRACTS.md §2.4), opened with `p` on a program row. Intigriti's
  * API leaves out the exclusions, FAQ and activity, so the user loads a public page (BE-62) or pastes it, and
- * Claude reads that copy. A Bugcrowd program's page came whole with the program: it is only shown.
+ * Claude reads that copy. A Bugcrowd or HackerOne program's page came whole with the program: it is only shown.
  */
 export type PageState = { saved_at: string | null; missing: string[]; outdated: boolean; text?: string };
 

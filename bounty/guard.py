@@ -30,7 +30,7 @@ import subprocess
 import sys
 import time
 
-from bounty.util import REPO_ROOT, BountyError, human_only, write_bytes
+from bounty.util import LOADED, REPO_ROOT, BountyError, human_only, write_bytes
 
 USERNAME_ENV = "INTIGRITI_USERNAME"
 VAR = "/var/lib/bounty-guard"
@@ -305,12 +305,12 @@ def program_use(ws, handle, out=sys.stdout):
             h, profile = "intigriti-" + h, alt
     if profile is None:
         raise BountyError("usage", "no synced program %s (programs list)" % h, 64)
-    platform = "bugcrowd" if profile.get("platform") == "bugcrowd" else "intigriti"   # whose username goes in its headers
-    if platform == "bugcrowd" and profile.get("status") != "open":
-        raise BountyError("usage", "%s isn't open on Bugcrowd: not activated" % h, 64)
+    platform = profile.get("platform") if profile.get("platform") in LOADED else "intigriti"   # whose username goes in its headers
+    if platform in LOADED and profile.get("status") != "open":
+        raise BountyError("usage", "%s isn't open on %s: not activated" % (h, LOADED[platform]), 64)
     username = os.environ.get(platform.upper() + "_USERNAME")
     # without one the guard keeps the username it has, which may be the other platform's
-    if not username and (platform == "bugcrowd" or _active(ws).startswith("bugcrowd-")):
+    if not username and (platform in LOADED or _active(ws).split("-")[0] in LOADED):
         raise BountyError("auth", "your username there is missing: run this through scripts/secrets.sh exec %s --" % platform, 2)
     try:   # templates and scope first: never activate a profile the guard cannot enforce
         gp.Policy(profile, username or "check", None, h)

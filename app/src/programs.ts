@@ -29,10 +29,11 @@ export type RankedProgram = {
   page?: PageState | null; // CONTRACTS §2.4, without its text
   [k: string]: unknown; // e.g. industry, if the backend adds it
 };
-/** A target the owner authorised outside a platform, or a Bugcrowd program you loaded (CONTRACTS §11.3). */
+/** A target the owner authorised outside a platform, or a Bugcrowd or HackerOne program you loaded (CONTRACTS §11.3). */
 export type ManualTarget = { handle: string; name: string; scope_in: number; scope_out: number; authorized_by: string | null; expires: string | null;
   url: string | null; status: string | null; synced_at: string | null; max_usd: number | null };
-const isBugcrowd = (handle: string | null) => !!handle?.startsWith("bugcrowd-");
+const LOADED = ["Bugcrowd", "HackerOne"] as const;
+const loadedFrom = (handle: string | null) => LOADED.find((p) => handle?.startsWith(`${p.toLowerCase()}-`));
 export type SyncEvent =
   | { kind: "progress"; done: number; total: number; text: string }
   | { kind: "done"; changes: ChangeEvent[] }
@@ -214,7 +215,7 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
   });
   const page = setupPage({
     nameOf: (h) => ranking?.programs.find((p) => p.handle === h)?.name || manual.find((m) => m.handle === h)?.name || h,
-    fromApi: isBugcrowd,
+    fromApi: (h) => !!loadedFrom(h),
     isPublic: (h) => ranking?.programs.find((p) => p.handle === h)?.inputs.confidentiality === "public",
     onSaved: (h, s) => {
       const p = ranking?.programs.find((x) => x.handle === h);
@@ -336,8 +337,8 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     if (showExcluded) section(excluded, `${excluded.length} excluded: no bounty, no safe harbour or no web scope.`);
     const man = manual.filter((m) => !q || `${m.name} ${m.handle} ${m.authorized_by ?? ""}`.toLowerCase().includes(q));
     for (const [title, about, list] of [
-      ["Bugcrowd", "loaded by you. Not ranked or refreshed; n loads another, or the selected one again.", man.filter((m) => isBugcrowd(m.handle))],
-      ["Manual targets", "authorised outside a platform. Not ranked; u, b and g work the same. n adds one.", man.filter((m) => !isBugcrowd(m.handle))],
+      ...LOADED.map((p) => [p, "loaded by you. Not ranked or refreshed; n loads another, or the selected one again.", man.filter((m) => loadedFrom(m.handle) === p)] as const),
+      ["Manual targets", "authorised outside a platform. Not ranked; u, b and g work the same. n adds one.", man.filter((m) => !loadedFrom(m.handle))],
     ] as const) {
       if (!list.length) continue;
       const tr = el("tr", "pg-group pg-manual-head");
@@ -450,11 +451,12 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     const scope = el("span", "scope");
     scope.append(el("b", "", String(m.scope_in)), " in ", el("b", "", String(m.scope_out)), " out");
     info.append(scope);
-    if (isBugcrowd(m.handle)) {
-      const pays = el("span", "", m.max_usd ? "up to " : "no reward amounts");
+    const platform = loadedFrom(m.handle);
+    if (platform) {
+      const pays = el("span", "", m.max_usd ? "up to " : "no dollar amounts");
       if (m.max_usd) pays.append(el("b", "", `$${m.max_usd.toLocaleString("en-US")}`));
       info.append(pays, el("span", "", `loaded ${ago(m.synced_at) ?? DASH}`));
-      if (m.status !== "open") info.append(el("span", "paused", "paused on Bugcrowd: don't test it"));
+      if (m.status !== "open") info.append(el("span", "paused", `paused on ${platform}: don't test it`));
     } else {
       const by = el("span", "", "authorised by ");
       by.append(el("b", "", m.authorized_by || DASH));
@@ -794,8 +796,8 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
       case "h": void guard.hunter(); break;
       case "v": openAccess(); break;
       case "f": if (selected) findings.open(selected); break;
-      case "p": if (isBugcrowd(selected) || ranking?.programs.some((x) => x.handle === selected)) page.open(selected!); break;
-      case "n": loader.open((isBugcrowd(selected) && manual.find((m) => m.handle === selected)?.url) || "", !!selected?.startsWith("manual-")); break;
+      case "p": if (loadedFrom(selected) || ranking?.programs.some((x) => x.handle === selected)) page.open(selected!); break;
+      case "n": loader.open((loadedFrom(selected) && manual.find((m) => m.handle === selected)?.url) || "", !!selected?.startsWith("manual-")); break;
       case "T": void timer.toggle(); break;
       case "g": void guard.stop(); break;
       case "a": void cycleApplication(); break;

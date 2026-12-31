@@ -111,6 +111,8 @@ const MANUAL = new URLSearchParams(location.search).get("m") === "0" || progMode
       url: "https://bugcrowd.com/engagements/example-anvils", status: "open", synced_at: iso(60 * 3), max_usd: 12500 },
     { handle: "bugcrowd-example-paused", name: "Example Paused", scope_in: 2, scope_out: 0, authorized_by: null, expires: null,
       url: "https://bugcrowd.com/engagements/example-paused", status: "suspended", synced_at: iso(60 * 24 * 9), max_usd: null },
+    { handle: "hackerone-example-forge", name: "Example Forge", scope_in: 5029, scope_out: 3, authorized_by: null, expires: null,
+      url: "https://hackerone.com/example_forge", status: "open", synced_at: iso(60 * 5), max_usd: 5000 },
   ] : []),
 ];
 let lastSync: string | null = progMode.startsWith("empty") ? null : iso(14);
@@ -434,7 +436,7 @@ async function bountyRefresh(channel: { id: number }) {
     if (cmd === "bounty_page") {
       const a = args as unknown as { handle: string; text: string | null; load: boolean };
       await sleep(80);
-      if (a.handle.startsWith("bugcrowd-")) return { saved_at: iso(60 * 3), missing: [], outdated: false, text: "Made-up program page.\n\n# Targets\nEvery anvil.\n\n# Disclosure\nDon't disclose." };
+      if (/^(bugcrowd|hackerone)-/.test(a.handle)) return { saved_at: iso(60 * 3), missing: [], outdated: false, text: "Made-up program page.\n\n# Targets\nEvery anvil.\n\n# Disclosure\nDon't disclose." };
       const p = programs.find((x) => x.handle === a.handle)!;
       if (a.load) a.text = "Description\nMade-up program page.\nFAQ\nActivity";
       if (a.text !== null) p.page = { saved_at: iso(0), missing: /FAQ/.test(a.text) ? [] : ["FAQ", "Activity"], outdated: false, text: a.text };
@@ -465,10 +467,12 @@ async function bountyRefresh(channel: { id: number }) {
     }
     if (cmd === "bounty_program_load") {
       await sleep(400);
-      if (!/bugcrowd\.com\/engagements\//.test(String(args.link))) throw "that isn't a Bugcrowd program link (https://bugcrowd.com/engagements/…)";
+      if (!/bugcrowd\.com\/engagements\/|hackerone\.com\//.test(String(args.link))) throw "that isn't a Bugcrowd or HackerOne program link (https://bugcrowd.com/engagements/…, https://hackerone.com/…)";
+      if (/hackerone\.com\/new/.test(String(args.link))) throw "Your HackerOne token isn't saved yet. In Terminal, run ~/Developer/kali-lab/scripts/save-hackerone-key.sh, then try again.";
+      if (/hackerone\.com\/slow/.test(String(args.link))) await sleep(60000);
       const m = MANUAL.find((x) => x.url === args.link);
       if (m) m.synced_at = iso(0);
-      return { handle: m?.handle ?? "bugcrowd-example-anvils", name: "Example Anvils", enforced: 6, scope_in: 11, scope_out: 14, notes: [
+      return { handle: m?.handle ?? "bugcrowd-example-anvils", name: m?.name ?? "Example Anvils", enforced: 6, scope_in: 11, scope_out: 14, notes: [
         "header rule: X-Bug-Bounty: <bugcrowdusername>", "rate rule: Send at most 5 requests per second.",
         "no automated tools: Scanners are forbidden here.",
         "CHECK, out of scope but not a host the guard can block: Any third-party website that Example Anvils doesn't run"] };

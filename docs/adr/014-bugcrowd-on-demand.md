@@ -1,6 +1,6 @@
-# ADR 014: Bugcrowd programs, one at a time through its Hacker API
+# ADR 014: Bugcrowd and HackerOne programs, one at a time through their Hacker APIs
 
-**Status:** accepted. **Date:** 2026-12-30. Adds to ADR 009 (Intigriti stays the only synced and ranked platform).
+**Status:** accepted. **Date:** 2026-12-30; HackerOne added 2026-12-31. Adds to ADR 009 (Intigriti stays the only synced and ranked platform).
 
 **Context.** The guard works for any profile with a scope and rules, but only Intigriti programs could get one without
 typing it. Bugcrowd released an official Hacker API (December 2026, personal token) that returns a program's scope,
@@ -15,4 +15,7 @@ profile (CONTRACTS §2.5). Human only. No background sync, ranking, change feed 
 
 **Consequences.** + Same guard, recon, findings and copilot on a second platform. − Rules read from prose can be missed
 or too strict (a ban on scanners stops every tool, Claude included), so the user reads the page before testing.
-− A profile is as old as its last load. HackerOne can follow the same way; YesWeHack once its API terms are known.
+− A profile is as old as its last load. YesWeHack can follow once its API terms are known.
+
+**HackerOne (2026-12-31).** Same way, same limits (CONTRACTS §2.6). Its API names each asset's kind, so an app ID or a repository is
+never guessed to be a host; its rules are prose too.

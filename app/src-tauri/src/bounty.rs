@@ -23,7 +23,10 @@ const REPO_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const LAST_ALERTS: usize = 10;
 /// At most this many programs get automatic passive recon after one sync (CONTRACTS §10.4).
 pub const RECON_PER_SYNC: usize = 3;
-const PROGRAM_URL_PREFIXES: [&str; 2] = ["https://app.intigriti.com/", "https://bugcrowd.com/engagements/"];
+const PROGRAM_URL_PREFIXES: [&str; 3] = ["https://app.intigriti.com/", "https://bugcrowd.com/engagements/", HACKERONE];
+const HACKERONE: &str = "https://hackerone.com/";
+/// Platforms whose programs you load one at a time by their link (CONTRACTS §2.5): the handle's prefix and the secret's name.
+const LOADED: [&str; 2] = ["bugcrowd", "hackerone"];
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Status {
@@ -516,14 +519,16 @@ pub fn spawn_timer(app: AppHandle) {
     });
 }
 
-/// Only program pages on Intigriti and Bugcrowd, and nothing a URL parser could read differently.
+/// Only program pages on Intigriti, Bugcrowd and HackerOne, and nothing a URL parser could read differently.
 pub fn program_url_ok(url: &str) -> bool {
-    PROGRAM_URL_PREFIXES.iter().any(|p| url.starts_with(p)) && url.len() <= 2048 && !url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    // HackerOne has its program pages at the top: one plain name, never /users/sign_out or the like
+    url.strip_prefix(HACKERONE).is_none_or(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+        && PROGRAM_URL_PREFIXES.iter().any(|p| url.starts_with(p)) && url.len() <= 2048 && !url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\')
 }
 
 pub fn open_program(url: &str) -> Result<(), String> {
     if !program_url_ok(url) {
-        return Err("Only Intigriti and Bugcrowd program pages can be opened.".into());
+        return Err("Only Intigriti, Bugcrowd and HackerOne program pages can be opened.".into());
     }
     // One argv element, no shell.
     let ok = Command::new("/usr/bin/open").arg(url).status().map_err(|e| e.to_string())?;
@@ -555,9 +560,9 @@ pub struct GuardStatus {
 
 const GUARD_STATUSES: &[&str] = &["active", "no-profile", "error", "down", "starting"];
 
-/// `^(intigriti|manual|bugcrowd)-[a-z0-9-]{1,100}$` (CONTRACTS §11.3), checked before anything is spawned.
+/// `^(intigriti|manual|bugcrowd|hackerone)-[a-z0-9-]{1,100}$` (CONTRACTS §11.3), checked before anything is spawned.
 pub fn handle_ok(handle: &str) -> bool {
-    ["intigriti-", "manual-", "bugcrowd-"].iter().find_map(|p| handle.strip_prefix(p)).is_some_and(|rest| {
+    handle.split_once('-').filter(|(p, _)| ["intigriti", "manual"].contains(p) || LOADED.contains(p)).is_some_and(|(_, rest)| {
         (1..=100).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     })
 }
@@ -643,7 +648,7 @@ pub fn use_program(handle: &str) -> Result<GuardStatus, String> {
         run_plain(&repo, "host/bounty", &["guard", "start"])?; // `?`: never `program use` after a failed start
     }
     // The guard puts your username on the program's own platform in the headers.
-    let secret = if handle.starts_with("bugcrowd-") { "bugcrowd" } else { "intigriti" };
+    let secret = handle.split('-').next().filter(|p| LOADED.contains(p)).unwrap_or("intigriti");
     run_plain(&repo, "scripts/secrets.sh", &["exec", secret, "--", "host/bounty", "program", "use", handle])?;
     guard_status()
 }
@@ -691,7 +696,7 @@ pub fn set_application(handle: &str, state: &str) -> Result<(), String> {
     run_plain(&repo_dir()?, "host/bounty", &["program", "apply-state", handle, state]).map(|_| ())
 }
 
-/// What `program load` made of a Bugcrowd link (CONTRACTS §2.5).
+/// What `program load` made of a Bugcrowd or HackerOne link (CONTRACTS §2.5).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct LoadedProgram {
     pub handle: String,
@@ -708,10 +713,11 @@ pub fn load_program(link: &str) -> Result<LoadedProgram, String> {
         return Err("Paste the program's link.".into());
     }
     let repo = repo_dir()?;
-    if !repo.join("workspace/secrets/bugcrowd.enc.yaml").is_file() {
-        return Err("Your Bugcrowd token isn't saved yet. In Terminal, run ~/Developer/kali-lab/scripts/save-bugcrowd-key.sh, then try again.".into());
+    let (secret, name) = if link.contains("hackerone.com/") { ("hackerone", "HackerOne") } else { ("bugcrowd", "Bugcrowd") };
+    if !repo.join(format!("workspace/secrets/{secret}.enc.yaml")).is_file() {
+        return Err(format!("Your {name} token isn't saved yet. In Terminal, run ~/Developer/kali-lab/scripts/save-{secret}-key.sh, then try again."));
     }
-    let out = cli(&repo, "scripts/secrets.sh", &["exec", "bugcrowd", "--", "host/bounty", "program", "load", "--json", "--", link])
+    let out = cli(&repo, "scripts/secrets.sh", &["exec", secret, "--", "host/bounty", "program", "load", "--json", "--", link])
         .output()
         .map_err(|e| format!("couldn't run program load: {e}"))?;
     if !out.status.success() {
@@ -772,7 +778,7 @@ pub fn manual_add(target: &NewTarget) -> Result<AddedTarget, String> {
     serde_json::from_slice(&out.stdout).map_err(|e| format!("manual add: unexpected output ({e})"))
 }
 
-/// One manual target or loaded Bugcrowd program for the app (CONTRACTS §11.3).
+/// One manual target or loaded program for the app (CONTRACTS §11.3).
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct ManualTarget {
     pub handle: String,
@@ -787,10 +793,10 @@ pub struct ManualTarget {
     pub max_usd: Option<f64>,
 }
 
-/// A `programs/manual-*` or `bugcrowd-*` program.json -> ManualTarget (None if it isn't a valid one).
+/// A `programs/manual-*`, `bugcrowd-*` or `hackerone-*` program.json -> ManualTarget (None if it isn't a valid one).
 pub fn parse_manual(v: &Value) -> Option<ManualTarget> {
     let handle = str_of(v, "handle")?;
-    let platform = str_of(v, "platform").filter(|p| p == "manual" || p == "bugcrowd")?;
+    let platform = str_of(v, "platform").filter(|p| p == "manual" || LOADED.contains(&p.as_str()))?;
     if !handle_ok(&handle) || !handle.starts_with(&format!("{platform}-")) {
         return None;
     }
@@ -806,7 +812,7 @@ pub fn parse_manual(v: &Value) -> Option<ManualTarget> {
         url: str_of(v, "url"),
         status: str_of(v, "status"),
         synced_at: str_of(v, "synced_at"),
-        max_usd: v.pointer("/bounty/max").and_then(Value::as_f64),
+        max_usd: v.pointer("/bounty/max").and_then(Value::as_f64).filter(|_| v.pointer("/bounty/currency").and_then(Value::as_str) == Some("USD")),
     })
 }
 
@@ -821,7 +827,7 @@ fn workspace_dir() -> Result<PathBuf, String> {
 pub fn manual_list_in(programs_dir: &std::path::Path) -> Vec<ManualTarget> {
     let Ok(entries) = std::fs::read_dir(programs_dir) else { return vec![] };
     let mut out: Vec<ManualTarget> = entries.flatten()
-        .filter(|e| ["manual-", "bugcrowd-"].iter().any(|p| e.file_name().to_string_lossy().starts_with(p)))
+        .filter(|e| e.file_name().to_string_lossy().split_once('-').is_some_and(|(p, _)| p == "manual" || LOADED.contains(&p)))
         .filter_map(|e| std::fs::read(e.path().join("program.json")).ok())
         .filter_map(|b| serde_json::from_slice::<Value>(&b).ok())
         .filter_map(|v| parse_manual(&v))
@@ -1622,6 +1628,7 @@ mod tests {
     #[test]
     fn only_program_urls_open() {
         assert!(program_url_ok("https://bugcrowd.com/engagements/acme"));
+        assert!(program_url_ok("https://hackerone.com/acme_anvils"));
         assert!(program_url_ok("https://app.intigriti.com/auth/dashboard?redirect=/programs/acme/acme/detail"));
         for bad in [
             "",
@@ -1637,6 +1644,10 @@ mod tests {
             "HTTPS://APP.INTIGRITI.COM/x",
             "https://bugcrowd.com.evil.example/engagements/acme",
             "https://bugcrowd.com/user/sign_out",
+            "https://hackerone.com/",
+            "https://hackerone.com/users/sign_out",
+            "https://hackerone.com/acme?x=1",
+            "https://hackerone.com.evil.example/acme",
         ] {
             assert!(!program_url_ok(bad), "{bad:?} must be refused");
             assert!(open_program(bad).is_err());
@@ -1840,7 +1851,7 @@ mod tests {
     fn handles_validated() {
         assert!(handle_ok("intigriti-dropbox"));
         assert!(handle_ok(&format!("intigriti-{}", "a".repeat(100))));
-        assert!(handle_ok("manual-friends-site") && handle_ok("bugcrowd-acme-mbb-og"));
+        assert!(handle_ok("manual-friends-site") && handle_ok("bugcrowd-acme-mbb-og") && handle_ok("hackerone-acme"));
         assert!(load_program("a\nb").is_err() && load_program(" ").is_err());
         assert!(!handle_ok("manual-"));
         assert!(!handle_ok("manual-A"));
@@ -1886,6 +1897,8 @@ mod tests {
         crowd["bounty"] = serde_json::json!({"max": 2500, "currency": "USD"});
         let c = parse_manual(&crowd).unwrap();
         assert_eq!((c.status.as_deref(), c.max_usd), (Some("open"), Some(2500.0)));
+        crowd["bounty"]["currency"] = "EUR".into();
+        assert_eq!(parse_manual(&crowd).unwrap().max_usd, None);
         crowd["platform"] = "manual".into();
         assert_eq!(parse_manual(&crowd), None);
         let mut no_auth = v.clone();
@@ -1904,7 +1917,7 @@ mod tests {
     fn manual_list_reads_only_manual_dirs() {
         let dir = std::env::temp_dir().join(format!("kali-lab-manual-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for (h, platform) in [("manual-b", "manual"), ("manual-a", "manual"), ("bugcrowd-c", "bugcrowd"), ("intigriti-x", "intigriti")] {
+        for (h, platform) in [("manual-b", "manual"), ("manual-a", "manual"), ("bugcrowd-c", "bugcrowd"), ("hackerone-d", "hackerone"), ("intigriti-x", "intigriti")] {
             std::fs::create_dir_all(dir.join(h)).unwrap();
             let p = serde_json::json!({"handle": h, "platform": platform, "name": h, "scope": {"in": [], "out": []}});
             std::fs::write(dir.join(h).join("program.json"), p.to_string()).unwrap();
@@ -1912,7 +1925,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("manual-broken")).unwrap();
         std::fs::write(dir.join("manual-broken").join("program.json"), "{").unwrap();
         let got: Vec<String> = manual_list_in(&dir).into_iter().map(|m| m.handle).collect();
-        assert_eq!(got, vec!["bugcrowd-c", "manual-a", "manual-b"]);
+        assert_eq!(got, vec!["bugcrowd-c", "hackerone-d", "manual-a", "manual-b"]);
         assert!(manual_list_in(&dir.join("missing")).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }

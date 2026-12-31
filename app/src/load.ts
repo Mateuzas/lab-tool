@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
 /**
- * The "add a program" dialog, opened with `n`: one Bugcrowd program by its link, through Bugcrowd's API (BE-66,
- * docs/CONTRACTS.md §2.5; loading it again is what updates it), or a manual target typed in (BE-68, §2.1).
+ * The "add a program" dialog, opened with `n`: one Bugcrowd or HackerOne program by its link, through that
+ * platform's API (BE-66, BE-70, docs/CONTRACTS.md §2.5; loading it again is what updates it), or a manual target typed in (BE-68, §2.1).
  */
 export type LoadedProgram = { handle: string; name: string | null; enforced: number; scope_in: number; scope_out: number; notes: string[] };
 
@@ -44,7 +44,7 @@ export function setupLoad(opts: { onLoaded: (handle: string) => void; onClose: (
   function drawKind() {
     const m = isManual();
     $("ld-manual").hidden = !m;
-    $("ld-bugcrowd").hidden = m;
+    $("ld-by-link").hidden = m;
     $("ld-do").textContent = !m ? "Load program" : replace ? "Replace target" : "Add target";
     $("ld-do-key").textContent = m ? "⌘↵" : "↵";
   }
@@ -81,7 +81,7 @@ export function setupLoad(opts: { onLoaded: (handle: string) => void; onClose: (
     if (isManual()) return add();
     if (!link.value.trim()) return draw("Paste the program's link first.", "error");
     busy = true;
-    draw("Loading from Bugcrowd…");
+    draw(/hackerone\.com\//.test(link.value) ? "Loading from HackerOne… A program with thousands of targets takes a few minutes." : "Loading from Bugcrowd…");
     try {
       const p = await invoke<LoadedProgram>("bounty_program_load", { link: link.value });
       draw(describeLoad(p), "", p.notes);
@@ -111,7 +111,7 @@ export function setupLoad(opts: { onLoaded: (handle: string) => void; onClose: (
   $("ld-kind").addEventListener("change", () => draw(""));
 
   return {
-    /** `url`: the selected Bugcrowd program's link, so Enter loads it again. `manual`: start with the form for a manual target. */
+    /** `url`: the selected loaded program's link, so Enter loads it again. `manual`: start with the form for a manual target. */
     open(url: string, manual: boolean) {
       if (!busy) {
         link.value = url;

@@ -1,6 +1,6 @@
 """Intigriti Researcher API client (ADR 009, docs/research/intigriti-api.md).
 
-Only api.intigriti.com is ever contacted (bugcrowd.Client: its own host): the base URL is fixed, every
+Only api.intigriti.com is ever contacted (bugcrowd.Client, hackerone.Client: their own host): the base URL is fixed, every
 request URL is checked, and redirects are refused (they would also carry the Authorization header
 elsewhere). The token is held in memory only and never appears in errors: messages carry the method, path and status, never headers.
 """
@@ -56,7 +56,8 @@ def _urllib_transport(method, url, headers):
 
 
 class Client(object):
-    platform, host, base, scheme = "Intigriti", API_HOST, BASE_URL, "Bearer "   # what bugcrowd.Client replaces
+    platform, host, base, scheme = "Intigriti", API_HOST, BASE_URL, "Bearer "   # what the other platforms' clients replace
+    interval = MIN_INTERVAL
 
     def __init__(self, token, transport=None, sleep=time.sleep, clock=time.monotonic, log=None):
         if not token:
@@ -81,7 +82,7 @@ class Client(object):
 
     def _throttle(self):
         if self._last is not None:
-            wait = MIN_INTERVAL - (self._clock() - self._last)
+            wait = self.interval - (self._clock() - self._last)
             if wait > 0:
                 self._sleep(wait)
         self._last = self._clock()

@@ -10,6 +10,7 @@ workspace/
   secrets/                       SOPS-encrypted user secrets (never mounted into any container)
     intigriti.enc.yaml             INTIGRITI_TOKEN, INTIGRITI_USERNAME
     bugcrowd.enc.yaml              BUGCROWD_TOKEN, BUGCROWD_USERNAME (§2.5)
+    hackerone.enc.yaml             HACKERONE_TOKEN, HACKERONE_USERNAME (§2.6)
   bounty/                        mounted into kali-bounty at /bounty (and nothing else is)
     config/
       ranking.json                 ranking weights (§4); a default is written on first run
@@ -162,7 +163,7 @@ scope`), or the quote is gone from the texts and the scope/rules version differs
 review approval stays applied (scope.out still wins in the guard) and shows in `program scope`,
 `program show` (`scope_additions[].review`) and the app. Approved entries are added to `scope.in` by
 `guard_policy.in_entries` for the guard (§3.1), recon (§10.1) and bounty-map/bounty-exposures (§10.2).
-`{Username}` in templates is replaced with `INTIGRITI_USERNAME` at `program use` time (Bugcrowd programs: §2.5).
+`{Username}` in templates is replaced with `INTIGRITI_USERNAME` at `program use` time (Bugcrowd and HackerOne programs: §2.5).
 
 ## 2.3 Exceptions inside a path exclusion (BE-53)
 User decision 2026-12-27: some programs exclude a path but say in its note that part of it is in scope
@@ -238,13 +239,28 @@ Writes `programs/bugcrowd-<slug>/program.json`, the §2 shape with `platform: "b
   number written as a word only lowers the default 2 req/s); not found = null / `unknown`, so 2 req/s. `ai_use` is `unknown`.
   `text` is the whole page (exclusions' notes are in `scope.out`): `program page` shows it, there is no `page.json`, and `--save`/`--load` are refused (64).
 - `notes` (printed and in `--json`, not stored): the sentence behind each rule; `CHECK, …` for a line that may be a
-  header, tool or AI rule, an attached file (the API names it, only the site has it), an exclusion the guard can't block, a short link
-  (only the link opens, not the site behind it), and a profile the guard would refuse (saved, so its hosts can be approved, §2.2).
+  header, tool or AI rule, an attached file (the API names it, only the site has it), an exclusion the guard can't block, an in-scope
+  address it can't read (`api-*.x.com`), a short link (only the link opens, not the site behind it), and a profile the guard would refuse (saved, so its hosts can be approved, §2.2).
 - `--json`: `{handle, name, enforced, scope_in, scope_out, notes}`. Exit 0; 2 token; 3 API; 64 not a Bugcrowd link, not in
   your list, scope not shown to you, or not open. A paused program isn't loaded; one you had gets `status: "suspended"`.
 
 `program use` on it needs `BUGCROWD_USERNAME` (else 2) and refuses a status other than `open` (64). The guard still receives
 the name as `INTIGRITI_USERNAME`. Going back to another program needs `INTIGRITI_USERNAME`, so neither platform gets the other's name.
+
+## 2.6 HackerOne programs you load (BE-70, ADR 014)
+The same command and dialog with a `https://hackerone.com/<handle>` link, run through `exec hackerone --`. It reads
+`https://api.hackerone.com/v1/hackers/programs/<handle>` (Basic, your username and API token; without them it answers 401 for
+public programs too), `structured_scopes` (100 a page by `filter[id__gt]`, until a page is empty), `scope_exclusions`,
+`bounty_table` and the 10 newest `updates`, one request every 1.25 s (its limit: 50 scope pages a minute), so a program with
+thousands of assets takes minutes. Writes `programs/hackerone-<slug>/program.json` with `platform: "hackerone"`; the rest is §2.5, except:
+- `scope`: `asset_type` decides first. Only `URL`, `WILDCARD`, `API`, `CIDR` and `IP_ADDRESS` can become an address in scope;
+  apps, source code and every other type open nothing. An address listed as another type is in a `CHECK` note and in the page's text,
+  so it can be approved as a suggested host (§2.2). `eligible_for_submission: false` = out of scope, where every type that names a
+  host blocks it, and a row with several addresses becomes one entry each. "No bounty." and a severity cap go before the asset's note.
+- `rules`: read from the policy, introduction, test account text, exclusions and assets' notes, not from updates. `safe_harbour` is
+  true with the gold standard, else unknown. `bounty` is the table's lowest and highest amount, in the program's currency.
+- `CHECK` also for attached files and for open scope (it takes reports on assets it doesn't list; the guard opens only listed ones).
+- Not open = `submission_state` other than `open`. A scope list that can't be read in full saves nothing.
 
 ## 3. Scope guard
 
@@ -551,7 +567,7 @@ looked up once per guard start via a `recon-source` and logged on every line.
 | `program scope [suggestions\|approve\|reject] [HOST] [--handle H] [--json]` | §2.2; approve/reject human only | 0, 64 |
 | `program scope except\|unexcept URL [--handle H]` | §2.3; human only | 0, 64 |
 | `program page [H] [--save] [--json]` | §2.4: everything saved about the program's page; `--save` stores stdin, human only | 0, 64 |
-| `program load LINK [--json]` | §2.5: load or update one Bugcrowd program; human only | 0, 2, 3, 64 |
+| `program load LINK [--json]` | §2.5, §2.6: load or update one Bugcrowd or HackerOne program; human only | 0, 2, 3, 64 |
 | `program show [H] [--json]` | profile, scope, rules, legal basis, application, recon/findings/time summary; H defaults to the guard's active program | 0, 64 |
 | `guard start` / `guard stop [--purge]` | start `kali-bounty` (stops `kali-lab`) / remove it (`--purge` also the guard volume) | 0, 5 Docker not running |
 | `guard status [--json]` | `guard.json` via docker exec | 0, 5 |
@@ -628,6 +644,7 @@ starts with a line saying so. Review evidence before submitting.
 |---|---|---|
 | `workspace/secrets/intigriti.enc.yaml` | `INTIGRITI_TOKEN`, `INTIGRITI_USERNAME` | `host/bounty` via `sops exec-env` |
 | `workspace/secrets/bugcrowd.enc.yaml` | `BUGCROWD_TOKEN` (`Token <id>:<secret>`), `BUGCROWD_USERNAME` | the same, for §2.5 |
+| `workspace/secrets/hackerone.enc.yaml` | `HACKERONE_TOKEN`, `HACKERONE_USERNAME` | the same, for §2.6 |
 | `secrets/*.enc.yaml` (repo) | project secrets (CI, signing); none yet | CI, release |
 
 `.sops.yaml` rules cover both paths. Nothing decrypted is written to disk. The required request
@@ -945,14 +962,15 @@ so behaviour is unchanged). `needs-join` details are re-checked when their last 
 than **24 h** (was 7 days).
 
 ### 11.3 Manual targets in the app (BE-23)
-`bounty_use`, `bounty_guard_status` and the handle check accept `^(intigriti|manual|bugcrowd)-[a-z0-9-]{1,100}$`.
+`bounty_use`, `bounty_guard_status` and the handle check accept `^(intigriti|manual|bugcrowd|hackerone)-[a-z0-9-]{1,100}$`.
 `bounty_manual_list()` → `[{handle, name, scope_in: int, scope_out: int, authorized_by, expires, url, status, synced_at,
-max_usd}]` from `programs/manual-*/program.json` and `programs/bugcrowd-*/program.json`.
-`bounty_program_load(link)` → the §2.5 `--json` object (BE-66); `n` opens its dialog, filled in when a Bugcrowd row is
+max_usd}]` from `programs/manual-*/program.json`, `programs/bugcrowd-*/program.json` and `programs/hackerone-*/program.json`
+(`max_usd` only for amounts in USD).
+`bounty_program_load(link)` → the §2.5 `--json` object (BE-66); `n` opens its dialog, filled in when a loaded program's row is
 selected. `bounty_manual_add({name, scopeIn, scopeOut, rate, authorizedBy, note, expires, header, replace})` → the §2.1 `--json`
 object (BE-68): the dialog's other choice, picked when a manual target is selected. A name that is taken comes back as an
-error; the form then offers "Replace target", until anything in it changes. Loaded programs are a **Bugcrowd** section above the manual targets. `open_program` also takes
-`https://bugcrowd.com/engagements/…`. UI (FE-7): a compact **Manual targets** section under the
+error; the form then offers "Replace target", until anything in it changes. Loaded programs are a **Bugcrowd** and a **HackerOne** section above the manual targets. `open_program` also takes
+`https://bugcrowd.com/engagements/…` and `https://hackerone.com/<handle>`. UI (FE-7): a compact **Manual targets** section under the
 ranked table (only when any exist) with the same `u`/`b`/`g` keys; no ranking factors shown.
 
 ## 12. Work surface: native terminal and Claude copilot (BE-24, BE-7, FE-8)

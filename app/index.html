@@ -443,14 +443,14 @@
           <h3 id="ld-title">Add a program</h3>
           <fieldset class="ac-kind" id="ld-kind">
             <legend>Where it comes from</legend>
-            <label><input type="radio" name="ld-kind" value="bugcrowd" checked /> Bugcrowd, by its link</label>
+            <label><input type="radio" name="ld-kind" value="link" checked /> Bugcrowd or HackerOne, by its link</label>
             <label><input type="radio" name="ld-kind" value="manual" /> Somewhere else, with written permission</label>
           </fieldset>
-          <div class="ld-part" id="ld-bugcrowd">
-            <p class="ac-paste-lead">Reads its scope, rules and page through Bugcrowd's API. Lab Tool doesn't refresh it by itself: load it again before you start testing.</p>
+          <div class="ld-part" id="ld-by-link">
+            <p class="ac-paste-lead">Reads its scope, rules and page through the platform's API. Lab Tool doesn't refresh it by itself: load it again before you start testing.</p>
             <label class="ac-field">
               <span>Program link</span>
-              <input id="ld-link" type="text" maxlength="500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="https://bugcrowd.com/engagements/…" aria-describedby="ld-state" />
+              <input id="ld-link" type="text" maxlength="500" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="https://bugcrowd.com/engagements/… or https://hackerone.com/…" aria-describedby="ld-state" />
             </label>
           </div>
           <div class="ld-part ld-grid" id="ld-manual" hidden>
@@ -500,7 +500,7 @@
       <div class="ac-paste pp" id="pp" hidden>
         <form class="ac-paste-card" id="pp-form" role="dialog" aria-modal="true" aria-labelledby="pp-title" autocomplete="off">
           <h3 id="pp-title"></h3>
-          <p class="ac-paste-lead" id="pp-api" hidden>Bugcrowd's API gives the whole page, so there's nothing to paste. To update it, load the program again with <kbd>n</kbd>.</p>
+          <p class="ac-paste-lead" id="pp-api" hidden>The platform's API gives the whole page, so there's nothing to paste. To update it, load the program again with <kbd>n</kbd>.</p>
           <p class="ac-paste-lead" id="pp-lead">Intigriti's API leaves out the exclusions, known issues, FAQ and activity. <span id="pp-how">Copy</span> the whole page on Intigriti (<kbd>⌘A</kbd> <kbd>⌘C</kbd>) and paste it here, so Claude can read it.</p>
           <label class="ac-field">
             <span>Page text</span>
@@ -535,13 +535,13 @@
             <dl>
               <dt>Programs</dt><dd></dd>
               <dt><kbd>r</kbd></dt><dd>Refresh from Intigriti</dd>
-              <dt><kbd>n</kbd></dt><dd>Add a program: a Bugcrowd one by its link (or load the selected one again), or a target you have written permission for</dd>
+              <dt><kbd>n</kbd></dt><dd>Add a program: one from Bugcrowd or HackerOne by its link (or load the selected one again), or a target you have written permission for</dd>
               <dt><kbd>c</kbd></dt><dd>Changes since the last sync</dd>
               <dt><kbd>x</kbd></dt><dd>Show or hide excluded programs</dd>
               <dt><kbd>J</kbd></dt><dd>Join programs last or mixed in</dd>
               <dt><kbd>a</kbd></dt><dd>Application: none, applied, accepted, rejected</dd>
               <dt><kbd>f</kbd></dt><dd>Findings for the selected program, with hours and €/h</dd>
-              <dt><kbd>p</kbd></dt><dd>Program page: paste the text Intigriti's API leaves out, for Claude to read; on Bugcrowd it's already there</dd>
+              <dt><kbd>p</kbd></dt><dd>Program page: paste the text Intigriti's API leaves out, for Claude to read; on Bugcrowd and HackerOne it's already there</dd>
               <dt><kbd>T</kbd></dt><dd>Start a timer for the active program, or stop it</dd>
               <dt><kbd>w</kbd></dt><dd>Workflow guide; <kbd>w</kbd> or <kbd>Esc</kbd> comes back</dd>
             </dl>

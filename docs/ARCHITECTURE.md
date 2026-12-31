@@ -58,7 +58,7 @@ bounty mode, plus the parts the modes share. Exact formats, exit codes and comma
 
 - `host/bounty` syncs from the **Intigriti Researcher API** (ADR 009) with the token from
   `workspace/secrets/intigriti.enc.yaml`, read via `scripts/secrets.sh exec intigriti --`. `program load` reads one
-  program at a time from **Bugcrowd's Hacker API** when the user asks (ADR 014, `exec bugcrowd --`).
+  program at a time from **Bugcrowd's or HackerOne's Hacker API** when the user asks (ADR 014, `exec bugcrowd --`, `exec hackerone --`).
 - `programs sync` is incremental: list + new activities, then detail only for programs that are new,
   changed, stale or never fetched (`--full` re-fetches all), ≤ 1 request/s. It writes a normalised
   `program.json` per program (CONTRACTS §2), and `raw/` + `snapshots/` only when something changed.
@@ -185,7 +185,7 @@ Evidence leaves the volume with `host/bounty flows export <handle> <dir>`.
 
 ## 5. Non-goals (for now)
 
-- Other platforms (HackerOne, Bugcrowd, YesWeHack) and the Lithuanian programs: parked. The profile
+- Syncing or ranking other platforms (Bugcrowd and HackerOne programs load one at a time, ADR 014), YesWeHack and the Lithuanian programs: parked. The profile
   format is platform-neutral so importers can be added.
 - Auto-submitting reports, or automatic replays and scans. The human decides and submits.
 - Non-HTTP testing (nmap, raw TCP) from `kali-bounty`.
