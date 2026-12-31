@@ -216,6 +216,32 @@ class Bugcrowd(unittest.TestCase):
         self.assertEqual(bugcrowd.rules_from("Please limit automated scanning to 1qps.")[0]["rate_limit_rps"], 1)
         self.assertEqual(bugcrowd.rules_from("Our AI chatbot answers questions about anvils.")[1], [])
 
+    def test_rules_under_a_heading(self):
+        for text, want in (("## Disqualifiers\n\n* Automated scanning, spam or automated attacks", "forbidden"),
+                           ("## Prohibited\n### Tools\n- Automated anvil testing", "forbidden"),
+                           ("**Prohibited**\n- Automated anvil testing", "forbidden"),
+                           ("**Prohibited**\n- Spam\n### Tools\nAutomated testing is welcome", "unknown"),
+                           ("Please do not use:\n- vulnerability scanners", "forbidden"),
+                           ("## Disqualifiers\n* Scanner output without a proof", "unknown"),
+                           ("## Disqualifiers\n* Spam\n## Tools\nAutomated testing is welcome", "unknown"),
+                           ("Never bring:\n- spam\n\nAutomated testing is welcome", "unknown")):
+            found, notes = bugcrowd.rules_from(text)
+            self.assertEqual(found["automation"], want, text)
+            self.assertEqual(any("listed under" in n for n in notes), want == "forbidden", text)
+        self.assertIn('no automated tools, listed under "Disqualifiers": Automated scanning', bugcrowd.rules_from("# Disqualifiers\nAutomated scanning")[1][0])
+
+    def test_rules_about_test_accounts(self):
+        for line in ("Accounts you create must have Bugcrowd in the email address.", "Sign up with your @wearehackerone.com alias only."):
+            self.assertEqual([n[:35] for n in bugcrowd.rules_from(line)[1]], ["CHECK, maybe a rule about test acco"], line)
+        self.assertEqual(bugcrowd.rules_from("Bugcrowd pays into your account.")[1], [])
+
+    def test_says_what_the_guard_opens_against_the_page(self):
+        with mock.patch.dict(BRIEF, additional_information="### Out of scope\n- stats.acme.test, blog.acme.test\n- app.acme.test/old/*"):
+            out = self.load()
+        self.assertIn("the page names these under an out-of-scope heading, but the guard opens them: "
+                      "app.acme.test/old (through *.acme.test), stats.acme.test (through *.acme.test)\n", out)
+        self.assertNotIn("out-of-scope heading", self.load())
+
     def test_token_errors_never_show_it(self):
         with mock.patch.dict(os.environ, {"BUGCROWD_TOKEN": "Token id:secret"}):
             self.assertEqual(cli._scrub("bad Token id:secret, id:secret"), "bad Token ***, ***")

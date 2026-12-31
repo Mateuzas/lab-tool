@@ -128,8 +128,11 @@ scope, an IP literal or already decided is never suggested):
   `source` = `scope: <entry value>` or `rules`; `off_pattern: true` = named in a wildcard entry's note,
   which doesn't cover it, so it may only be a link, BE-61). Not suggested: the platforms' and reference domains
   (`NON_TARGETS` in bounty/scope.py: intigriti, hackerone, bugcrowd, yeswehack, example.*, owasp,
-  mitre, first, nist), email domains (`@host`), file names (`app.js`), an in-scope
-  app's own name (`com.example.app`). `entry` is `url` (the named
+  mitre, first, nist), sites a text links to for reading or downloading (`REFERENCES`: app stores, code hosts, vendor docs; unless the
+  scope names their domain), email domains (`@host`), file names (`app.js`, `setup.msi`), an in-scope
+  app's own name (`com.example.app`, `Acme.app`; a `https://acme.app` link still counts), and a host the text names under an
+  "out of scope" heading, whatever else points to it (a path there rules out only that mention). `link: true` = a link to a page on
+  a domain the scope doesn't name (BE-73). `entry` is `url` (the named
   path/port, e.g. `search-bff.x.com/api/*`) or `domain`; a mention of the whole host beats one with a
   path (BE-51). Listing and deciding read the text fresh; the stored copy is for `rank`.
 - **redirect**: an allowed in-scope target answered 301/302/303/307/308 with a `Location` on another
@@ -147,7 +150,7 @@ part of a host name) equal to one of its labels left of the registrable domain (
 "the backend is provided through Clerk") as `quote`/`source` plus `vendor: "<word>"`; your refused
 same-org request to such a host is a **call** suggestion even without XHR/Referer. Order (CLI and
 app): redirect evidence, then quoted (text or vendor), then call, then js (config scripts, then the
-ones with an `excerpt`); alphabetical within each.
+ones with an `excerpt`), then `link`; alphabetical within each.
 `host/bounty program scope [suggestions] [--handle H] [--json]` →
 `{handle, suggestions: [{host, entry, quote, source, evidence}], approved: [... , review], rejected: [...]}`.
 `program scope approve|reject HOST [--handle H]`: **human only**, refused (exit 64) when `CLAUDECODE=1`
@@ -236,10 +239,11 @@ Writes `programs/bugcrowd-<slug>/program.json`, the §2 shape with `platform: "b
   in-scope target Bugcrowd lists as an Android or iOS app is never an address, whatever its text looks like (BE-69).
 - `rules`: `request_header`, `user_agent`, `rate_limit_rps` (the lowest one named) and `automation: "forbidden"` come from
   sentences of the brief and of the targets' and exclusions' own notes, not from announcements ("less than N" = N - 1; a
-  number written as a word only lowers the default 2 req/s); not found = null / `unknown`, so 2 req/s. `ai_use` is `unknown`.
+  number written as a word only lowers the default 2 req/s). A tool rule listed under a heading like "Disqualifiers" or
+  "Prohibited" counts as a ban; one about reports or scanner output doesn't (BE-73). Not found = null / `unknown`, so 2 req/s. `ai_use` is `unknown`.
   `text` is the whole page (exclusions' notes are in `scope.out`): `program page` shows it, there is no `page.json`, and `--save`/`--load` are refused (64).
 - `notes` (printed and in `--json`, not stored): the sentence behind each rule; `CHECK, …` for a line that may be a
-  header, tool or AI rule, an attached file (the API names it, only the site has it), an exclusion the guard can't block, an in-scope
+  header, tool, AI or test account rule, hosts and paths the page names under an "out of scope" heading that the guard opens all the same (with the wildcard that opens them), an attached file (the API names it, only the site has it), an exclusion the guard can't block, an in-scope
   address it can't read (`api-*.x.com`), a short link (only the link opens, not the site behind it), and a profile the guard would refuse (saved, so its hosts can be approved, §2.2).
 - `--json`: `{handle, name, enforced, scope_in, scope_out, notes}`. Exit 0; 2 token; 3 API; 64 not a Bugcrowd link, not in
   your list, scope not shown to you, or not open. A paused program isn't loaded; one you had gets `status: "suspended"`.

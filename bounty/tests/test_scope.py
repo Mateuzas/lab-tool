@@ -96,6 +96,33 @@ class Suggestions(unittest.TestCase):
         self.assertTrue(s["off_pattern"])   # BE-61: named in that entry's note, but *.shop.x.com doesn't cover it
         self.assertEqual(got["login.x.com"]["entry"], {"type": "domain", "value": "login.x.com"})
 
+    def test_app_names_and_reading_links_are_no_gaps(self):
+        p = prof([{"type": "wildcard", "value": "*.acme.test"}, {"type": "other", "value": "Anvil.app"},
+                  {"type": "other", "value": "com.acme.forge (desktop)"}, {"type": "other", "value": "forge.app"}],
+                 text="Get Anvil.app, com.acme.forge or anvil.msi.\nThe forge runs on https://forge.app/ too.\n"
+                      "See https://github.com/acme/anvil, https://apps.apple.com/app/id1 and https://news.smith.test/2026/anvils.\n"
+                      "Pay at till.smith-pay.test.")
+        self.assertEqual([s["host"] for s in sorted(scope.from_text(p), key=scope.rank)],
+                         ["forge.app", "till.smith-pay.test", "news.smith.test"])   # a page elsewhere comes last
+        p["scope"]["in"].append({"type": "url", "value": "https://github.com/acme"})   # its own domain is no reading link
+        p["rules"]["text"] = "Our gists are on gist.github.com."
+        self.assertEqual([s["host"] for s in scope.from_text(p)], ["gist.github.com"])
+
+    def test_hosts_under_an_out_of_scope_heading(self):
+        text = ("## Anvils\nThe forge is forge.smith.test.\n### Out of scope\n- `stats.smith.test`, stats.acme.test\n"
+                "- mail.smith.test/cal/\n#### Partners\n- till.smith.test\n## More\nmail.smith.test and stats.smith.test are ours.\n"
+                "**Out of scope:**\n\n* blog.smith.test\n\nAsk at desk.smith.test.")
+        p = prof([{"type": "wildcard", "value": "*.acme.test"}], text=text)
+        self.assertEqual(sorted(s["host"] for s in scope.from_text(p)), ["desk.smith.test", "forge.smith.test", "mail.smith.test"])
+        self.assertEqual(scope.named_out(p), {("stats.smith.test", ""), ("stats.acme.test", ""), ("mail.smith.test", "/cal"),
+                                              ("till.smith.test", ""), ("blog.smith.test", "")})
+        p["scope"]["in"] = [{"type": "domain", "value": "acme.test"}]   # nothing else may bring one back
+        self.write(p)
+        rec = {"decision": "allowed", "category": "target", "status": 302, "url": "https://acme.test/", "host": "acme.test"}
+        d = scope.suggestions(self.ws, "test-acme", records=[dict(rec, location="https://stats.acme.test/"),
+                                                             dict(rec, location="https://www.acme.test/")])["suggestions"]
+        self.assertEqual(sorted(s["host"] for s in d if s.get("evidence")), ["www.acme.test"])
+
     def test_whole_host_mention_beats_a_path_and_applies_without_a_sync(self):
         p = prof([{"type": "other", "value": "Web app", "description":
                    "Keys: https://www.x.com/dashboard/keys. Everything on `https://www.x.com`: see www.x.com/docs. API: api.x.com/v1."}])
