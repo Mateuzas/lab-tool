@@ -482,6 +482,19 @@ class FromFlowsHelper(unittest.TestCase):
         with self.reading():
             return self.h.session_from_flows("test-acme", who, ident, 24.0)
 
+    def test_the_source_is_kept_for_status(self):
+        """BE-76: where and when the session came from, never a value; a pasted one has none."""
+        def run(fn, stdin="", **kw):
+            with self.reading(), mock.patch("sys.stdin", io.StringIO(stdin)), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                fn(mock.Mock(handle="test-acme", who="a", since=24.0, **kw))
+            return json.loads(out.getvalue())
+        src = run(self.h.cmd_session_set, '{"identify": "alice@acme.test"}', from_flows=True)["from"]
+        st = run(self.h.cmd_status)
+        self.assertEqual((st["a"]["from"], src["url"]), (src, "https://app.acme.test/me?token=***"))
+        self.assertNotIn("c" * 20, json.dumps(st))
+        run(self.h.cmd_session_set, json.dumps({"headers": "Cookie: sid=" + "a" * 20}), from_flows=False)
+        self.assertIsNone(run(self.h.cmd_status)["a"]["from"])
+
     def test_js_flows_takes_only_script_urls_from_pages(self):
         """BE-64: any actor's page names its scripts; its text, a token and a host outside the scope stay in the store."""
         h, stage = self.h, os.path.join(self.dir, "stage")
@@ -759,7 +772,7 @@ class MacSide(unittest.TestCase):
 
         def fake(args, check=False, capture=True, env=None, input_text=None):
             calls.append((args, input_text))
-            return 0, json.dumps({"names": ["Cookie"], "markers": 1, "from": {"ts": "t", "method": "GET", "url": "https://a/me"}}), ""
+            return 0, json.dumps({"names": ["Cookie"], "markers": 1, "from": {"ts": "2026-12-19T10:00:00.000Z", "method": "GET", "url": "https://a/me"}}), ""
         r, p = self._active()
         with r, p, mock.patch.object(ac.guard, "_docker", side_effect=fake):
             out = io.StringIO()
@@ -770,6 +783,23 @@ class MacSide(unittest.TestCase):
         self.assertNotIn("alice@a.test", " ".join(args))
         self.assertEqual(json.loads(stdin), {"identify": "alice@a.test", "markers": []})
         self.assertIn("from GET https://a/me", out.getvalue())
+
+    def test_an_old_login_says_so(self):
+        """BE-76: saved now, but from a request of before a newer login: the age and a question; in `ac status` too."""
+        now = ac.datetime.datetime.now(ac.datetime.timezone.utc)
+        r, p = self._active()
+        for minutes, asked in ((0, False), (32, True)):
+            src = {"ts": (now - ac.datetime.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S.000Z"), "method": "GET", "url": "https://login.acme.test/me"}
+            with r, p, mock.patch.object(ac.guard, "_docker", return_value=(0, json.dumps({"names": ["Cookie"], "from": src}), "")):
+                out = io.StringIO()
+                ac.session(self.ws, "b", from_flows=True, identify="bob@acme.test", out=out)
+            self.assertIn("at %s, %d min ago)" % (src["ts"], minutes), out.getvalue())
+            self.assertEqual("Logged in again since? Open a page that shows bob@acme.test" in out.getvalue(), asked)
+        st = {"b": {"names": ["Cookie"], "markers": 0, "set_at": "2026-12-19T10:32:00.000Z", "from": dict(src, ts="2026-12-19T10:00:00.000Z")}}
+        with r, p, mock.patch.object(ac.guard, "_docker", return_value=(0, json.dumps(st), "")):
+            out = io.StringIO()
+            ac.status(self.ws, out=out)
+        self.assertIn("set 2026-12-19T10:32:00.000Z, taken from login.acme.test 2026-12-19T10:00:00.000Z)", out.getvalue())
 
     def test_from_flows_needs_identify(self):
         for kw in ({"from_flows": True}, {"identify": "x@y.z"}):

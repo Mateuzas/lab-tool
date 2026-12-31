@@ -955,6 +955,7 @@ tr.join .total .tbar {
 .lh-map-line[data-kind="confirm"] { border-left: 3px solid var(--wait); background: color-mix(in srgb, var(--wait) 8%, var(--field)); }
 .lh-map-line[data-kind="ok"] { color: var(--ink-soft); border-left: 3px solid var(--go); background: var(--field); }
 #ac-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#ac-line[data-kind="confirm"] { white-space: normal; }
 
 .ac-table { table-layout: fixed; }
 .ac-table .ac-method { width: 72px; font: 700 0.88em var(--mono); color: var(--ink-soft); }

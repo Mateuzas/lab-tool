@@ -164,7 +164,7 @@ def cmd_session_set(a):
             headers = ac.parse_session(data.get("headers") or "")
     except (ValueError, AttributeError, ac.SessionError) as e:
         raise Usage(str(e))
-    save_session(a.handle, a.who, {"headers": headers, "markers": markers, "identify": ident, "subs": subs})
+    save_session(a.handle, a.who, {"headers": headers, "markers": markers, "identify": ident, "subs": subs, "from": source})
     out = {"who": a.who, "names": [n for n, _ in headers], "markers": len(markers)}
     if source:
         out["from"] = source
@@ -247,7 +247,7 @@ def cmd_status(a):
     for who in ("a", "b"):
         s = load_session(a.handle, who)
         out[who] = None if not s else {"names": [n for n, _ in s["headers"]], "markers": len(s.get("markers") or []),
-                                       "set_at": s.get("set_at")}
+                                       "set_at": s.get("set_at"), "from": s.get("from")}
     keys = {who: load_session(a.handle, who + ".key") for who in ("a", "b")}
     out["keys"] = {who: k and {n: k[n] for n in ("name", "hosts", "set_at")} for who, k in keys.items()}
     print(json.dumps(out))

@@ -14,14 +14,16 @@ Everything runs for the guard's active program. Session values travel only on st
 `docker exec -i`), are kept in the container's tmpfs and are never printed or written to disk.
 """
 
+import datetime
 import getpass
 import json
 import os
 import subprocess
 import sys
+import urllib.parse
 
 from bounty import guard, recon, shell
-from bounty.util import BountyError
+from bounty.util import BountyError, parse_time
 
 HELPER = "bounty-ac"
 
@@ -72,13 +74,17 @@ def session(ws, who, markers=None, clear=False, stdin=None, out=sys.stdout, from
         out.write(json.dumps(dict(res, handle=handle)) + "\n")
         return 0
     src = res.get("from")
+    age = src and int((datetime.datetime.now(datetime.timezone.utc) - parse_time(src["ts"])).total_seconds() // 60)
     out.write("account %s set for %s: %s%s%s\n" % (
         who.upper(), handle, ", ".join(res.get("names") or []),
         (", %d marker(s)" % res["markers"]) if res.get("markers") else "",
-        (" (from %s %s at %s)" % (src.get("method"), src.get("url"), src.get("ts"))) if src else ""))
+        (" (from %s %s at %s, %d min ago)" % (src.get("method"), src.get("url"), src["ts"], age)) if src else ""))
+    if src and age >= OLD_MIN:
+        out.write("Logged in again since? Open a page that shows %s, then run this again.\n" % identify.strip())
     return 0
 
 
+OLD_MIN = 2   # a source this old may be from before a newer login (BE-76; the app: OLD_LOGIN)
 BASIC = "Authorization: Basic"   # an ID and a secret instead of one key (BE-67)
 
 
@@ -120,8 +126,10 @@ def status(ws, as_json=False, out=sys.stdout):
         return 0
     for who in ("a", "b"):
         s = st.get(who)
-        out.write("account %s: %s\n" % (who.upper(), "not set" if not s else "%s (%d marker(s), set %s)%s" % (
+        src = s and s.get("from")
+        out.write("account %s: %s\n" % (who.upper(), "not set" if not s else "%s (%d marker(s), set %s%s)%s" % (
             ", ".join(s["names"]), s["markers"], s["set_at"],
+            ", taken from %s %s" % (urllib.parse.urlsplit(src["url"]).netloc, src["ts"]) if src else "",
             "  expired? replays as %s get 401 or a login page: set it again" % who.upper() if s.get("expired") else "")))
         k = (st.get("keys") or {}).get(who)
         if k:

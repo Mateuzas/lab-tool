@@ -862,6 +862,9 @@ pub struct AcSession {
     pub markers: u32,
     #[serde(default)]
     pub set_at: Option<String>,
+    /// The request it came from, when it wasn't pasted (BE-76).
+    #[serde(default)]
+    pub from: Option<AcSource>,
     /// B's newest replay since it was set came back 401 or as a login redirect (BE-37).
     #[serde(default)]
     pub expired: bool,
@@ -1729,7 +1732,8 @@ mod tests {
             assert!(ac_identify_arg(bad).is_err(), "{bad:?}");
         }
         let st: AcStatus = serde_json::from_str(r#"{"handle":"h","a":{"names":["Cookie"],"markers":1,"set_at":"t"},
-            "b":{"names":["Cookie"],"markers":0,"set_at":"t","expired":true}}"#).unwrap();
+            "b":{"names":["Cookie"],"markers":0,"set_at":"t","expired":true,"from":{"ts":"t0","method":"GET","url":"https://x.test/me"}}}"#).unwrap();
+        assert!(st.a.as_ref().unwrap().from.is_none() && st.b.as_ref().unwrap().from.as_ref().unwrap().ts.as_deref() == Some("t0"));
         assert!(!st.a.unwrap().expired && st.b.unwrap().expired);
         let f: AcSetFromFlows = serde_json::from_str(r#"{"who":"a","names":["Cookie"],"markers":1,"handle":"h",
             "from":{"ts":"2026-12-19T10:00:00Z","method":"GET","url":"https://x.test/me"}}"#).unwrap();
