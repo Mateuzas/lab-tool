@@ -1147,9 +1147,10 @@ reopens the dialog with the CLI's message. `1`/`2` open a paste dialog for A/B (
 save or cancel); `c` clears a session after a confirm (`1`/`2` picks which when both are set;
 not Shift-`1`, which is `!` on most layouts), and the account's API key with it. `x`, then `1`/`2`, opens the
 API key dialog (also "Set an API key" in the paste dialog): how the API signs in (a key in its own header, a
-Bearer key, an ID and a secret), the key or ID and secret (hidden as typed, cleared on save, cancel or a change
-of kind), exact hosts, header (fixed for the last two); the chip then says "key for <hosts>" or "ID and secret
-for <hosts>". Candidates (last 24 h): `j/k`
+Bearer key, an ID and a secret), the key or secret (hidden as typed) and the ID (readable, so a wrong paste
+shows), all cleared on save, cancel or a change of kind, exact hosts, header (fixed for the last two); the chip
+then says "API key" or "ID and secret", with "only" when there is no session, and "set <time> for <hosts>" (also
+in its tooltip). Candidates (last 24 h): `j/k`
 move, Space picks; a row whose method isn't safe shows "changes data" and needs `!` on it to be
 replayed (`--unsafe`); `Enter` replays the picked rows with a progress line. `Tab` switches to
 Results: CHECK (`likely-broken-access`) first, then `public`, then `none`, with "Confirm CHECK rows

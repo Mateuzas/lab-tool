@@ -937,7 +937,7 @@ tr.join .total .tbar {
 .ac-chip-body { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; text-align: left; }
 .ac-names { font: 0.9em var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ac-meta { font-size: 0.82em; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ac-chip[data-set="false"] .ac-meta { font-size: 0.92em; }
+.ac-chip[data-set="false"] .ac-meta:first-child { font-size: 0.92em; }
 .ac-chip kbd { flex: none; margin-left: auto; }
 
 .ac-bar { display: flex; align-items: center; gap: 12px; min-width: 0; }
