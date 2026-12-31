@@ -127,7 +127,8 @@ scope, an IP literal or already decided is never suggested):
   `source` = `scope: <entry value>` or `rules`; `off_pattern: true` = named in a wildcard entry's note,
   which doesn't cover it, so it may only be a link, BE-61). Not suggested: the platforms' and reference domains
   (`NON_TARGETS` in bounty/scope.py: intigriti, hackerone, bugcrowd, yeswehack, example.*, owasp,
-  mitre, first, nist), email domains (`@host`), file names (`app.js`). `entry` is `url` (the named
+  mitre, first, nist), email domains (`@host`), file names (`app.js`), an in-scope
+  app's own name (`com.example.app`). `entry` is `url` (the named
   path/port, e.g. `search-bff.x.com/api/*`) or `domain`; a mention of the whole host beats one with a
   path (BE-51). Listing and deciding read the text fresh; the stored copy is for `rank`.
 - **redirect**: an allowed in-scope target answered 301/302/303/307/308 with a `Location` on another
@@ -230,7 +231,8 @@ updates it, keeping `first_seen_at` and your `ai_use` tag. Nothing else refreshe
 Writes `programs/bugcrowd-<slug>/program.json`, the §2 shape with `platform: "bugcrowd"`:
 - `scope`: an entry is a `url`, `domain`, `wildcard` or `cidr` only when the guard's own parser accepts it (a trailing
   label such as `(Website)` is dropped, except in scope when it limits the host: "except /blog"). The rest stays as
-  `android`, `ios`, `source` or `other`, which open nothing; so does a page on an app store, code host or marketplace.
+  `android`, `ios`, `source` or `other`, which open nothing; so does a page on an app store, code host or marketplace. An
+  in-scope target Bugcrowd lists as an Android or iOS app is never an address, whatever its text looks like (BE-69).
 - `rules`: `request_header`, `user_agent`, `rate_limit_rps` (the lowest one named) and `automation: "forbidden"` come from
   sentences of the brief and of the targets' and exclusions' own notes, not from announcements ("less than N" = N - 1; a
   number written as a word only lowers the default 2 req/s); not found = null / `unknown`, so 2 req/s. `ai_use` is `unknown`.
