@@ -389,10 +389,11 @@ class JsCmd(Base):
 
     def test_seeds(self):
         _p, policy = recon.load_profile(self.ws, "test-acme")
-        s = recon.js_seeds(policy, self.RECS)
+        token = dict(self.RECS[0], url="https://app.acme.test/static/js/t.js?token=[redacted]")   # as flow_records gives it: never requested
+        s = recon.js_seeds(policy, self.RECS + [dict(token, category="target", decision="allowed", status=200, method="GET")])
         self.assertEqual(s["scripts"], ["https://app.acme.test/static/js/main.js?v=1"])
         self.assertEqual(s["skipped"], ["https://community.acme.test/x.js"])
-        self.assertEqual(s["visited"], ["/api/v1/me", "/static/js/main.js", "/x.js"])
+        self.assertEqual(s["visited"], ["/api/v1/me", "/static/js/main.js", "/static/js/t.js", "/x.js"])
 
     def test_asset_seeds_follow_todays_scope(self):
         # BE-46: loaded as page assets, their host approved (path-limited) or not since

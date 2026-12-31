@@ -520,7 +520,7 @@ def js_seeds(policy, records):
         if target:
             visited.add(p.path or "/")
         if r.get("decision") == "allowed" and r.get("status") == 200 and r.get("method") == "GET" \
-                and p.path.lower().endswith((".js", ".mjs")):
+                and p.path.lower().endswith((".js", ".mjs")) and "[redacted]" not in url:   # as js-flows: no token in it
             if policy.url_readable(url):
                 scripts.append(url)
             elif target:

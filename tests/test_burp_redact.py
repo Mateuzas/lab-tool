@@ -57,6 +57,34 @@ class Scrub(unittest.TestCase):
         self.assertEqual(rc.scrub("dark mode", ["dark"]), "dark mode")
 
 
+class Links(unittest.TestCase):
+    """BE-74: signed and one-time values in addresses, and a hook address's key in the path."""
+    KEY = "xB3" * 8
+
+    def test_hidden(self):
+        for text in ("Location: https://app.acme.test/in?user=7&sig=%s&expires=9", "/in?signature=%s", "/in?authKey=%s", "/in?ticket=ST-1-%s",
+                     "/a.png?X-Amz-Credential=A&X-Amz-Signature=%s", '{"url": "/in?a=1\\u0026sig=%s"}', 'x = "/in?a=1\\u0026reset_token=%s"',
+                     '<a href="/in?a=1&amp;sig=%s">', "/go?next=%%2Fin%%3Fsig%%3D%s", '{"lines_url": "https://api.acme.test/integrations/%s/rooms/1/lines"}',
+                     'x "https:\\/\\/api.acme.test\\/integrations\\/%s\\/rooms"', "https://hooks.acme.test/services/T0AAAA1/B0AAAA2/%s",
+                     "/api/webhooks/123456789012345678/%s", "See https://acme.test/hooks/%s.", "/go?to=%%2Fintegrations%%2F%s%%2Frooms"):
+            for out in (rc.redact(text % self.KEY), rc.scrub(text % self.KEY)):
+                self.assertNotIn(self.KEY, out, text)
+                self.assertEqual(rc.redact(out), out)
+        self.assertEqual(ac_core.redact_url("https://acme.test/hooks/%s/x?id=7" % self.KEY), "https://acme.test/hooks/***/x?id=7")
+
+    def test_what_a_hunter_needs_stays(self):
+        for text in ("/x?page_token=abc123&nextPageToken=k9&ticket=4812&design=big", "/integrations/9f1c2d3e-0000-4000-8000-00000000000a/rooms",
+                     "/integrations/64b7f0c2a1d3e4f5a6b7c8d9/rooms", "/webhooks/123456789012345678/edit", "/integrations/google-calendar-settings-v2",
+                     "/integrations/getCustomerDataV2", "/integrations/assets/main.4f3a9b2c1d0e8f7a6b5c.js", "/users/" + self.KEY):
+            self.assertEqual(rc.redact(text), text)
+
+    def test_a_hostile_answer_is_quick(self):
+        t = time.monotonic()
+        for text in ("/hooks/" * 40000, "/hooks/" + "a1" * 100000, "/hooks" + "/a-1" * 50000, "&" + "a-" * 100000):
+            rc.redact(text)
+        self.assertLess(time.monotonic() - t, 5)
+
+
 class Redactor(unittest.TestCase):
     def test_headers(self):
         out = br.redact_plain("GET / HTTP/1.1\r\ncookie: a=b\r\nAuthorization: Bearer x\r\n"

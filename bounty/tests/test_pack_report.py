@@ -225,6 +225,12 @@ class Pack(unittest.TestCase):
                      '{"accessToken": "<redacted>", "auth": {"type": "none"}, "mfa": false}'):
             self.assertEqual(pack.credentials("GET / HTTP/1.1\n" + text), [], text)
 
+    def test_signed_links_are_credentials(self):
+        key = "xB3" * 8
+        self.assertEqual(pack.credentials("GET https://a.test/in?id=7&sig=%s" % key), ["sig"])
+        self.assertEqual(pack.credentials("POST https://a.test/integrations/%s/rooms" % key), ["key in a hook address"])
+        self.assertEqual(pack.credentials("GET https://a.test/in?sig=<redacted>&ticket=<yours> /integrations/<yours>/rooms"), [])
+
     def test_a_long_value_is_checked_quickly(self):
         start = time.monotonic()
         self.assertEqual(pack.credentials('{"session": "%s"}' % ("ab1." * 50000)), ["session"])

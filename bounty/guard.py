@@ -82,9 +82,19 @@ def read_state(cfg):
     if code != 0:
         return None
     try:
-        return json.loads(out)
+        st = json.loads(out)
     except ValueError:
         return None
+    if isinstance(st, dict) and st.get("last_refusals"):
+        st["last_refusals"] = [_masked(r) for r in st["last_refusals"]]
+    return st
+
+
+def _masked(rec):
+    """A flow record without the login tokens and signed values in its addresses: Claude reads these (BE-74)."""
+    _policy_module()   # puts container/share/bounty on the path
+    import redact_core
+    return dict(rec, **{k: redact_core.redact_plain(rec[k]) for k in ("url", "location", "referer") if isinstance(rec.get(k), str)})
 
 
 def run_args(cfg, ws):
@@ -176,7 +186,8 @@ def _flow_handle(cfg, handle):
 
 def flow_records(handle=None, tail=None):
     """(handle, records) of one program's flow log (CONTRACTS §5), read with docker exec, without
-    your browser's third-party traffic (§3.7: it stays in the raw log and `flows export`)."""
+    your browser's third-party traffic (§3.7) and with secrets in addresses masked: both stay in the raw
+    log and `flows export`."""
     cfg = _cfg()
     if not running(cfg["container"]):
         raise BountyError("guard", "%s is not running (host/bounty guard start)" % cfg["container"], 5)
@@ -194,7 +205,7 @@ def flow_records(handle=None, tail=None):
         except ValueError:
             continue
         if isinstance(r, dict) and r.get("category") != "third-party":
-            recs.append(r)
+            recs.append(_masked(r))
     return h, recs
 
 

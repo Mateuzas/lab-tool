@@ -56,6 +56,7 @@ import urllib.parse
 SHARE = os.environ.get("BOUNTY_SHARE", "/usr/local/share/bounty")
 sys.path.insert(0, SHARE)
 import guard_policy as gp  # noqa: E402
+import redact_core  # noqa: E402
 
 SNAPSHOT = "/dev/shm/bounty-guard/policy.json"
 FLOWS = "/var/lib/bounty-guard/flows"
@@ -204,7 +205,7 @@ class Refusals(object):
                 else:
                     continue
                 sys.stderr.write("bounty-guard: %s %s %s \u2014 %s (this is the guard, not the target)\n"
-                                 % (kind, _clean(rec.get("method"), 16), _clean(rec.get("url"), 300), _clean(why, 40)))
+                                 % (kind, _clean(rec.get("method"), 16), _clean(redact_core.redact_plain(str(rec.get("url"))), 300), _clean(why, 40)))
                 sys.stderr.flush()
 
     def summary(self):

@@ -181,6 +181,20 @@ class Flows(unittest.TestCase):
         self.assertEqual([r["category"] for r in json.loads(out.getvalue())], ["target", "asset"])
         self.assertIn('grep -vF \'"category": "third-party"\'', d.call_args[0][0][4])
 
+    def test_no_tokens_in_addresses(self):
+        """BE-74: the copilot may run `flows` and `guard status`."""
+        rec = {"url": "https://app.acme.test/cb?state=x&code=S3CRET&id=7", "location": "https://app.acme.test/in?sig=S3CRET",
+               "referer": "https://app.acme.test/?access_token=S3CRET", "category": "target", "reason": "out-of-scope"}
+        out = io.StringIO()
+        with mock.patch.object(guard, "running", return_value=True), mock.patch.object(guard, "_docker", return_value=(0, json.dumps(rec), "")):
+            guard.flows("intigriti-acme", out=out)
+            guard.flows("intigriti-acme", as_json=True, out=out)
+        with mock.patch.object(guard, "_docker", return_value=(0, json.dumps({"program": "x", "last_refusals": [rec]}), "")):
+            st = guard.read_state(guard._cfg())
+        self.assertNotIn("S3CRET", out.getvalue() + json.dumps(st))
+        self.assertEqual(st["last_refusals"][0]["url"], "https://app.acme.test/cb?state=x&code=[redacted]&id=7")
+        self.assertIn("[redacted]&id=7", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
