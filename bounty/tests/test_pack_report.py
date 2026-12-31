@@ -267,6 +267,36 @@ class Pack(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.dir, "submit")))
         self.assertEqual(self.run_pack()[0], 0)  # Intigriti's form has no such limit
 
+    def test_bugcrowd_and_hackerone_need_visible_proof(self):
+        os.remove(os.path.join(self.dir, "evidence", "screenshot-1.png"))
+        report = GOOD.replace("| `screenshot-1.png` | the invoice in the app |", "| `%s` | the invoice in the app |")
+        self.write("finding.md", report % "aaaaaaaa")
+        self.assertEqual(self.run_pack()[0], 0)
+        for platform in ("bugcrowd", "hackerone"):
+            code, out = self.run_pack("--platform", platform)
+            self.assertEqual(code, 1)
+            self.assertIn("no picture or video", out)
+            self.assertEqual(self.run_pack("--platform", platform, "--no-picture")[0], 0)
+        for name, code in (("page.pdf", 1), ("Recording.MOV", 0)):
+            self.write("finding.md", report % name)
+            self.write("evidence/" + name, "x")
+            self.assertEqual(self.run_pack("--platform", "bugcrowd")[0], code, name)
+            os.remove(os.path.join(self.dir, "evidence", name))
+
+    def test_scripts_are_checked_as_text(self):
+        for name, text, key in (
+                ("poc.py", 'TOKEN = os.environ["TOKEN"]\nh = {"Authorization": "Bearer " + TOKEN}\n', '" + TOKEN'),
+                ("poc.sh", 'curl -H "Authorization: Bearer $TOKEN" https://a.test\n', "$TOKEN")):
+            with self.subTest(name):
+                self.write("finding.md", GOOD.replace("| `screenshot-1.png`", "| `%s` `screenshot-1.png`" % name))
+                self.assertIn("no such file", self.run_pack()[1])
+                self.write("evidence/" + name, text)
+                self.assertEqual(self.run_pack()[0], 0)
+                self.assertTrue(os.path.exists(os.path.join(self.dir, "submit", name)))
+                self.write("evidence/" + name, text.replace(key, 'a8f3k29dk20f"'))
+                self.assertIn(name + ": readable credential in Authorization", self.run_pack()[1])
+                os.remove(os.path.join(self.dir, "evidence", name))
+
     def test_hackerone_gets_description_and_impact(self):
         self.write("finding.md", GOOD.replace("program: test-acme", "program: hackerone-acme"))
         code, out = self.run_pack()
