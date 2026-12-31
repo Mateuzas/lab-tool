@@ -421,22 +421,27 @@ export function setupAccess(opts: {
     c.dataset.expired = String(!!s?.expired);
     const body = el("span", "ac-chip-body");
     const k = status?.keys?.[who];
-    const key = k ? `${k.name === BASIC ? "ID and secret" : "key"} for ${k.hosts.join(", ")}` : "";
+    const key = k?.name === BASIC ? "ID and secret" : "API key";
+    // the time before the hosts: a long host list is cut off at the end of the line
+    const keySet = k ? `${hhmm(k.set_at) && `set ${hhmm(k.set_at)} `}for ${k.hosts.join(", ")}` : "";
     if (s) {
       const names = el("span", "ac-names", s.names.join(", ") || "headers");
       names.title = s.names.join(", ");
       body.append(names);
-      const meta = [who === "a" && s.markers ? `${s.markers} marker${s.markers === 1 ? "" : "s"}` : "", hhmm(s.set_at) && `set ${hhmm(s.set_at)}`, key]
+      const meta = [who === "a" && s.markers ? `${s.markers} marker${s.markers === 1 ? "" : "s"}` : "", hhmm(s.set_at) && `set ${hhmm(s.set_at)}`, k && `${key} ${keySet}`]
         .filter(Boolean).join(", ");
       const m = el("span", "ac-meta", s.expired ? "" : meta);
       if (s.expired) m.append(el("span", "ac-expired", "expired?"), ` ${meta}`);
       if (meta || s.expired) body.append(m);
-    } else body.append(el("span", "ac-meta", loading && !status ? "checking…" : key ? `no session, ${key}` : "not set"));
+    } else {
+      body.append(el("span", "ac-meta", loading && !status ? "checking…" : k ? `${key} only` : "not set"));
+      if (k) body.append(el("span", "ac-meta", keySet));
+    }
     c.replaceChildren(el("span", "ac-who", who.toUpperCase()), body, kbd(who === "a" ? "1" : "2"));
     c.title = s?.expired
       ? `Account ${who.toUpperCase()}: replays as ${who.toUpperCase()} got 401 or a login page, so the session may have expired. Press ${who} to take the latest one`
       : s ? `Account ${who.toUpperCase()}: press ${who === "a" ? 1 : 2} to replace, c to clear` : `Press ${who === "a" ? 1 : 2} to paste account ${who.toUpperCase()}'s session headers`;
-    if (k) c.title += `. API key (${k.name}) for ${k.hosts.join(", ")}: x to replace`;
+    if (k) c.title += `. API key (${k.name}) ${keySet}: x to replace`;
     const lb = $<HTMLButtonElement>(`ac-${who}-latest`);
     const busy = fetching === who;
     lb.disabled = !!replay || (!!fetching && !busy);
