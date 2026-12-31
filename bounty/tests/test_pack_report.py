@@ -241,6 +241,51 @@ class Pack(unittest.TestCase):
                      "sqlmap -u 'https://a.test/?id=1' -p id", "mvn -DdbUser=admin1234 test", "ffuf -u https://a.test/FUZZ"):
             self.assertEqual(pack.credentials("Text. " + text), [], text)
 
+    def test_bugcrowd_gets_one_description(self):
+        self.write("finding.md", GOOD.replace("program: test-acme", "program: bugcrowd-acme") + "\n## Results\n\nOne run.\n")
+        code, out = self.run_pack()
+        self.assertEqual(code, 0, out)
+        self.assertIn("Bugcrowd", out)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.dir, "submit"))), [
+            "1-form-fields.txt", "2-description.txt", "evidence-request-files.zip", "screenshot-1.png"])
+        text = self.read("2-description.txt")
+        self.assertEqual([x[3:] for x in text.split("\n") if x.startswith("## ")], [
+            "Overview of the Vulnerability", "Business Impact", "Steps to Reproduce", "Proof of Concept (PoC)",
+            "Suggested fix", "AI usage", "Results"])
+        for part in ("Any user can read", "Invoices hold customer data", "Check the owner", "One run."):
+            self.assertIn(part, text)
+        fields = self.read("1-form-fields.txt")
+        for part in ("SUMMARY TITLE\nIDOR in", "Acme App", "GET /api/invoices/{id}", "Insecure direct object", "screenshot-1.png"):
+            self.assertIn(part, fields)
+        self.assertNotIn("CVSS", fields)
+
+    def test_bugcrowd_length_limit(self):
+        self.write("finding.md", GOOD + "x" * pack.BUGCROWD_MAX)
+        code, out = self.run_pack("--platform", "bugcrowd")
+        self.assertEqual(code, 1)
+        self.assertIn("25000", out)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "submit")))
+        self.assertEqual(self.run_pack()[0], 0)  # Intigriti's form has no such limit
+
+    def test_hackerone_gets_description_and_impact(self):
+        self.write("finding.md", GOOD.replace("program: test-acme", "program: hackerone-acme"))
+        code, out = self.run_pack()
+        self.assertEqual(code, 0, out)
+        self.assertIn("HackerOne", out)
+        text = self.read("2-description.txt")
+        for part in ("GET /api/invoices/{id}", "## Summary", "Check the owner", "## AI usage"):
+            self.assertIn(part, text)
+        self.assertNotIn("Invoices hold customer data", text)
+        self.assertEqual(self.read("3-impact.txt"), "Invoices hold customer data.\n")
+        self.assertIn("6.5 Medium", self.read("1-form-fields.txt"))
+
+    def test_another_platform_names_the_old_files(self):
+        self.assertIn("for Intigriti's form", self.run_pack()[1])
+        code, out = self.run_pack("--platform", "bugcrowd")
+        self.assertEqual(code, 0, out)
+        self.assertIn("for Bugcrowd's form", out)
+        self.assertIn("2-proof-of-concept.txt, 3-impact.txt, 4-recommended-solution.txt", out)
+
     def test_leftovers_in_submit_are_named(self):
         self.run_pack()
         self.write("submit/old.png", "x")
