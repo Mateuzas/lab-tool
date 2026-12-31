@@ -167,7 +167,7 @@ async fn bounty_alert_state(app: AppHandle) -> Result<alerts::AlertState, String
     tauri::async_runtime::spawn_blocking(move || app.state::<bounty::Bounty>().alert_state()).await.map_err(|e| e.to_string())
 }
 
-/// Open a program page (Intigriti, Bugcrowd) in the default browser (nothing else).
+/// Open a program page (Intigriti, Bugcrowd, HackerOne) in the default browser (nothing else).
 #[tauri::command]
 fn open_program(url: String) -> Result<(), String> {
     bounty::open_program(&url)
@@ -245,7 +245,7 @@ async fn bounty_set_application(handle: String, state: String) -> Result<(), Str
     tauri::async_runtime::spawn_blocking(move || bounty::set_application(&handle, &state)).await.map_err(|e| e.to_string())?
 }
 
-/// Load one Bugcrowd program by its link, or load it again (CONTRACTS §2.5).
+/// Load one Bugcrowd or HackerOne program by its link, or load it again (CONTRACTS §2.5).
 #[tauri::command]
 async fn bounty_program_load(link: String) -> Result<bounty::LoadedProgram, String> {
     tauri::async_runtime::spawn_blocking(move || bounty::load_program(&link)).await.map_err(|e| e.to_string())?
@@ -257,7 +257,7 @@ async fn bounty_manual_add(target: bounty::NewTarget) -> Result<bounty::AddedTar
     tauri::async_runtime::spawn_blocking(move || bounty::manual_add(&target)).await.map_err(|e| e.to_string())?
 }
 
-/// Manual targets and loaded Bugcrowd programs from the workspace (CONTRACTS §11.3), no network.
+/// Manual targets and loaded programs from the workspace (CONTRACTS §11.3), no network.
 #[tauri::command]
 async fn bounty_manual_list() -> Result<Vec<bounty::ManualTarget>, String> {
     tauri::async_runtime::spawn_blocking(bounty::manual_list).await.map_err(|e| e.to_string())?

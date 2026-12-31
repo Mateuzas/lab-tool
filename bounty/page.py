@@ -15,7 +15,7 @@ from html.parser import HTMLParser
 
 from bounty import changes, findings, scope
 from bounty.intigriti import USER_AGENT, _urllib_transport
-from bounty.util import BountyError, human_only, iso, read_json, utcnow, write_json
+from bounty.util import LOADED, BountyError, human_only, iso, read_json, utcnow, write_json
 
 MAX = 1024 * 1024
 # the page's own headings, top to bottom; the last one shows that the whole page was copied
@@ -89,7 +89,7 @@ def missing(text):
 
 def state(ws, profile):
     """{"saved_at", "missing", "outdated", "text"} of a program's pasted page; saved_at is None without one."""
-    if profile.get("platform") == "bugcrowd":
+    if profile.get("platform") in LOADED:
         notes = {}   # one note often covers many exclusions
         for e in (profile.get("scope") or {}).get("out") or []:
             notes.setdefault((e.get("description") or "").strip(), []).append(e["value"])
@@ -137,8 +137,8 @@ def _load(ws, profile):
 
 def _save(ws, profile, load, stdin, out):
     human_only("only you can save a program's page: use p in Lab Tool, or run this yourself")
-    if profile.get("platform") == "bugcrowd":
-        raise BountyError("usage", "Bugcrowd's API has the whole page: load the program again (n in Lab Tool)", 64)
+    if profile.get("platform") in LOADED:
+        raise BountyError("usage", "%s's API has the whole page: load the program again (n in Lab Tool)" % LOADED[profile["platform"]], 64)
     if not load and hasattr(stdin, "isatty") and stdin.isatty():
         out.write("paste the whole program page, then Ctrl-D\n")
     text = _load(ws, profile) if load else stdin.read(MAX + 1)
@@ -180,7 +180,7 @@ def run(ws, handle=None, save=False, as_json=False, stdin=None, out=sys.stdout, 
     if any(s["stats"].values()):
         parts.append("Numbers on the page: " + ", ".join("%s %s" % (k.replace("_", " "), v)
                                                          for k, v in s["stats"].items() if v is not None))
-    if s["text"] and p.get("platform") != "bugcrowd":   # there it's the rules text above
+    if s["text"] and p.get("platform") not in LOADED:   # there it's the rules text above
         parts.append("== Page saved %s\n%s" % (s["saved_at"], s["text"].strip()))
     # the text is the program's own: no terminal escape codes from it
     out.write(re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", "\n\n".join(parts)) + "\n")

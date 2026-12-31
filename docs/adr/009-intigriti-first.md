@@ -1,6 +1,6 @@
 # ADR 009: Intigriti first, through its Researcher API
 
-**Status:** accepted; Bugcrowd programs can be loaded one at a time since ADR 014. **Date:** 2026-11-13.
+**Status:** accepted; Bugcrowd and HackerOne programs can be loaded one at a time since ADR 014. **Date:** 2026-11-13.
 
 **Context.** The user picked Intigriti (EU-based, many top programs, has an account). Program pages
 render only with JavaScript; the Researcher API (personal access token) exposes programs, domains and

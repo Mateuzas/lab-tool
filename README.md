@@ -29,6 +29,7 @@ Apple silicon Mac. Windows is a later goal.
 | HTB / THM `.ovpn` files | Lab mode; put them in `workspace/vpn/` or add them from the app |
 | An Intigriti personal access token | Bug bounty mode; stored with `scripts/secrets.sh edit intigriti` |
 | A Bugcrowd API token (optional) | loading Bugcrowd programs; stored with `scripts/save-bugcrowd-key.sh` |
+| A HackerOne API token (optional) | loading HackerOne programs; stored with `scripts/save-hackerone-key.sh` |
 
 Keep the clone at `~/Developer/kali-lab`, never in an iCloud-synced folder such as `~/Desktop`:
 git, Docker file sharing and gitleaks fail there. The built app runs the CLIs and reads `workspace/`
