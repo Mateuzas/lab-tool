@@ -41,7 +41,8 @@ NON_TARGETS = frozenset(("intigriti.com", "intigriti.me", "intigriti.io", "hacke
 # Last labels that are file names, not hosts ("app.js", "config.json").
 FILE_EXTS = frozenset(("js", "mjs", "json", "html", "htm", "php", "asp", "aspx", "jsp", "css", "png", "jpg",
                        "jpeg", "gif", "svg", "xml", "txt", "md", "pdf", "zip", "yaml", "yml", "ts", "map",
-                       "env", "git", "sql", "py", "rb", "sh", "exe", "mov", "csv", "log", "ini", "conf"))
+                       "env", "git", "sql", "py", "rb", "sh", "exe", "mov", "csv", "log", "ini", "conf", "xlsx", "docx",
+                       "apk", "ipa"))
 # A host (optionally :port and a path) not preceded by '@' (email) or part of a longer word.
 _MENTION = re.compile(r"(?<![\w@.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})(?![\w@\[-])"
                       r"(:\d{1,5})?(/[^\s)\]\"'`<>,;]*)?", re.I)
@@ -98,6 +99,7 @@ def from_text(profile):
     gp = _gp()
     ins, outs = _compiled(profile, gp)
     patterns = {"scope: " + e["value"] for e in gp.in_entries(profile) if "*" in (e.get("value") or "") and _enforced(e, gp)}
+    apps = {e["value"].lower() for e in gp.in_entries(profile) if e.get("type") in ("android", "ios")}   # com.example.app is no host
     found = {}
     for source, text in _texts(profile):
         for sentence in _SENTENCE.split(text):
@@ -107,7 +109,7 @@ def from_text(profile):
                 limited = path.strip("/*") != "" or m.group(2)
                 if host in found and (limited or found[host]["entry"]["type"] == "domain"):
                     continue
-                if host.rsplit(".", 1)[-1] in FILE_EXTS or not gp.HOSTNAME_RE.match(host):
+                if host in apps or host.rsplit(".", 1)[-1] in FILE_EXTS or not gp.HOSTNAME_RE.match(host):
                     continue
                 if {host, gp.registrable_domain(host)} & NON_TARGETS or _standing(host, ins, outs, gp):
                     continue

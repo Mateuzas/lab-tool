@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from bounty import bugcrowd, cli, guard, page, show
+from bounty import bugcrowd, cli, guard, page, scope, show
 from bounty.intigriti import Response
 from bounty.util import BountyError, read_json, write_json
 
@@ -175,9 +175,18 @@ class Bugcrowd(unittest.TestCase):
                                  ("*acme*", "website", ("other", "*acme*")),
                                  ("Anvils - https://marketplace.atlassian.com/apps/1", "other", ("other", "Anvils - https://marketplace.atlassian.com/apps/1")),
                                  ("https://play.google.com/store/apps/details?id=test.acme", "other", ("android", "https://play.google.com/store/apps/details?id=test.acme")),
-                                 ("https://bitbucket.org", "website", ("url", "https://bitbucket.org"))):
+                                 ("https://bitbucket.org", "website", ("url", "https://bitbucket.org")),
+                                 # an app opens nothing: com.acme.app is a host name somebody can own
+                                 ("com.acme.app", "android", ("android", "com.acme.app")), ("com.acme.app", "ios", ("ios", "com.acme.app")),
+                                 ("https://files.test/acme.apk", "android", ("android", "https://files.test/acme.apk"))):
             e = bugcrowd.entry(target(value, kind))
             self.assertEqual((e["type"], e["value"]), got)
+        self.assertEqual(bugcrowd.entry(target("m.acme.test", "ios"), True)["type"], "domain")   # out of scope it still blocks
+
+    def test_an_app_name_is_not_suggested_as_a_host(self):
+        with mock.patch.dict(SCOPE, in_scope=[target("*.acme.test"), target("com.acme.app", "android"), target("shop.acme-pay.test", "other")]):
+            self.load()
+        self.assertEqual([s["host"] for s in scope.from_text(self.profile())], [])
 
     def test_rules_from_sentences(self):
         for line, field, want in (

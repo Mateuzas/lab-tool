@@ -70,14 +70,15 @@ class Client(intigriti.Client):
 
 def entry(target, out=False):
     """A target as a scope entry. Only what the guard itself can read as a host, URL, wildcard or range is
-    enforceable; the rest (an app, a sentence) keeps its text as type android, ios, source or other."""
+    enforceable; the rest (an app, a sentence) keeps its text as type android, ios, source or other. An app in scope
+    opens nothing: its package name (com.example.app) is somebody's host name, its link often a stranger's download page."""
     gp = guard._policy_module()
     value = " ".join((target.get("value") or "").split())
     e = {"value": value, "description": target.get("reason") or target.get("description") or ""}
     kind = target.get("type") if target.get("type") in ("android", "ios") else "other"
     label = re.search(r"\s*\(([^()]*)\)$", value)   # 'https://x.com (Website)' is x.com, '(except /blog)' isn't
     host_text = value[:label.start()] if label and (out or not _LIMITS.search(label[1])) else value
-    if host_text and " " not in host_text:
+    if host_text and " " not in host_text and (out or kind == "other"):
         c = manual.classify(host_text)
         try:
             x = gp.compile_entry(c, out)
