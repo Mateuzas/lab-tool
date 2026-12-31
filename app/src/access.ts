@@ -12,6 +12,7 @@ import type { SyncEvent } from "./programs";
 export type AcSession = { names: string[]; markers: number; set_at: string | null; expired?: boolean };
 type AcFromFlows = { names: string[]; markers: number; from: { ts: string | null; method: string; url: string } | null };
 export type AcKey = { name: string; hosts: string[]; set_at: string | null };
+const BASIC = "Authorization: Basic";      // an ID and a secret instead of one key (BE-67)
 export type AcStatus = { handle: string | null; a: AcSession | null; b: AcSession | null; keys?: { a: AcKey | null; b: AcKey | null } };
 export type AcCandidate = { flow_id: string; ts: string; method: string; url: string; status: number | null; length: number | null; safe: boolean };
 export type AcVariant = {
@@ -72,6 +73,7 @@ export function setupAccess(opts: {
   let clearing: Who | "which" | null = null;
   let pasting: Who | null = null;
   let keying: Who | "which" | null = null; // the API key dialog (BE-57), or its "which account" question
+  let ownHeader = "X-API-Key";             // the header typed for a key in its own header, while another kind is picked
   let saving = false;
   let asking: Who | null = null;           // the identifier dialog is open for this account
   let fetching: Who | null = null;         // "use latest" is running for this account
@@ -83,10 +85,13 @@ export function setupAccess(opts: {
   const marker = $<HTMLInputElement>("ac-marker");
   const keyDlg = $("ac-key");
   const keyValue = $<HTMLInputElement>("ac-key-value");
+  const keyId = $<HTMLInputElement>("ac-key-id");
   const keyHosts = $<HTMLInputElement>("ac-key-hosts");
   const keyHeader = $<HTMLInputElement>("ac-key-header");
   const identDlg = $("ac-ident");
   const identText = $<HTMLInputElement>("ac-ident-text");
+
+  const keyKinds = [...document.querySelectorAll<HTMLInputElement>('#ac-key-kind input')];
 
   const isOpen = () => !panel.hidden;
   const has = (who: Who) => !!(status?.[who] || status?.keys?.[who]);
@@ -214,17 +219,31 @@ export function setupAccess(opts: {
     keying = who;
     clearing = null;
     $("ac-key-title").textContent = `Account ${who.toUpperCase()} API key`;
-    keyValue.value = "";
     keyHosts.value = k?.hosts.join(" ") ?? "";
-    keyHeader.value = k?.name ?? "X-API-Key";
+    const kind = keyKinds.find((r) => r.value === k?.name) ?? keyKinds[0];
+    kind.checked = true;
+    keyHeader.value = kind.value ? "X-API-Key" : k?.name ?? "X-API-Key";
+    keyHeader.readOnly = false;
+    drawKind();
     $("ac-key-error").hidden = true;
     keyDlg.hidden = false;
     draw();
-    keyValue.focus();
+    (keyId.closest("label")!.hidden ? keyValue : keyId).focus();
+  }
+
+  /** The fields for the chosen sign-in. The header stays in view: it is exactly what the guard sends (BE-67). */
+  function drawKind() {
+    const kind = keyKinds.find((r) => r.checked)!.value;
+    keyId.closest("label")!.hidden = kind !== BASIC;
+    $("ac-key-value-label").textContent = kind === BASIC ? "Secret" : "Key";
+    if (!keyHeader.readOnly) ownHeader = keyHeader.value || ownHeader;
+    keyHeader.value = kind || ownHeader;
+    keyHeader.readOnly = !!kind;
+    keyId.value = keyValue.value = "";
   }
 
   function cancelKey() {
-    keyValue.value = "";
+    keyId.value = keyValue.value = "";
     keyDlg.hidden = true;
     keying = null;
     if (isOpen()) wrap.focus({ preventScroll: true });
@@ -232,20 +251,20 @@ export function setupAccess(opts: {
 
   async function saveKey() {
     if (!keying || keying === "which" || saving) return;
-    const who = keying, value = keyValue.value;
-    keyValue.value = "";           // the key leaves the UI now, whatever happens next
+    const who = keying, header = keyHeader.value.trim(), value = header === BASIC ? `${keyId.value}\n${keyValue.value}` : keyValue.value;
+    keyId.value = keyValue.value = "";           // the key leaves the UI now, whatever happens next
     saving = true;
     try {
       const hosts = keyHosts.value.split(/[\s,]+/).filter(Boolean);
-      await invoke("bounty_ac_set_key", { who, header: keyHeader.value.trim(), hosts, value });
+      await invoke("bounty_ac_set_key", { who, header, hosts, value });
       cancelKey();
-      note = { text: `Account ${who.toUpperCase()}'s API key set for ${hosts.join(", ")}.`, kind: "ok" };
+      note = { text: `Account ${who.toUpperCase()}'s ${header === BASIC ? "ID and secret" : "API key"} set for ${hosts.join(", ")}.`, kind: "ok" };
       void load();
     } catch (e) {
       const err = $("ac-key-error");
-      err.textContent = `${String(e).replace(/[.\s]*$/, ".")} Nothing was saved: paste the key again.`;
+      err.textContent = `${String(e).replace(/[.\s]*$/, ".")} Nothing was saved: paste the ${header === BASIC ? "ID and secret" : "key"} again.`;
       err.hidden = false;
-      keyValue.focus();
+      (header === BASIC ? keyId : keyValue).focus();
     } finally {
       saving = false;
     }
@@ -402,7 +421,7 @@ export function setupAccess(opts: {
     c.dataset.expired = String(!!s?.expired);
     const body = el("span", "ac-chip-body");
     const k = status?.keys?.[who];
-    const key = k ? `key for ${k.hosts.join(", ")}` : "";
+    const key = k ? `${k.name === BASIC ? "ID and secret" : "key"} for ${k.hosts.join(", ")}` : "";
     if (s) {
       const names = el("span", "ac-names", s.names.join(", ") || "headers");
       names.title = s.names.join(", ");
@@ -658,6 +677,7 @@ export function setupAccess(opts: {
   $("ac-b-latest").addEventListener("click", (e) => useLatest("b", (e as MouseEvent).shiftKey));
   $("ac-ident-cancel").addEventListener("click", cancelIdent);
   $("ac-ident-form").addEventListener("submit", (e) => { e.preventDefault(); submitIdent(); });
+  $("ac-key-kind").addEventListener("change", drawKind);
   $("ac-key-cancel").addEventListener("click", cancelKey);
   $("ac-key-form").addEventListener("submit", (e) => { e.preventDefault(); void saveKey(); });
   $("ac-key-instead").addEventListener("click", () => { const who = pasting; cancelPaste(); if (who) openKey(who); });

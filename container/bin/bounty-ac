@@ -8,6 +8,7 @@
                                 may be the user id (JWT sub); its resolved subs are stored (BE-45)
   session-clear --who a|b       forgets the account's API key too
   key-set --who a|b             stdin: {"name", "value", "hosts": [...]}: an API key bounty-run --as sends
+                                (name "Authorization: Basic": value is the ID and the secret on two lines)
                                 on exactly these in-scope hosts instead of the session (BE-57)
   key-clear --who a|b
   as-grant --who a|b --id ID --pid PID [--write] [--host H]   for bounty-run --as (BE-43, BE-44): the

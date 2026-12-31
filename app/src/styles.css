@@ -1030,6 +1030,11 @@ tr.join .total .tbar {
 }
 .ac-field input { height: 32px; padding-block: 0; }
 .ac-field textarea { resize: vertical; min-height: 110px; }
+.ac-field input[readonly] { color: var(--ink-soft); border-style: dashed; }
+.ac-kind { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; border: 0; }
+.ac-kind legend { padding: 0 0 4px; font-weight: 700; font-size: 0.92em; }
+.ac-kind label { display: inline-flex; white-space: nowrap; align-items: center; gap: 6px; }
+.ac-kind input { flex: none; width: 15px; height: 15px; margin: 0; padding: 0; accent-color: var(--cta); }
 .ac-paste-error { margin: 0; color: var(--stop); }
 .ac-paste-error[hidden] { display: none; }
 .ac-paste-actions { display: flex; justify-content: flex-end; gap: 8px; }

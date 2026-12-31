@@ -1,10 +1,12 @@
 """BE-35: the redacting MCP proxy in front of Burp (host/burp_redact_mcp.py). Local only."""
+import html
 import json
 import os
 import queue
 import subprocess
 import sys
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -34,10 +36,20 @@ class Scrub(unittest.TestCase):
     def test_encoded_forms(self):
         val = "k/" + "v" * 12
         self.assertNotIn("v" * 12, rc.scrub("%s k%%2F%s k\\/%s" % (val, val[2:], val[2:]), [val]))
+        val = "k+/" + "v" * 12 + "\"\\&=="
+        for text in (val, "k%2b%2f" + "v" * 12 + "%22%5C%26%3D%3d", json.dumps(val), json.dumps(val).replace("/", "\\/"),
+                     "k\\u002B/" + "v" * 12 + "\\u0022\\u005c\\u0026==", html.escape(val), "k&#43;&#x2F;" + "v" * 12 + "&#34;\\&#38;=="):
+            self.assertNotIn("v" * 12, rc.scrub(text, [val]), text)
+        self.assertEqual(rc.scrub("k-/" + val[3:], [val]), "k-/" + val[3:])
+
+    def test_a_hostile_answer_is_quick(self):
+        val, t = "a\\\\%%//&&\"\"" * 20, time.monotonic()
+        rc.scrub("a" + "\\" * 200000 + "a%25" * 50000, [val])
+        self.assertLess(time.monotonic() - t, 5)
 
     def test_api_key_header_names_are_hidden(self):
         """Every header name `ac key` accepts (BE-57) is one the redaction knows."""
-        for name in ("X-API-Key", "x-api-key", "X-Auth-Token", "X-Token", "X-My-Session"):
+        for name in ("X-API-Key", "x-api-key", "X-Auth-Token", "X-Token", "X-My-Session", "Authorization: Basic", "Authorization: Bearer"):
             self.assertTrue(ac_core.KEY_HEADER.fullmatch(name), name)
             self.assertNotIn("v3ry", rc.scrub("%s: v3ry-secret" % name))
 

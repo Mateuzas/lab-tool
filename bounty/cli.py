@@ -197,7 +197,11 @@ def build_parser():
     ky = acs.add_parser("key", help="an API key that Claude's --as commands send on exactly the hosts you name (on stdin)")
     ky.add_argument("who", choices=("a", "b"))
     ky.add_argument("--host", action="append", default=[], metavar="HOST", help="an exact host in the approved scope; repeatable")
-    ky.add_argument("--header", default="X-API-Key", metavar="NAME", help="default X-API-Key; or X-...-Token, X-...-Session")
+    kh = ky.add_mutually_exclusive_group()
+    kh.add_argument("--header", default="X-API-Key", metavar="NAME", help="default X-API-Key; or X-...-Token, X-...-Session")
+    kh.add_argument("--bearer", dest="header", action="store_const", const="Authorization: Bearer", help="send it as Authorization: Bearer KEY")
+    kh.add_argument("--basic", dest="header", action="store_const", const="Authorization: Basic",
+                    help="an ID and a secret (two lines on stdin), sent as Authorization: Basic")
     ky.add_argument("--clear", action="store_true", help="forget only the key")
     ast = acs.add_parser("status", help="which sessions are set (header names only)")
     ast.add_argument("--json", action="store_true")

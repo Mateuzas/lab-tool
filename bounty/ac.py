@@ -79,6 +79,9 @@ def session(ws, who, markers=None, clear=False, stdin=None, out=sys.stdout, from
     return 0
 
 
+BASIC = "Authorization: Basic"   # an ID and a secret instead of one key (BE-67)
+
+
 def key(ws, who, header="X-API-Key", hosts=(), clear=False, stdin=None, out=sys.stdout):
     cfg, handle = _active(ws)
     if clear:
@@ -86,7 +89,8 @@ def key(ws, who, header="X-API-Key", hosts=(), clear=False, stdin=None, out=sys.
         out.write("cleared account %s's API key for %s\n" % (who.upper(), handle))
         return 0
     stdin = stdin if stdin is not None else sys.stdin
-    value = getpass.getpass("account %s's API key (not shown): " % who.upper()) \
+    ask = ("key ID", "key secret") if header == BASIC else ("API key",)
+    value = "\n".join(getpass.getpass("account %s's %s (not shown): " % (who.upper(), what)) for what in ask) \
         if hasattr(stdin, "isatty") and stdin.isatty() else stdin.read()
     res = json.loads(_helper(cfg, handle, "key-set", ["--who", who],
                              stdin_text=json.dumps({"name": header, "value": value, "hosts": list(hosts)})))
@@ -121,7 +125,8 @@ def status(ws, as_json=False, out=sys.stdout):
             "  expired? replays as %s get 401 or a login page: set it again" % who.upper() if s.get("expired") else "")))
         k = (st.get("keys") or {}).get(who)
         if k:
-            out.write("account %s API key: %s on %s (set %s)\n" % (who.upper(), k["name"], ", ".join(k["hosts"]), k["set_at"]))
+            out.write("account %s %s: %s on %s (set %s)\n" % (who.upper(), "ID and secret" if k["name"] == BASIC else "API key",
+                                                            k["name"], ", ".join(k["hosts"]), k["set_at"]))
     return 0
 
 

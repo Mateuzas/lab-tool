@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from bounty import ac
+from bounty import ac, cli
 from bounty.util import BountyError
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -301,6 +301,24 @@ class ApiKey(unittest.TestCase):
                     {"hosts": ()}, {"hosts": ("other.test",)}, {"hosts": ("*.acme.test",)}, {"hosts": ("https://api.acme.test",)}):
             with self.assertRaises(core.SessionError) as e:
                 self.parse(**bad)
+            self.assertNotIn(self.KEY, str(e.exception))
+
+    def test_authorization_keys(self):
+        """BE-67: a Bearer key, or an ID and a secret as Basic."""
+        k = self.parse(name="Authorization: Bearer")
+        self.assertEqual(core.grant_key({"key": k}, "api.acme.test", "https"), [["Authorization", "Bearer " + self.KEY]])
+        k = self.parse(name="Authorization: Basic", value="id-1\r\n" + self.KEY + "\n")
+        sent = core.grant_key({"key": k}, "api.acme.test", "https")
+        b64 = core.base64.b64encode(("id-1:" + self.KEY).encode()).decode()
+        self.assertEqual(sent, [["Authorization", "Basic " + b64]])
+        self.assertIsNone(core.grant_key({"key": k}, "www.acme.test", "https"))
+        self.assertLessEqual({b64, b64.rstrip("="), "id-1:" + self.KEY, self.KEY}, set(core.session_values(sent)))
+        self.assertEqual(core.session_values([["Authorization", "Basic a"]]), ["Basic a", "a"])
+        for name, value in (("Authorization", self.KEY), ("Authorization: Digest", self.KEY), ("Authorization: Bearer", "Bearer " + self.KEY),
+                            ("Authorization: Basic", self.KEY), ("Authorization: Basic", "i:d\n" + self.KEY), ("Authorization: Basic", "id\nshort"),
+                            ("Authorization: Basic", "\n" + self.KEY), ("Authorization: Basic", "id\n%s\n%s" % (self.KEY, self.KEY))):
+            with self.assertRaises(core.SessionError) as e:
+                self.parse(name=name, value=value)
             self.assertNotIn(self.KEY, str(e.exception))
 
     def test_only_its_hosts_over_https(self):
@@ -724,6 +742,13 @@ class MacSide(unittest.TestCase):
             ac.key(self.ws, "a", hosts=["api.acme.test"], stdin=io.StringIO("SECRETVALUE1234567\n"), out=out)
         self.assertNotIn("SECRETVALUE", " ".join(calls[0][0]) + out.getvalue())
         self.assertIn("SECRETVALUE1234567", calls[0][1])
+        tty = mock.Mock(isatty=lambda: True)
+        with r, p, mock.patch.object(ac.guard, "_docker", side_effect=fake), mock.patch.object(ac.getpass, "getpass", side_effect=["id-1", "SECRET2"]):
+            ac.key(self.ws, "a", ac.BASIC, ["api.acme.test"], stdin=tty, out=out)
+        self.assertEqual(json.loads(calls[1][1]), {"name": "Authorization: Basic", "value": "id-1\nSECRET2", "hosts": ["api.acme.test"]})
+        flags = lambda *a: cli.build_parser().parse_args(["ac", "key", "a", *a]).header
+        self.assertEqual([flags(), flags("--basic"), flags("--bearer"), flags("--header", "X-Token")],
+                         ["X-API-Key", ac.BASIC, "Authorization: Bearer", "X-Token"])
 
     def _active(self):
         return (mock.patch.object(ac.guard, "running", return_value=True),

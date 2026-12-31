@@ -462,11 +462,16 @@ request to one of those hosts, over https, in scope (`category` target), the gua
 alone** (no stored or browser session, no renewed token), decided per request, so a redirect to another
 host gets the session as before, never the key. All rules above hold: `as-write`, `as-upgrade`, one
 account's key never for the other, never without `--as`; on its other hosts an account with only a key is
-`as-no-session`. The answer is redacted like a session's, the value also in URL-encoded and JSON-escaped
-(`\/`) form, for every injected value. `text/event-stream` is buffered whole and redacted like any
+`as-no-session`. The answer is redacted like a session's, the value also URL-, JSON- or HTML-escaped
+(any mix, `redact_core.scrub`), for every injected value. `text/event-stream` is buffered whole and redacted like any
 answer (MCP is JSON-RPC over POST, so its reads need `--write` too). Flow log `as_source: key`; bounty-run
 prints `its API key (X-API-Key) alone on api.x.com`. A key lives until you revoke it, unlike a session:
 use one made for testing.
+
+BE-67 (user decision 2026-12-31): the key may also go out as `Authorization: Bearer KEY`, or as
+`Authorization: Basic` with the base64 of `ID:secret` for an API that signs in with an ID and a secret. Every rule above
+holds; it replaces an `Authorization` header the command sent itself. For Basic the answer hides the base64
+(with and without padding), `ID:secret` and the secret; the ID alone may show.
 
 ## 4. Ranking (ADR 007)
 
@@ -1012,10 +1017,12 @@ dropped silently. Exit 64 "no session headers found …" only when nothing sessi
 `--marker` is text only A's data contains (A's email, user id); stored the same way.
 `ac session a|b --clear` removes one, its API key too. A container restart clears all sessions and keys.
 
-`host/bounty ac key a|b --host HOST [--host …] [--header NAME]` stores the account's API key for §3.8
+`host/bounty ac key a|b --host HOST [--host …] [--header NAME | --bearer | --basic]` stores the account's API key for §3.8
 (BE-57) the same way (`<a|b>.key.json`): the value from **stdin** (typed unseen in a terminal), one line of
 8 to 4096 printable characters without spaces. Every HOST is an exact name the active program's approved
-scope covers (no wildcard or URL). NAME is `X-API-Key` (default), `X-…-Token` or `X-…-Session`: the names
+scope covers (no wildcard or URL). `--basic` takes two lines instead: the ID (up to 256 characters, no colon)
+and the secret (8 or more). NAME is `X-API-Key` (default), `X-…-Token` or `X-…-Session`, or `Authorization: Bearer`
+/ `Authorization: Basic` (what the two flags set, and the name `ac status` shows): the names
 `redact_core` hides everywhere (answers, evidence, Burp's history for the copilot). Anything else: exit 64,
 never quoting the value. `--clear` removes only the key. Denied to the copilot, like `ac session`. Replay
 (§13.3) doesn't use it.
@@ -1109,7 +1116,7 @@ text form shows `rows=N` after a counted variant's verdict and a note when any i
 | Command | Runs | Returns |
 |---|---|---|
 | `bounty_ac_status()` | `ac status --json` | `{handle, a: {names, markers, set_at, expired?}\|null, b: …\|null, keys: {a: {name, hosts, set_at}\|null, b: …\|null}}` |
-| `bounty_ac_set_key(who, header, hosts, value)` | `ac key <who> --header=… --host=…` with `value` written to the CLI's **stdin** (BE-57) | `()` |
+| `bounty_ac_set_key(who, header, hosts, value)` | `ac key <who> --header=… --host=…` with `value` written to the CLI's **stdin** (BE-57; `Authorization: Basic`: ID and secret on two lines) | `()` |
 | `bounty_ac_set_session(who, headers, markers)` | `ac session <who> [--marker m]…` with `headers` written to the CLI's **stdin** | `()` |
 | `bounty_ac_session_from_flows(who, identify)` | `ac session <who> --from-flows --identify=<text> --json` (`identify` trimmed, 4–200 chars, one line, checked in Rust) | `{names, markers, from: {ts, method, url} \| null}` |
 | `bounty_ac_clear_session(who)` | `ac session <who> --clear` | `()` |
@@ -1136,8 +1143,10 @@ reopens the dialog with the CLI's message. `1`/`2` open a paste dialog for A/B (
 "Copy as cURL" or a raw request; one marker field for A only; Save/Cancel; the textarea is cleared on
 save or cancel); `c` clears a session after a confirm (`1`/`2` picks which when both are set;
 not Shift-`1`, which is `!` on most layouts), and the account's API key with it. `x`, then `1`/`2`, opens the
-API key dialog (also "Set an API key" in the paste dialog): key (hidden as typed, cleared on save or
-cancel), exact hosts, header; the chip then says "key for <hosts>". Candidates (last 24 h): `j/k`
+API key dialog (also "Set an API key" in the paste dialog): how the API signs in (a key in its own header, a
+Bearer key, an ID and a secret), the key or ID and secret (hidden as typed, cleared on save, cancel or a change
+of kind), exact hosts, header (fixed for the last two); the chip then says "key for <hosts>" or "ID and secret
+for <hosts>". Candidates (last 24 h): `j/k`
 move, Space picks; a row whose method isn't safe shows "changes data" and needs `!` on it to be
 replayed (`--unsafe`); `Enter` replays the picked rows with a progress line. `Tab` switches to
 Results: CHECK (`likely-broken-access`) first, then `public`, then `none`, with "Confirm CHECK rows

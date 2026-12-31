@@ -1,6 +1,7 @@
 """Token/credential redaction shared by host/burp_redact_mcp.py (BE-35), the recon js flow-store
 fallback (bounty-ac js-flows, BE-42) and the guard's bounty-run --as answers (BE-43). Stdlib only; behaviour pinned by tests/test_burp_redact.py."""
 
+import html
 import json
 import re
 from urllib.parse import quote
@@ -78,10 +79,19 @@ def redact(text):
     return "".join(out)
 
 
+def _written(m):
+    """Regex for one character of a value (or a run of backslashes) as an answer may write it: / \\/ %2F \\u002f &#47;"""
+    c, n = m[0][0], len(m[0])
+    plain = r"\\{%d,%d}" % (n, 2 * n) if c == "\\" else r"\\?" + re.escape(c)
+    coded = (quote(c, safe="", errors="surrogateescape"), "\\u%04x" % ord(c), "&#%d;" % ord(c), "&#x%x;" % ord(c), html.escape(c))
+    return "(?i:%s|%s)" % (plain, "|".join("(?:%s){%d}" % (re.escape(x), n) for x in coded))
+
+
 def scrub(text, values=()):
-    """An answer to a bounty-run --as request (BE-43): every injected session value (8+ chars, so
-    short ones don't mangle the text), also URL-encoded or with JSON's \\/, replaced, then the usual redaction."""
-    forms = {f for v in values if len(v) >= 8 for f in (v, quote(v, safe=""), v.replace("/", "\\/"))}
-    for v in sorted(forms, key=len, reverse=True):
-        text = text.replace(v, R)
+    """An answer to a bounty-run --as request (BE-43): every injected session value (8+ chars, so short
+    ones don't mangle the text), also URL-, JSON- or HTML-escaped, replaced, then the usual redaction."""
+    for v in sorted({v for v in values if len(v) >= 8}, key=len, reverse=True):
+        # no escaping touches ASCII letters and digits, so the slower pattern runs only where the longest run of them is
+        if max(re.findall(r"[A-Za-z0-9]+", v), key=len, default="") in text:
+            text = re.sub(re.sub(r"\\+|[^A-Za-z0-9]", _written, v), R, text)
     return redact(text)

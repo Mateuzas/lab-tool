@@ -145,14 +145,16 @@ def as_answer(path, auth, cookie=""):
     return 200, json.dumps(body).encode(), {"Set-Cookie": "echo=%s; HttpOnly" % tok}
 
 
-def key_answer(path, key):
-    """BE-57 (`ac key`): needs an X-API-Key and echoes it plain, URL-encoded and with JSON's \\/, as JSON or
-    an event stream; /as/key/away redirects to another in-scope host."""
+def key_answer(path, key, auth):
+    """BE-57 (`ac key`): needs an X-API-Key (BE-67: or Authorization) and echoes it, and a Basic secret decoded, plain,
+    URL-encoded and with JSON's \\/, as JSON or an event stream; /as/key/away redirects to another in-scope host."""
     if path == "/as/key/away":
         return 302, b"", {"Location": "https://js2.acme.test/as/key"}
+    key = key or auth.partition(" ")[2]
     if not key:
         return 401, b'{"error":"api key"}', {}
-    body = json.dumps({"ok": 1, "sent": key, "url": urllib.parse.quote(key, safe="")}).replace("k/", "k\\/") + " " + key
+    own = base64.b64decode(key).decode().partition(":")[2] if auth.startswith("Basic ") else key
+    body = json.dumps({"ok": 1, "sent": key, "own": own, "url": urllib.parse.quote(own, safe="")}).replace("k/", "k\\/") + " " + own
     return 200, ("data: %s\n\n" % body if path.endswith("/stream") else body).encode(), {"X-Echo": key}
 
 
@@ -194,7 +196,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             ctype = "text/plain"
         elif self.path.startswith(("/ac/", "/rest/v1/", "/as/")):
             if self.path.startswith("/as/key"):
-                status, body, extra = key_answer(self.path, self.headers.get("X-API-Key"))
+                status, body, extra = key_answer(self.path, self.headers.get("X-API-Key"), self.headers.get("Authorization") or "")
             elif self.path.startswith("/as/"):
                 status, body, extra = as_answer(self.path, self.headers.get("Authorization") or "", self.headers.get("Cookie") or "")
             elif self.path.startswith("/ac/"):
