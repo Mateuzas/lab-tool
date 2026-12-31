@@ -721,6 +721,57 @@ pub fn load_program(link: &str) -> Result<LoadedProgram, String> {
     serde_json::from_slice(&out.stdout).map_err(|e| format!("program load: unexpected output ({e})"))
 }
 
+/// The "add a target" form behind `n` (BE-68), as `host/bounty manual add` takes it.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct NewTarget {
+    pub name: String,
+    pub scope_in: Vec<String>,
+    pub scope_out: Vec<String>,
+    pub rate: f64,
+    pub authorized_by: String,
+    pub note: String,
+    pub expires: String,
+    pub header: String,
+    pub replace: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct AddedTarget {
+    pub handle: String,
+    pub scope_in: u64,
+    pub scope_out: u64,
+}
+
+/// `--flag=value` for each field that is filled in, the name last after `--`: no text is ever read as another option.
+pub fn manual_add_args(t: &NewTarget) -> Result<Vec<String>, String> {
+    let mut args: Vec<String> = ["manual", "add", "--json"].map(String::from).to_vec();
+    args.push(format!("--rate={}", t.rate));
+    let one = [("authorized-by", &t.authorized_by), ("auth-note", &t.note), ("expires", &t.expires), ("header", &t.header)];
+    let fields = t.scope_in.iter().map(|v| ("scope", v)).chain(t.scope_out.iter().map(|v| ("out", v))).chain(one);
+    args.extend(fields.filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| format!("--{k}={}", v.trim())));
+    if t.replace {
+        args.push("--force".into());
+    }
+    args.extend(["--".into(), t.name.trim().into()]);
+    if t.name.trim().is_empty() || args.len() > 1000 || args.iter().any(|a| a.len() > 2000 || a.chars().any(char::is_control)) {
+        return Err("Give the target a name, and keep each line under 2,000 characters.".into());
+    }
+    Ok(args)
+}
+
+pub fn manual_add(target: &NewTarget) -> Result<AddedTarget, String> {
+    let args = manual_add_args(target)?;
+    let out = cli(&repo_dir()?, "host/bounty", &args.iter().map(String::as_str).collect::<Vec<_>>())
+        .output()
+        .map_err(|e| format!("couldn't run manual add: {e}"))?;
+    if !out.status.success() {
+        let lines: Vec<String> = String::from_utf8_lossy(&out.stderr).lines().map(str::to_string).collect();
+        return Err(failure(&lines, "manual add", out.status).1);
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| format!("manual add: unexpected output ({e})"))
+}
+
 /// One manual target or loaded Bugcrowd program for the app (CONTRACTS §11.3).
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct ManualTarget {
@@ -1800,6 +1851,18 @@ mod tests {
             assert!(!handle_ok(bad), "{bad:?}");
             assert!(use_program(bad).is_err());
         }
+    }
+
+    #[test]
+    fn manual_add_text_is_never_an_option() {
+        let t = NewTarget { name: " --force ".into(), scope_in: vec!["*.a.test".into(), " ".into()], scope_out: vec!["--force".into()],
+                            rate: 2.5, header: "X-Who: me".into(), ..Default::default() };
+        assert_eq!(manual_add_args(&t).unwrap(),
+                   ["manual", "add", "--json", "--rate=2.5", "--scope=*.a.test", "--out=--force", "--header=X-Who: me", "--", "--force"]);
+        let again = manual_add_args(&NewTarget { name: "x".into(), replace: true, ..Default::default() }).unwrap();
+        assert_eq!(again[3..], ["--rate=0", "--force", "--", "x"]);
+        assert!(manual_add_args(&NewTarget::default()).is_err());
+        assert!(manual_add_args(&NewTarget { name: "x".into(), note: "a\nb".into(), ..Default::default() }).is_err());
     }
 
     #[test]

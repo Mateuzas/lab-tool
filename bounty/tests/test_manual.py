@@ -1,17 +1,13 @@
-import importlib.util
+import io
+import json
 import os
+import shutil
+import tempfile
 import unittest
+from unittest import mock
 
-from bounty import manual
-
-
-def _policy():
-    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    p = os.path.join(root, "container", "share", "bounty", "guard_policy.py")
-    spec = importlib.util.spec_from_file_location("guard_policy", p)
-    gp = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(gp)
-    return gp
+from bounty import cli, guard, manual
+from bounty.util import BountyError
 
 
 class TestClassify(unittest.TestCase):
@@ -31,7 +27,7 @@ class TestClassify(unittest.TestCase):
 
 class TestProfile(unittest.TestCase):
     def test_enforceable_by_the_guard(self):
-        gp = _policy()
+        gp = guard._policy_module()
         prof = manual.build_profile("Friend Site", ["*.friend.test", "https://app.friend.test/x"],
                                     ["beta.friend.test"], 3.0, "X-Auth: me", "Jane", None, None)
         self.assertEqual(prof["handle"], "manual-friend-site")
@@ -51,6 +47,33 @@ class TestProfile(unittest.TestCase):
     def test_rate_zero_forbids_automation(self):
         prof = manual.build_profile("x", ["*.x.test"], [], 0, None, None, None, None)
         self.assertEqual(prof["rules"]["automation"], "forbidden")
+
+    def _add(self, *argv, **env):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, dict({"CLAUDECODE": ""}, **env)):
+            manual.add(self.ws, cli.build_parser().parse_args(["manual", "add", *argv]), out)
+        return out.getvalue()
+
+    def test_add(self):
+        """BE-68: what the app's form runs."""
+        self.ws = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.ws)
+        ok = ("--json", "--scope=a.test", "--out=x.a.test", "--rate=3", "--header=X-Who: me", "--", "-Acme staging")
+        self.assertEqual(json.loads(self._add(*ok)), {"handle": "manual-acme-staging", "scope_in": 1, "scope_out": 1})
+        path = os.path.join(self.ws, "programs", "manual-acme-staging", "program.json")
+        for argv, why in ((ok, "already exists"), (("x", "--scope=a.test", "--scope=*.b.test (all)"), "(all)"), (("x", "--scope=a.test", "--out=*.b.test (all)"), "(all)"),
+                          (("x", "--scope=a.test", "--out=10.0.0.0/99"), "/99"), (("x", "--scope=a.test", "--scope=*.com"), "*.com"),
+                          (("x", "--scope=a.test", "--rate=nan"), "requests per second"), (("x", "--scope=a.test", "--auth-note=/no/such"), "no file at"),
+                          (("x", "--scope=a.test", "--header=me"), "header"), (("x",), "--scope")):
+            with self.assertRaises(BountyError) as e:
+                self._add(*argv)
+            self.assertIn(why, e.exception.message)
+        with self.assertRaises(BountyError):
+            self._add("--force", *ok, CLAUDECODE="1")
+        self.assertEqual(os.listdir(os.path.dirname(os.path.dirname(path))), ["manual-acme-staging"])
+        self._add("--force", "--rate=1", "--scope=b.test", "Acme staging")
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["rules"]["rate_limit_rps"], 1)
 
 
 if __name__ == "__main__":

@@ -241,7 +241,8 @@ Results (`work/<h>/ac/results.jsonl`) contain no bodies or header values.
 
 ### Manual targets
 
-For a system whose **owner authorised you in writing**, outside any platform (ADR 010):
+For a system whose **owner authorised you in writing**, outside any platform (ADR 010). In the app: `n` on the
+Programs screen, then "Somewhere else, with written permission". Or in the Terminal:
 
 ```
 host/bounty manual add "Acme staging" --scope '*.acme.test' --scope acme.test \

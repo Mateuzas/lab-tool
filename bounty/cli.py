@@ -132,6 +132,7 @@ def build_parser():
     ma.add_argument("--auth-note", metavar="PATH", help="path to the written authorisation (kept, not copied)")
     ma.add_argument("--expires", help="date the authorisation ends, e.g. 2026-12-31")
     ma.add_argument("--force", action="store_true", help="overwrite an existing manual target")
+    ma.add_argument("--json", action="store_true")
 
     rc = sub.add_parser("recon", help="the look-here list (CONTRACTS §10)")
     rcs = rc.add_subparsers(dest="cmd")

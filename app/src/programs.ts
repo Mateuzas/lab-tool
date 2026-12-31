@@ -337,7 +337,7 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     const man = manual.filter((m) => !q || `${m.name} ${m.handle} ${m.authorized_by ?? ""}`.toLowerCase().includes(q));
     for (const [title, about, list] of [
       ["Bugcrowd", "loaded by you. Not ranked or refreshed; n loads another, or the selected one again.", man.filter((m) => isBugcrowd(m.handle))],
-      ["Manual targets", "authorised outside a platform. Not ranked; u, b and g work the same.", man.filter((m) => !isBugcrowd(m.handle))],
+      ["Manual targets", "authorised outside a platform. Not ranked; u, b and g work the same. n adds one.", man.filter((m) => !isBugcrowd(m.handle))],
     ] as const) {
       if (!list.length) continue;
       const tr = el("tr", "pg-group pg-manual-head");
@@ -795,7 +795,7 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
       case "v": openAccess(); break;
       case "f": if (selected) findings.open(selected); break;
       case "p": if (isBugcrowd(selected) || ranking?.programs.some((x) => x.handle === selected)) page.open(selected!); break;
-      case "n": loader.open((isBugcrowd(selected) && manual.find((m) => m.handle === selected)?.url) || ""); break;
+      case "n": loader.open((isBugcrowd(selected) && manual.find((m) => m.handle === selected)?.url) || "", !!selected?.startsWith("manual-")); break;
       case "T": void timer.toggle(); break;
       case "g": void guard.stop(); break;
       case "a": void cycleApplication(); break;

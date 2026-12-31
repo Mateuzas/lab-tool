@@ -10,11 +10,13 @@ details and the path to that written permission are recorded in the profile.
 """
 
 import ipaddress
+import json
+import math
 import os
 import re
 
-from bounty.util import BountyError, iso, read_json, utcnow, write_bytes
-import json
+from bounty import guard
+from bounty.util import BountyError, human_only, iso, utcnow, write_bytes
 
 
 def _now():
@@ -83,16 +85,19 @@ def build_profile(name, scope_in, scope_out, rate_rps, request_header, authorize
 
 def add(ws, args, out):
     """Write workspace/bounty/programs/manual-<slug>/program.json from the CLI args."""
+    human_only("only you can add a target: use n in Lab Tool, or run this yourself")
+    if not math.isfinite(args.rate):
+        raise BountyError("usage", "requests per second must be a number, 0 or more", 64)
     header = None
     if args.header:
         if ":" not in args.header:
-            raise BountyError("usage", "--header must be 'Name: value'", 64)
+            raise BountyError("usage", "the header must be 'Name: value'", 64)
         header = args.header.strip()
     note_path = None
     if args.auth_note:
         note_path = os.path.abspath(os.path.expanduser(args.auth_note))
         if not os.path.isfile(note_path):
-            raise BountyError("usage", "--auth-note %s does not exist" % args.auth_note, 64)
+            raise BountyError("usage", "there is no file at %s" % args.auth_note, 64)
     profile = build_profile(args.name, args.scope or [], args.out or [], args.rate,
                             header, args.authorized_by, note_path, args.expires)
     # Validate against the real guard policy before writing, so `program use` can't later fail.
@@ -106,6 +111,9 @@ def add(ws, args, out):
     write_bytes(path, (json.dumps(profile, indent=2, sort_keys=True) + "\n").encode())
     ni = len(profile["scope"]["in"])
     no = len(profile["scope"]["out"])
+    if args.json:
+        out.write(json.dumps({"handle": h, "scope_in": ni, "scope_out": no}) + "\n")
+        return 0
     out.write("created %s: %d in-scope / %d out-of-scope entries%s\n"
               % (h, ni, no, "" if args.authorized_by else " (no --authorized-by recorded)"))
     out.write("start it with: host/bounty guard start && host/bounty program use %s\n" % h)
@@ -115,13 +123,14 @@ def add(ws, args, out):
 
 
 def _validate(profile):
-    import importlib.util
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    p = os.path.join(root, "container", "share", "bounty", "guard_policy.py")
-    spec = importlib.util.spec_from_file_location("guard_policy", p)
-    gp = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(gp)
+    gp = guard._policy_module()
     try:
+        # the guard skips an entry it can't enforce, and one with a space ("*.a.test (all)") or a bad CIDR matches
+        # nothing useful; here you typed it, so it must do what you expect
+        for k in ("in", "out"):
+            for e in profile["scope"][k]:
+                if re.search(r"\s|^[\d.]+/\d+$" if e["type"] != "cidr" else r"\s", e["value"]) or gp.compile_entry(e, k == "out") is None:
+                    raise gp.PolicyError("the guard can't read %r" % e["value"])
         gp.Policy(profile, "check", None, profile["handle"])
     except gp.PolicyError as e:
         raise BountyError("usage", "this scope can't be enforced: %s" % e.message, 64)
