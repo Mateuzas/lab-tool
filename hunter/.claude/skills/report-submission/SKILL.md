@@ -71,6 +71,10 @@ Use plain words for what happened. "Could potentially" and "may allow" read as "
    fields, and evidence the table and the folder disagree on. It can't look into pictures or tell whether
    a claim is true. Use `--looked-at <file>` only for personal data you saw in that file and that may go out.
 
+   It packs for the platform in the program's handle (`bugcrowd-…`, `hackerone-…`), else for Intigriti, and
+   prints which one. A manual target (`manual-…`) doesn't say where the report goes: add
+   `--platform bugcrowd` or `--platform hackerone` when it isn't Intigriti.
+
 ## 4. Hand it over
 
 The script fills the finding's `submit/` folder. Open it with `open -R <file>` and tell the user:
@@ -82,15 +86,29 @@ The script fills the finding's `submit/` folder. Open it with `open -R <file>` a
 
 The labels in `1-form-fields.txt` are ours, and the live form has its own names and lists. When the user
 asks what to pick, choose from the options they see and give the reason in one sentence. For the type,
-take the entry that names the cause (Intigriti mixes plain names, CWE and OWASP entries).
+take the entry that names the cause.
 
-Intigriti's form also asks for things `submit/` doesn't hold. Give these answers in the same message:
+**Intigriti** (its type list mixes plain names, CWE and OWASP entries) also asks for things `submit/`
+doesn't hold. Give these answers in the same message:
 
 - **IP address used for testing** (optional): the one the target's logs show, which is `egress_ip` of the
   evidence flows in `../host/bounty flows --json`. The form's fill-in button can differ from it (VPN,
   iCloud Private Relay, another network), and `127.0.0.1` in that field is only a placeholder.
 - **Submission questions**, set by the program: usually which `@intigriti.me` addresses were used. List
   each test account with its username and its role in the report.
+
+**Bugcrowd** has one field for the whole report. `2-description.txt` replaces the text the form starts with.
+
+- **Technical severity** is an entry of its Vulnerability Rating Taxonomy, and that entry sets the priority
+  (P1 to P5). Names and priorities: `vulnerability-rating-taxonomy.json` in the public GitHub repository
+  `bugcrowd/vulnerability-rating-taxonomy`. If the shown impact is higher than the entry's priority, the
+  Business Impact part has to say why.
+- **Target**: the entry from the program's list. "Other" only after checking that it isn't out of scope.
+- A sent report can't be edited. For 3 minutes, "Recall to draft" takes it back.
+
+**HackerOne** has a description and a separate impact field. **Weakness** is a list of CWE names, and
+**severity** takes the CVSS metrics. A program can add its own questions, so ask the user what else they see.
+This part comes from HackerOne's API documentation, not from the live form.
 
 After this, tell the user before you run the script again or edit `submit/`: they may be copying from it.
 

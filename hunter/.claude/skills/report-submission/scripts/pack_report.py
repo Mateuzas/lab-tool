@@ -1,6 +1,6 @@
-"""Check a finding, then split it into <finding>/submit/ the way a submission form asks for it.
+"""Check a finding, then split it into <finding>/submit/ the way the platform's submission form asks for it.
 
-  python3 pack_report.py <finding id> [--looked-at FILE ...]
+  python3 pack_report.py <finding id> [--platform intigriti|bugcrowd|hackerone] [--looked-at FILE ...]
 
 Writes nothing while a problem is left. Sends nothing anywhere. Problems name files and fields, never
 values. --looked-at: you opened this file and its personal data may go out (credentials never pass).
@@ -22,6 +22,11 @@ from bounty.util import workspace_dir  # noqa: E402
 
 REQUIRED = ("Summary", "Steps to reproduce", "Impact", "Evidence", "Suggested fix", "AI usage")
 ZIP = "evidence-request-files.zip"
+# Bugcrowd has one field for the whole report: the headings of its public templates, in their order
+BUGCROWD = {"Summary": "Overview of the Vulnerability", "Impact": "Business Impact",
+            "Steps to reproduce": "Steps to Reproduce", "Evidence": "Proof of Concept (PoC)"}
+PLATFORMS = {"intigriti": "Intigriti", "bugcrowd": "Bugcrowd", "hackerone": "HackerOne"}
+BUGCROWD_MAX = 25000  # characters, from Bugcrowd's "Reporting a Bug" page
 PICTURES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".mov", ".webm", ".pdf")  # only a person can check these
 _CIA = {"N": ("None", 0), "L": ("Low", .22), "H": ("High", .56)}
 METRICS = {  # shortcut: CVSS 3.1 only, add 4.0 when a program asks for it
@@ -155,9 +160,40 @@ def problems(front, sections, texts, names, looked_at):
     return out
 
 
+def _text(sections, skip=(), names=()):
+    """The sections as one text: those in names first, under their new heading, then the rest."""
+    heads = [h for h in names if h in sections] + [h for h in sections if h not in names and h not in skip]
+    return "\n\n".join("## %s\n\n%s" % (dict(names).get(h, h), sections[h]) for h in heads)
+
+
+def form(platform, front, sections, attachments):
+    """{file name: text}, split the way this platform's form asks for it."""
+    title, asset, endpoint, kind = (front[k] for k in ("title", "asset", "endpoint", "type"))
+    score, rating, metrics = cvss(front["cvss"])
+    severity = "%s %s\n%s\n%s" % (score, rating.capitalize(), front["cvss"], "\n".join(metrics))
+    if platform == "bugcrowd":  # its severity comes with the VRT entry, not from CVSS
+        fields = {"SUMMARY TITLE": title, "TARGET (choose it from the list)": asset,
+                  "TECHNICAL SEVERITY / VRT CATEGORY (choose it from the list)": kind,
+                  "URL / LOCATION OF VULNERABILITY": endpoint}
+        texts = {"2-description.txt": _text(sections, names=BUGCROWD)}
+    elif platform == "hackerone":  # no field for the endpoint, so it opens the description
+        fields = {"TITLE": title, "ASSET (choose it from the list)": asset,
+                  "WEAKNESS (choose it from the list)": kind, "SEVERITY": severity}
+        texts = {"2-description.txt": "**Endpoint:** %s\n\n%s" % (endpoint, _text(sections, skip=("Impact",))),
+                 "3-impact.txt": sections["Impact"]}
+    else:
+        fields = {"TITLE": title, "ASSET": asset, "ENDPOINT / VULNERABLE COMPONENT": endpoint,
+                  "VULNERABILITY TYPE": kind, "SEVERITY": severity}
+        texts = {"2-proof-of-concept.txt": _text(sections, skip=("Impact", "Suggested fix")),
+                 "3-impact.txt": sections["Impact"], "4-recommended-solution.txt": sections["Suggested fix"]}
+    fields["ATTACHMENTS"] = "\n".join(attachments) or "(none)"
+    return {"1-form-fields.txt": "\n\n".join("%s\n%s" % f for f in fields.items()), **texts}
+
+
 def main(argv=None, ws=None, out=sys.stdout):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("id", help="the finding's folder name (host/bounty finding list)")
+    p.add_argument("--platform", choices=PLATFORMS, help="default: the program's own, else intigriti")
     p.add_argument("--looked-at", action="append", default=[], metavar="FILE")
     a = p.parse_args(argv)
     d = os.path.join(findings.findings_dir(ws or workspace_dir()), a.id)
@@ -176,23 +212,18 @@ def main(argv=None, ws=None, out=sys.stdout):
     front, body = findings.parse(texts["finding.md"])
     sections = split(body)
 
+    own = str(front.get("program")).partition("-")[0]
+    platform = a.platform or (own if own in PLATFORMS else "intigriti")
+    attach = [n for n in names if n not in flows]
     found = problems(front, sections, texts, names, a.looked_at)
+    files = {} if found else form(platform, front, sections, attach + ([ZIP] if flows else []))
+    size = len(files.get("2-description.txt", ""))
+    if platform == "bugcrowd" and size > BUGCROWD_MAX:
+        found = ["the description has %d characters, Bugcrowd's form takes %d" % (size, BUGCROWD_MAX)]
     if found:
         out.write("%d problem(s), nothing written:\n" % len(found) + "".join("- %s\n" % x for x in found))
         return 1
 
-    score, rating, metrics = cvss(front["cvss"])
-    attach = [n for n in names if n not in flows]
-    files = {
-        "1-form-fields.txt": "\n\n".join((
-            "TITLE\n%s" % front["title"], "ASSET\n%s" % front["asset"],
-            "ENDPOINT / VULNERABLE COMPONENT\n%s" % front["endpoint"], "VULNERABILITY TYPE\n%s" % front["type"],
-            "SEVERITY\n%s %s\n%s\n%s" % (score, rating.capitalize(), front["cvss"], "\n".join(metrics)),
-            "ATTACHMENTS\n%s" % ("\n".join(attach + ([ZIP] if flows else [])) or "(none)"))),
-        "2-proof-of-concept.txt": "\n\n".join("## %s\n\n%s" % (h, t) for h, t in sections.items()
-                                              if h not in ("Impact", "Suggested fix")),
-        "3-impact.txt": sections["Impact"],
-        "4-recommended-solution.txt": sections["Suggested fix"]}
     os.makedirs(submit, exist_ok=True)
     for name, text in files.items():
         with open(os.path.join(submit, name), "w", encoding="utf-8") as f:
@@ -203,7 +234,7 @@ def main(argv=None, ws=None, out=sys.stdout):
         with zipfile.ZipFile(os.path.join(submit, ZIP), "w", zipfile.ZIP_DEFLATED) as z:
             for n in flows:
                 z.write(os.path.join(ev, n), n)
-    out.write("%s %s -> %s\n" % (score, rating, submit))
+    out.write("%s %s, for %s's form -> %s\n" % (*cvss(front["cvss"])[:2], PLATFORMS[platform], submit))
     old = {n for n in os.listdir(submit) if not n.startswith(".")} - set(files) - set(attach) - ({ZIP} if flows else set())
     if old:
         out.write("not from this run, so check before attaching: %s\n" % ", ".join(sorted(old)))
