@@ -268,6 +268,30 @@ class Suggestions(unittest.TestCase):
         with self.assertRaises(BountyError):
             scope.decide(self.ws, "search-bff.x.com", True, "test-acme", io.StringIO(), records=[])
 
+    def test_https_side_of_a_host_listed_with_http_only(self):
+        """BE-81: refused as written, so you are asked; nothing opens before you approve it."""
+        url = lambda *values: [{"type": "url", "value": v} for v in values]  # noqa: E731
+        p = prof(url("http://pay.x.com", "http://shop.x.com/app", "http://both.x.com", "https://both.x.com", "http://port.x.com:8080",
+                     "http://*.y.com", "http://old.x.com", "http://a.z.com") + [{"type": "wildcard", "value": "*.z.com"}], url("old.x.com"))
+        self.write(p)
+        d = scope.suggestions(self.ws, "test-acme", records=[])["suggestions"]
+        self.assertEqual([(s["entry"], s["quote"]) for s in d], [({"type": "domain", "value": "pay.x.com"}, "http://pay.x.com"),
+                                                                ({"type": "url", "value": "shop.x.com/app"}, "http://shop.x.com/app")])
+        self.assertIn("only http", d[0]["source"])
+        ok = lambda h, path: gp.decide(recon.load_profile(self.ws, "test-acme")[1], h, h, h, True, "https", 443, path, "tool:x", None).allowed  # noqa: E731
+        self.assertFalse(ok("pay.x.com", "/") or ok("shop.x.com", "/app"))
+        for host in ("pay.x.com", "shop.x.com"):
+            scope.decide(self.ws, host, True, "test-acme", io.StringIO(), records=[])
+        self.assertEqual([ok("pay.x.com", "/"), ok("shop.x.com", "/app/1"), ok("shop.x.com", "/admin")], [True, True, False])
+        self.assertEqual(recon.scope_hosts(self.profile()).count("pay.x.com"), 1)
+        p["scope"]["version"] = "s2"     # a newer scope that still lists it, then one that doesn't
+        self.write(p)
+        self.assertEqual([a["review"] for a in scope.suggestions(self.ws, "test-acme", records=[])["approved"]], [None, None])
+        p["scope"]["in"].pop(0)
+        self.write(p)
+        self.assertEqual([a["review"] for a in scope.suggestions(self.ws, "test-acme", records=[])["approved"]],
+                         ["the program's text no longer says this", None])
+
     def test_first_approval_when_nothing_in_scope_is_enforceable(self):
         self.write(prof([{"type": "other", "value": "Web app", "description": "The API is at https://api.x.com/v0."}],
                         [{"type": "domain", "value": "old.x.com"}]))

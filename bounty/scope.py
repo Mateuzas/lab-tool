@@ -1,5 +1,5 @@
 """Scope gaps (BE-39, CONTRACTS §2.2): hosts a program names outside its scope list, which only you
-can add. Four sources of suggestions, never added on their own:
+can add. Five sources of suggestions, never added on their own:
   - text: a host named in a scope entry's description or the rules text ("the API under
     search-bff.x.com/api/*"), found on sync (`scope_suggestions` in program.json) with the sentence;
   - redirect: an in-scope host answered 30x to a sibling host of the same registrable domain that
@@ -8,6 +8,7 @@ can add. Four sources of suggestions, never added on their own:
     refused as not in scope (flow log: dest, referer);
   - js: a same-organisation host named in an app config/env script `recon js` saved (file, line), or
     used as a URL in any other script it saved from an in-scope host (with an excerpt, BE-46).
+  - http: a host the scope list gives only as http://…, for its https side, which the guard refuses (BE-81).
 A host without a quote of its own gets the sentence that names it by a subdomain label (a vendor or
 backend: "the backend is provided through Clerk" for clerk.x.com). Listed strongest evidence first:
 redirect, quoted, page call, config script, other script, a link to a page elsewhere; alphabetical within
@@ -197,6 +198,20 @@ def rank(s):
     return (5 if s.get("link") else 0 if "location" in e else 1 if s.get("quote") else 2 if "url" in e else 4 if "excerpt" in e else 3, s["host"])
 
 
+def from_http(profile):
+    """The https side of a host the scope list gives only as http://host[/path] (BE-81): refused as written, though the
+    program most likely means the site. Not for a wildcard or an entry with a port; the first path per host."""
+    gp, found = _gp(), {}
+    ins, outs = _compiled(profile, gp)
+    for e in ins:
+        host, path = e.host, e.path or "/"
+        if e.scheme == "http" and not e.port and "*" not in host and host not in found and not any(
+                gp.entry_matches(x, host, "https", 443, path, out) for xs, out in ((ins, False), (outs, True)) for x in xs):
+            found[host] = {"host": host, "entry": {"type": "domain", "value": host} if path == "/" else {"type": "url", "value": host + path},
+                           "quote": e.source, "source": "scope list: only http, so https is refused", "http_only": True}
+    return list(found.values())
+
+
 def from_redirects(profile, records):
     """An in-scope host's 30x to a sibling host (same registrable domain) that isn't in scope:
     [{host, entry, evidence: {from, status, location, ts}}], the latest per host."""
@@ -319,7 +334,7 @@ def _found(ws, handle, profile, records):
     """Every machine-found suggestion, text first (its quote is the best basis); one without a quote
     gets the sentence that names its vendor label, if any."""
     recs = _flow_records(handle) if records is None else records
-    found = (from_text(profile) + from_redirects(profile, recs)   # fresh, not the sync copy
+    found = (from_text(profile) + from_http(profile) + from_redirects(profile, recs)   # fresh, not the sync copy
              + from_calls(profile, recs) + from_js(profile, os.path.join(ws, "work", handle, "js")))
     gp, words, out = _gp(), vendor_words(profile), {h for h, path in named_out(profile) if not path}
     found = [s for s in found if s["host"] not in out]
@@ -356,7 +371,8 @@ def review_reason(profile, approval, ins=None, outs=None):
     if _standing(host, [], outs, gp) == "out":
         return "now out of scope"
     q = approval.get("quote")
-    if q and approval.get("basis") != _versions(profile) and not any(q in t for _, t in _texts(profile)):
+    said = [t for _, t in _texts(profile)] + [e.get("value") or "" for e in (profile.get("scope") or {}).get("in") or []]
+    if q and approval.get("basis") != _versions(profile) and not any(q in t for t in said):
         return "the program's text no longer says this"
     return None
 
@@ -407,7 +423,7 @@ def suggestions(ws, handle, records=None):
             rejected.append(row)
     # a suggestion is shown until decided, and only while it is still outside the scope
     shown = sorted((dict(s, evidence=s.get("evidence")) for h, s in sugg.items()
-                    if h not in decided and not _standing(h, ins, outs, gp)), key=rank)
+                    if h not in decided and (s.get("http_only") or not _standing(h, ins, outs, gp))), key=rank)
     return {"handle": handle, "suggestions": shown, "approved": approved, "rejected": rejected,
             "exceptions": _exceptions(profile)}
 
