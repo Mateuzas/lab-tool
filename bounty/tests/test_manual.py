@@ -48,6 +48,16 @@ class TestProfile(unittest.TestCase):
         prof = manual.build_profile("x", ["*.x.test"], [], 0, None, None, None, None)
         self.assertEqual(prof["rules"]["automation"], "forbidden")
 
+    def test_no_scanners(self):
+        """BE-77: an older guard reads only `automation`, so that must say forbidden."""
+        for argv, want in (((), ("allowed", False)), (("--no-scanners",), ("forbidden", True)), (("--no-scanners", "--rate=0"), ("forbidden", False))):
+            self.ws = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, self.ws)
+            self._add("x", "--scope=a.test", *argv)
+            with open(os.path.join(self.ws, "programs", "manual-x", "program.json"), encoding="utf-8") as f:
+                rules = json.load(f)["rules"]
+            self.assertEqual((rules["automation"], rules["claude_single"]), want, argv)
+
     def _add(self, *argv, **env):
         out = io.StringIO()
         with mock.patch.dict(os.environ, dict({"CLAUDECODE": ""}, **env)):

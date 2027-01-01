@@ -226,7 +226,7 @@ def profile(row, scope, brief, news, prev, fx, now):
     }, notes
 
 
-def load(ws, link, as_json=False, out=sys.stdout, client=None):
+def load(ws, link, as_json=False, out=sys.stdout, client=None, no_scanners=False):
     human_only("only you can load a program: use n in Lab Tool, or run this yourself")
     m = _LINK.match((link or "").strip())
     if not m:
@@ -243,7 +243,7 @@ def load(ws, link, as_json=False, out=sys.stdout, client=None):
         raise BountyError("usage", "Bugcrowd doesn't show you %s's scope: join the program there first" % a.get("name"), 64)
     news = client.read(api + "announcements", {"limit": 10}, missing={}).get("data") or []
     p, notes = profile(row, scope, brief, news, prev, load_ranking(ws)["fx"], iso(utcnow()))
-    return store(ws, p, notes, as_json, out)
+    return store(ws, p, notes, as_json, out, no_scanners)
 
 
 def closed(path, prev, platform, name, state, reason=None):
@@ -253,8 +253,11 @@ def closed(path, prev, platform, name, state, reason=None):
         name, LOADED[platform], (state or "unknown").replace("_", " "), ": " + " ".join(reason.split())[:300].rstrip(".") if reason else ""), 64)
 
 
-def store(ws, p, notes, as_json, out):
+def store(ws, p, notes, as_json, out, no_scanners):
     path = os.path.join(ws, "programs", p["handle"], "program.json")
+    if p["rules"]["automation"] == "forbidden" and not no_scanners:
+        notes.insert(0, 'CHECK, this rule stops Claude too, not only scanners. If the page bans only scanning, load it again with "No scanners"')
+    p["rules"].update({"automation": "forbidden"} if no_scanners else {}, claude_single=no_scanners)
     gp = guard._policy_module()
     try:
         policy = gp.Policy(p, "check", None, p["handle"])

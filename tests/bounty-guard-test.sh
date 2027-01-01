@@ -1134,6 +1134,18 @@ expect "$rc" 6 "recon exposures refused when the program forbids automation"
 host/bounty recon js >/dev/null 2>&1; rc=$?
 expect "$rc" 6 "recon js refused when the program forbids automation"
 
+echo "== (l2) only scanners are banned (BE-77): Claude's single commands work, tools don't"
+use test-acme
+edit_profile 'p["rules"]["automation"] = "forbidden"'
+for _ in $(seq 1 40); do got=$(req claude https://app.acme.test/l4); [ "$got" = "403 automation-forbidden" ] && break; sleep 0.5; done
+expect "$got" "403 automation-forbidden" "a ban stops Claude"
+edit_profile 'p["rules"]["claude_single"] = True'
+for _ in $(seq 1 40); do got=$(req claude https://app.acme.test/l5); [ "$got" = "200 " ] && break; sleep 0.5; done
+expect "$got $(req human -H 'X-Bounty-Actor: tool:mytool' https://app.acme.test/l6)" "200  403 automation-forbidden" "no scanners: Claude allowed, a tool refused"
+docker exec "$C" bounty-run --actor claude -- ffuf -u https://app.acme.test/FUZZ -w /home/hunter/words >/dev/null 2>&1; rc=$?
+host/bounty recon map >/dev/null 2>&1; rc="$rc $?"
+expect "$rc $(host/bounty guard status --json | jget 'd["automation"]')" "6 6 no-scanners" "no scanners: Claude's active tool and recon map refused, guard status says so"
+
 echo "== (m) a profile that breaks while active: refuse all and say why"
 echo test-broken > "$WS/active"
 as_root bounty-ctl reload --expect test-broken >/dev/null 2>&1; rc=$?

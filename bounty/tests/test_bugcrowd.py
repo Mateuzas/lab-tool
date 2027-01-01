@@ -120,6 +120,16 @@ class Bugcrowd(unittest.TestCase):
         self.assertEqual((got["handle"], got["enforced"], got["scope_in"], got["scope_out"]), ("bugcrowd-acme-mbb-og", 2, 5, 3))
         self.assertEqual((self.profile()["rules"]["ai_use"], self.profile()["first_seen_at"]), ("forbidden", "2026-01-01T00:00:00Z"))
 
+    def test_no_scanners_is_your_choice_for_each_load(self):
+        """BE-77: a ban blocks Claude too until you load it with "No scanners"; loading it again without puts that back."""
+        with mock.patch.dict(BRIEF, additional_information="Do not use automated anvil scanners."):
+            for chosen in (False, True, False):
+                out, r = self.load(no_scanners=chosen), self.profile()["rules"]
+                self.assertEqual((r["automation"], r["claude_single"]), ("forbidden", chosen))
+                self.assertEqual(("CHECK, this rule stops Claude too" in out, "no automated tools: Do not use" in out), (not chosen, True))
+        self.load(no_scanners=True)      # no ban on the page: your choice only makes it stricter
+        self.assertEqual(self.profile()["rules"]["automation"], "forbidden")
+
     def test_refuses_what_it_cannot_load(self):
         for link in ("https://bugcrowd.com.evil.test/engagements/acme", "https://hackerone.com/acme", "http://bugcrowd.com/a b", ""):
             self.fails(64, "isn't a Bugcrowd or HackerOne program link", link=link)

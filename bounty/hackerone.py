@@ -114,7 +114,7 @@ def profile(program, rows, exclusions, table, news, prev, fx, now):
     }, notes
 
 
-def load(ws, link, as_json=False, out=sys.stdout, client=None):
+def load(ws, link, as_json=False, out=sys.stdout, client=None, no_scanners=False):
     human_only("only you can load a program: use n in Lab Tool, or run this yourself")
     handle = LINK.match(link.strip())[1]
     client = client or Client(os.environ.get(USERNAME_ENV), os.environ.get(TOKEN_ENV))
@@ -134,4 +134,4 @@ def load(ws, link, as_json=False, out=sys.stdout, client=None):
     news = [x["attributes"] for x in client.read(api + "updates", {"page[size]": 10}, missing={}).get("data") or []]
     p, notes = profile(program, rows, exclusions, [r["attributes"] for r in table.get("data") or []], news, prev,
                        load_ranking(ws)["fx"], iso(utcnow()))
-    return bugcrowd.store(ws, p, notes, as_json, out)
+    return bugcrowd.store(ws, p, notes, as_json, out, no_scanners)

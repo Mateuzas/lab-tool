@@ -388,6 +388,17 @@ class Actors(unittest.TestCase):
         self.assertEqual(decide(p, "www.acme.com", actor="tool:nuclei").reason, "automation-forbidden")
         self.assertTrue(decide(p, "crt.sh", actor="tool:subfinder").allowed)   # recon sources are not the target
 
+    def test_no_scanners(self):
+        """BE-77: you said the program only bans scanning: tools stay refused, Claude's single commands don't."""
+        why = lambda p, actor: decide(p, "www.acme.com", actor=actor).reason
+        p = pol(profile(automation="forbidden", claude_single=True))
+        self.assertEqual([why(p, a) for a in ("human", "claude", "tool:nuclei", "tool:unknown")],
+                         [None, None, "automation-forbidden", "automation-forbidden"])
+        self.assertEqual((p.describe()["automation"], pol(profile(automation="forbidden")).describe()["automation"]), ("no-scanners", "forbidden"))
+        for stricter in ({"claude_single": "yes"}, {"claude_single": True, "rate_limit_rps": 0}, {"claude_single": True, "ai_use": "forbidden"}):
+            p = pol(profile(**dict({"automation": "forbidden"}, **stricter)))
+            self.assertEqual((why(p, "claude"), p.describe()["automation"] == "no-scanners"), ("automation-forbidden", "ai_use" in stricter), stricter)
+
     def test_rps_null_defaults_to_2(self):
         p = pol(profile(rate_limit_rps=None, automation="unknown"))
         self.assertEqual(p.rps, 2.0)

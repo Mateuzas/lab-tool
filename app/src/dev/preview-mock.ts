@@ -112,7 +112,7 @@ const MANUAL = new URLSearchParams(location.search).get("m") === "0" || progMode
     { handle: "bugcrowd-example-paused", name: "Example Paused", scope_in: 2, scope_out: 0, authorized_by: null, expires: null,
       url: "https://bugcrowd.com/engagements/example-paused", status: "suspended", synced_at: iso(60 * 24 * 9), max_usd: null },
     { handle: "hackerone-example-forge", name: "Example Forge", scope_in: 5029, scope_out: 3, authorized_by: null, expires: null,
-      url: "https://hackerone.com/example_forge", status: "open", synced_at: iso(60 * 5), max_usd: 5000 },
+      url: "https://hackerone.com/example_forge", status: "open", synced_at: iso(60 * 5), max_usd: 5000, no_scanners: true },
   ] : []),
 ];
 let lastSync: string | null = progMode.startsWith("empty") ? null : iso(14);
@@ -472,8 +472,9 @@ async function bountyRefresh(channel: { id: number }) {
       if (/hackerone\.com\/new/.test(String(args.link))) throw "Your HackerOne token isn't saved yet. In Terminal, run ~/Developer/kali-lab/scripts/save-hackerone-key.sh, then try again.";
       if (/hackerone\.com\/slow/.test(String(args.link))) await sleep(60000);
       const m = MANUAL.find((x) => x.url === args.link);
-      if (m) m.synced_at = iso(0);
+      if (m) Object.assign(m, { synced_at: iso(0), no_scanners: args.noScanners });
       return { handle: m?.handle ?? "bugcrowd-example-anvils", name: m?.name ?? "Example Anvils", enforced: 6, scope_in: 11, scope_out: 14, notes: [
+        ...(args.noScanners ? [] : ['CHECK, this rule stops Claude too, not only scanners. If the page bans only scanning, load it again with "No scanners"']),
         "header rule: X-Bug-Bounty: <bugcrowdusername>", "rate rule: Send at most 5 requests per second.",
         "no automated tools: Scanners are forbidden here.",
         "CHECK, out of scope but not a host the guard can block: Any third-party website that Example Anvils doesn't run"] };

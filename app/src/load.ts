@@ -24,6 +24,7 @@ export function setupLoad(opts: { onLoaded: (handle: string) => void; onClose: (
   const text = (id: string) => $<HTMLInputElement | HTMLTextAreaElement>(id).value.trim();
   const isManual = () => kinds.some((r) => r.checked && r.value === "manual");
   const link = $<HTMLInputElement>("ld-link");
+  const noScanners = $<HTMLInputElement>("ld-noscan");
   const line = $("ld-state");
   const notes = $("ld-notes");
 
@@ -53,7 +54,7 @@ export function setupLoad(opts: { onLoaded: (handle: string) => void; onClose: (
     const lines = (id: string) => text(id).split("\n").map((l) => l.trim()).filter(Boolean);
     const rate = Number(text("ld-rate").replace(",", ".") || NaN);
     const target = { name: text("ld-name"), scopeIn: lines("ld-in"), scopeOut: lines("ld-out"), rate, authorizedBy: text("ld-by"),
-      note: text("ld-note"), expires: text("ld-expires"), header: text("ld-header"), replace };
+      note: text("ld-note"), expires: text("ld-expires"), header: text("ld-header"), noScanners: noScanners.checked, replace };
     const missing = !target.name ? ["ld-name", "Give the target a name."] : !target.scopeIn.length ? ["ld-in", "Add at least one line that is in scope."]
       : !(rate >= 0 && rate < Infinity) ? ["ld-rate", "Requests per second must be a number, 0 or more."]
       : !target.authorizedBy ? ["ld-by", "Say who allowed the test."] : null;
@@ -83,7 +84,7 @@ export function setupLoad(opts: { onLoaded: (handle: string) => void; onClose: (
     busy = true;
     draw(/hackerone\.com\//.test(link.value) ? "Loading from HackerOne… A program with thousands of targets takes a few minutes." : "Loading from Bugcrowd…");
     try {
-      const p = await invoke<LoadedProgram>("bounty_program_load", { link: link.value });
+      const p = await invoke<LoadedProgram>("bounty_program_load", { link: link.value, noScanners: noScanners.checked });
       draw(describeLoad(p), "", p.notes);
       opts.onLoaded(p.handle);
     } catch (e) {
@@ -108,12 +109,15 @@ export function setupLoad(opts: { onLoaded: (handle: string) => void; onClose: (
     else if (e.metaKey) { e.preventDefault(); form.requestSubmit(); }
   });
   form.addEventListener("input", () => { if (!busy) { replace = false; drawKind(); } });   // "replace" was asked about what was typed then
-  $("ld-kind").addEventListener("change", () => draw(""));
+  $("ld-kind").addEventListener("change", () => { noScanners.checked = false; draw(""); });
+  link.addEventListener("input", () => { noScanners.checked = false; });   // it was said about the other program
 
   return {
-    /** `url`: the selected loaded program's link, so Enter loads it again. `manual`: start with the form for a manual target. */
-    open(url: string, manual: boolean) {
+    /** `url`: the selected loaded program's link, so Enter loads it again, with the same "No scanners" choice as now.
+     *  `manual`: start with the form for a manual target. */
+    open(url: string, manual: boolean, noScan: boolean) {
       if (!busy) {
+        if (!manual) noScanners.checked = noScan;
         link.value = url;
         kinds.forEach((r) => { r.checked = (r.value === "manual") === manual; });
         draw("");

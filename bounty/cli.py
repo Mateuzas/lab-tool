@@ -29,6 +29,7 @@ from bounty.store import Store
 from bounty.util import BountyError, parse_time, utcnow, workspace_dir, write_json
 
 TOKEN_ENV = "INTIGRITI_TOKEN"
+NO_SCANNERS = "its rules ban scanning only: every automated tool stays off, Claude's single commands still work (BE-77)"
 
 
 class _Parser(argparse.ArgumentParser):
@@ -90,6 +91,7 @@ def build_parser():
     pl = prs.add_parser("load", help="load one Bugcrowd or HackerOne program by its link, or load it again (you only; "
                                      "run via scripts/secrets.sh exec bugcrowd -- or exec hackerone --, CONTRACTS §2.5)")
     pl.add_argument("link")
+    pl.add_argument("--no-scanners", action="store_true", help=NO_SCANNERS + "; say it on every load, without it the page's own ban counts")
     pl.add_argument("--json", action="store_true")
     psh = prs.add_parser("show", help="one program at a glance: scope, rules, legal basis, recon, findings, time")
     psh.add_argument("handle", nargs="?", help="default: the guard's active program")
@@ -128,6 +130,7 @@ def build_parser():
     ma.add_argument("--out", action="append", metavar="ENTRY", help="out-of-scope entry (repeatable)")
     ma.add_argument("--rate", type=float, default=5.0, metavar="RPS",
                     help="max requests/second (default 5; 0 = no automated tools)")
+    ma.add_argument("--no-scanners", action="store_true", help=NO_SCANNERS)
     ma.add_argument("--header", help="a required request header, 'Name: value'")
     ma.add_argument("--authorized-by", help="who owns the system and authorised the test")
     ma.add_argument("--auth-note", metavar="PATH", help="path to the written authorisation (kept, not copied)")
@@ -475,7 +478,8 @@ def main(argv=None):
         ("flows", None): cmd_flows,
         ("guard", "status"): lambda a, w: guard_mod.guard_status(a.json),
         ("program", "apply-state"): cmd_apply_state,
-        ("program", "load"): lambda a, w: (hackerone_mod if hackerone_mod.LINK.match(a.link.strip()) else bugcrowd_mod).load(w, a.link, a.json),
+        ("program", "load"): lambda a, w: (hackerone_mod if hackerone_mod.LINK.match(a.link.strip()) else bugcrowd_mod).load(
+            w, a.link, a.json, no_scanners=a.no_scanners),
         ("program", "use"): lambda a, w: guard_mod.program_use(w, a.handle),
         ("manual", "add"): lambda a, w: manual_mod.add(w, a, sys.stdout),
         ("burp", None): cmd_burp,

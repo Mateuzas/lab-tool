@@ -32,7 +32,7 @@ def summary(ws, handle):
         "detail_error": profile.get("detail_error"), "unlisted_since": profile.get("unlisted_since"),
         "bounty": profile.get("bounty"), "legal_basis": profile.get("legal_basis"),
         "authorization": profile.get("authorization"),
-        "rules": {k: rules.get(k) for k in ("rate_limit_rps", "automation", "ai_use", "request_header",
+        "rules": {k: rules.get(k) for k in ("rate_limit_rps", "automation", "claude_single", "ai_use", "request_header",
                                               "user_agent", "intigriti_me", "safe_harbour")},
         "scope": {"in": [(e.get("type"), e.get("value")) for e in scope.get("in") or []],
                   "out": [(e.get("type"), e.get("value")) for e in scope.get("out") or []]},
@@ -65,7 +65,7 @@ def show(ws, handle=None, as_json=False, out=sys.stdout):
     if b.get("max"):
         w("bounty: %s–%s %s\n" % (b.get("min"), b.get("max"), b.get("currency") or ""))
     w("rules: %s req/s, automation %s, AI %s%s%s\n" % (
-        r["rate_limit_rps"], r["automation"], r["ai_use"],
+        r["rate_limit_rps"], "no-scanners" if r["claude_single"] else r["automation"], r["ai_use"],
         (", header " + r["request_header"]) if r["request_header"] else "",
         ", @intigriti.me accounts" if r["intigriti_me"] else ""))
     w("legal basis: %s" % s["legal_basis"])
