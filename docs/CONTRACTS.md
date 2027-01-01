@@ -890,7 +890,8 @@ never sent. It fetches the seed scripts, parses each for a webpack chunk-filenam
 and `({map}[id]||id)`; keys quoted or unquoted, numeric keys normalised: `8e3` = `8000`), joins the
 chunk names to the public path (`X.p`, or the runtime's folder for an automatic one) and fetches
 every chunk. ES modules / Vite / Module Federation (BE-40): each seed host's start page `/` is fetched
-once for `<script src>` (incl. `type="module"`) and `<link rel="modulepreload">`; every script is
+once for `<script src>` (incl. `type="module"`), `<link rel="modulepreload">` and the script addresses its inline scripts name or import
+(BE-80: absolute or from `/`, `.js`/`.mjs`, also with escaped slashes); every script is
 parsed for `import … from "…"` / `export … from "…"`, `import("…")`, `new URL("…", import.meta.url)`,
 Vite preload dep arrays (`__vitePreload(…, ["assets/x.js"])`, `__vite__mapDeps`; joined to the app's
 base, guessed from the importer's path), `__federation_import("…")` and `remoteEntry.js` strings

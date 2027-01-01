@@ -7,6 +7,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -103,6 +104,35 @@ class EsModules(unittest.TestCase):
                          [A + "index-D1.js", A + "vendor-BxY12.js", "https://cdn.other.test/lib.js"])
         self.assertEqual(jc.html_scripts("https://app.acme.test/", '<script src="http://[x"></script><script>1</script>'
                                          '<script src="data:,1"></script><script src=/a.js></script>'), ["https://app.acme.test/a.js"])
+
+    def test_scripts_named_in_an_inline_script(self):
+        """BE-80: a page may list its bundle in its own script instead of a tag."""
+        page = "https://app.acme.test/shop/"
+        for code, want in (
+                ('window.__MAP__=[{"tag":"script","src":"https://app.acme.test/assets/index-D1.js","type":"module"},{"href":"/a.css"}]', [A + "index-D1.js"]),
+                ('{"js":"\\/assets\\/index-D1.js?v=2","img":"/logo.png"}', [A + "index-D1.js?v=2"]),
+                ('{"js":"\\u002Fassets\\u002findex-D1.js"}', [A + "index-D1.js"]),
+                ('let m=JSON.parse("{\\"src\\":\\"/assets/index-D1.js\\"}")', [A + "index-D1.js"]),
+                ("s.src='//cdn.other.test/lib.mjs'", ["https://cdn.other.test/lib.mjs"]),
+                ('import"/assets/index-D1.js";import * as r from "./root-1.js"', [A + "index-D1.js", page + "root-1.js"]),
+                ('var a="app.js is small", b="/js/"+x+".js", c=`/${v}/x.js`, d="http://[x.js", e="/docs/js"', []),
+                ('import("http://[x.js")', [])):
+            self.assertEqual(jc.html_scripts(page, '<p>"/no.js"</p><SCRIPT type="x">%s</SCRIPT ><p>"/no.js"</p>' % code), want, code)
+        self.assertEqual(jc.html_scripts(page, '<script src="/a.js"></script><script>x="/b.js";y="/a.js"</script><script>"/c.js"'),
+                         ["https://app.acme.test/" + n for n in ("a.js", "b.js", "c.js")])
+
+    def test_a_broken_address_is_skipped(self):
+        """One bad address in a target's script used to end the whole run."""
+        self.assertEqual(jc.module_urls(A + "a.js", 'import("http://[x.js");import("./b.js")'), [A + "b.js"])
+        self.assertIsNone(jc.source_map_ref("x//# sourceMappingURL=http://[x.map", A + "a.js"))
+        self.assertEqual(jc.chunk_base(A + "a.js", 'r.p="http://[";', "x.js"), A)
+
+    def test_a_hostile_page_is_quick(self):
+        t = time.monotonic()
+        for text in ("<script>" * 50000, "<script>'/" + ".js?" * 50000, "<script>" + "'/a" * 100000, "<script>" + "\\/" * 200000,
+                     "<script>" + "import " * 30000, "<script>" + "export{a," * 30000, "<script>import" + " " * 200000):
+            jc.html_scripts("https://app.acme.test/", text)
+        self.assertLess(time.monotonic() - t, 5)
 
     def test_no_modules(self):
         self.assertEqual(jc.module_urls(A + "a.js", 'var important="x";a.import("y");"./z.png";'), [])
