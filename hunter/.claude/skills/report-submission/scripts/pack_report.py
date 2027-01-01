@@ -1,6 +1,6 @@
 """Check a finding, then split it into <finding>/submit/ the way the platform's submission form asks for it.
 
-  python3 pack_report.py <finding id> [--platform intigriti|bugcrowd|hackerone] [--looked-at FILE ...]
+  python3 pack_report.py <finding id> [--platform intigriti|bugcrowd|hackerone] [--looked-at FILE ...] [--no-picture]
 
 Writes nothing while a problem is left. Sends nothing anywhere. Problems name files and fields, never
 values. --looked-at: you opened this file and its personal data may go out (credentials never pass).
@@ -27,7 +27,7 @@ BUGCROWD = {"Summary": "Overview of the Vulnerability", "Impact": "Business Impa
             "Steps to reproduce": "Steps to Reproduce", "Evidence": "Proof of Concept (PoC)"}
 PLATFORMS = {"intigriti": "Intigriti", "bugcrowd": "Bugcrowd", "hackerone": "HackerOne"}
 BUGCROWD_MAX = 25000  # characters, from Bugcrowd's "Reporting a Bug" page
-PICTURES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".mov", ".webm", ".pdf")  # only a person can check these
+PICTURES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".mov", ".webm")  # only a person can check these
 _CIA = {"N": ("None", 0), "L": ("Low", .22), "H": ("High", .56)}
 METRICS = {  # shortcut: CVSS 3.1 only, add 4.0 when a program asks for it
     "AV": ("Attack vector", {"N": ("Network", .85), "A": ("Adjacent", .62), "L": ("Local", .55), "P": ("Physical", .2)}),
@@ -57,7 +57,7 @@ _EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@(?!(?:intigriti\.me|wearehackerone\.c
 _OPAQUE = re.compile(r"(--oauth2-bearer)[ \t=]+([^\s|]+)|\b(cookies)\s*=\s*\{([^{}]*)\}")  # curl's token; Python's dict
 _TRACING = re.compile(r"^x-amzn-trace-id:.*$", re.I | re.M)  # a log ID, although it can say session=...
 # a file named in the evidence table; a full ID there can be anything (a chat, an object)
-_NAMED = re.compile(r"`([0-9a-f]{8}|[\w.-]+\.(?:txt|json|html|pdf|png|jpe?g|gif|mp4|mov|webm))`")
+_NAMED = re.compile(r"`([0-9a-f]{8}|[\w.-]+\.(?:txt|json|html|pdf|png|jpe?g|gif|webp|mp4|mov|webm|py|sh))`")
 
 
 def split(body):
@@ -148,8 +148,8 @@ def problems(front, sections, texts, names, looked_at):
     report = "\n".join(sections.values())
     out += ["evidence/%s is not named in the report" % n for n in names
             if n.removesuffix(".txt") not in report and "`%s`" % n[:8] not in report]
-    out += ["evidence/%s can't be checked for credentials: attach single requests (.txt) or a picture" % n
-            for n in names if n not in texts and not n.lower().endswith(PICTURES)]
+    out += ["evidence/%s can't be checked for credentials: attach single requests, a script or another text file, or a picture"
+            % n for n in names if n not in texts and not n.lower().endswith((*PICTURES, ".pdf"))]
     out += ["the report names `%s`, but evidence/ has no such file" % n
             for n in _NAMED.findall(sections.get("Evidence", "")) if not any(f.startswith(n) for f in names)]
     for name, text in texts.items():
@@ -195,6 +195,7 @@ def main(argv=None, ws=None, out=sys.stdout):
     p.add_argument("id", help="the finding's folder name (host/bounty finding list)")
     p.add_argument("--platform", choices=PLATFORMS, help="default: the program's own, else intigriti")
     p.add_argument("--looked-at", action="append", default=[], metavar="FILE")
+    p.add_argument("--no-picture", action="store_true", help="Bugcrowd, HackerOne: pack without visible proof")
     a = p.parse_args(argv)
     d = os.path.join(findings.findings_dir(ws or workspace_dir()), a.id)
     if os.path.basename(a.id) != a.id or not os.path.isfile(os.path.join(d, "finding.md")):
@@ -216,6 +217,9 @@ def main(argv=None, ws=None, out=sys.stdout):
     platform = a.platform or (own if own in PLATFORMS else "intigriti")
     attach = [n for n in names if n not in flows]
     found = problems(front, sections, texts, names, a.looked_at)
+    if platform != "intigriti" and not a.no_picture and not any(n.lower().endswith(PICTURES) for n in names):
+        found.append("evidence/ has no picture or video of the attack: add a screenshot or a short recording "
+                     "(--no-picture packs without one)")
     files = {} if found else form(platform, front, sections, attach + ([ZIP] if flows else []))
     size = len(files.get("2-description.txt", ""))
     if platform == "bugcrowd" and size > BUGCROWD_MAX:
