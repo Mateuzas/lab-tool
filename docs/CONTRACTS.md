@@ -89,6 +89,7 @@ Built from the API (docs/research/intigriti-api.md). `raw/` keeps the responses 
     "safe_harbour": true,
     "rate_limit_rps": 5,                     // automatedTooling; null = not stated
     "automation": "allowed",                 // allowed (rps > 0) | forbidden (rps == 0) | unknown (null)
+    "claude_single": false,                  // true = you said only scanning is banned: see §3.1 step 6 (BE-77)
     "intigriti_me": true,                    // test accounts must use your @intigriti.me address
     "user_agent": null,                      // required User-Agent template, or null
     "request_header": "X-Intigriti-Username: {Username}",   // template, or null
@@ -218,7 +219,7 @@ Stored as `programs/<h>/page.json`: `{"saved_at", "basis": [scope version, rules
 
 A system you were **authorised by its owner** to test directly, outside any platform.
 `host/bounty manual add "<name>" --scope <entry>... [--out <entry>...] [--rate <rps>]
-[--header 'Name: value'] [--authorized-by <who>] [--auth-note <path>] [--expires <date>] [--force] [--json]` (human only) writes a
+[--header 'Name: value'] [--authorized-by <who>] [--auth-note <path>] [--expires <date>] [--no-scanners] [--force] [--json]` (human only) writes a
 profile at `programs/manual-<slug>/program.json` with `platform: "manual"`, `legal_basis:
 "authorization"` and an `authorization` object `{owner, note_path, granted_at, expires}`. The guard
 enforces it exactly like a platform profile (it reads scope and rules, not `legal_basis`). `sync`,
@@ -227,7 +228,7 @@ enforces it exactly like a platform profile (it reads scope and rules, not `lega
 name (64), and so is a rate that isn't a number. An existing target needs `--force`. `--json`: `{handle, scope_in, scope_out}`. Activate with `u` in the app, or `host/bounty guard start && host/bounty program use manual-<slug>`.
 
 ## 2.5 Bugcrowd programs you load (BE-66, ADR 014)
-`scripts/secrets.sh exec bugcrowd -- host/bounty program load LINK [--json]` (human only; `n` in the app) reads one program
+`scripts/secrets.sh exec bugcrowd -- host/bounty program load LINK [--no-scanners] [--json]` (human only; `n` in the app) reads one program
 through `https://hacker-api.bugcrowd.com/v1` with your token: the engagement list until the link's code matches (it has no
 filter), then scope, brief and the 10 newest announcements. ≤ 1 request/s, no other host, no redirects. Loading again
 updates it, keeping `first_seen_at` and your `ai_use` tag. Nothing else refreshes it: sync, rank, changes and the notifier skip it.
@@ -240,7 +241,8 @@ Writes `programs/bugcrowd-<slug>/program.json`, the §2 shape with `platform: "b
 - `rules`: `request_header`, `user_agent`, `rate_limit_rps` (the lowest one named) and `automation: "forbidden"` come from
   sentences of the brief and of the targets' and exclusions' own notes, not from announcements ("less than N" = N - 1; a
   number written as a word only lowers the default 2 req/s). A tool rule listed under a heading like "Disqualifiers" or
-  "Prohibited" counts as a ban; one about reports or scanner output doesn't (BE-73). Not found = null / `unknown`, so 2 req/s. `ai_use` is `unknown`.
+  "Prohibited" counts as a ban, for Claude too: a `CHECK` note names "No scanners" (`--no-scanners`, §3.1), your word that only
+  scanning is banned. It holds for that load only; the app keeps your tick when it loads the same program again. One about reports or scanner output doesn't (BE-73). Not found = null / `unknown`, so 2 req/s. `ai_use` is `unknown`.
   `text` is the whole page (exclusions' notes are in `scope.out`): `program page` shows it, there is no `page.json`, and `--save`/`--load` are refused (64).
 - `notes` (printed and in `--json`, not stored): the sentence behind each rule; `CHECK, …` for a line that may be a
   header, tool, AI or test account rule, hosts and paths the page names under an "out of scope" heading that the guard opens all the same (with the wildcard that opens them), an attached file (the API names it, only the site has it), an exclusion the guard can't block, an in-scope
@@ -285,7 +287,10 @@ header. **All three must agree** (case-insensitive, trailing dot removed), other
    `HUMAN_MAX_WAIT_S`, BE-41: a browser waits minutes, so a 60-chunk page load queues at the program's
    rate instead of being refused), then `rate-limited`. Rate = `rules.rate_limit_rps`;
    null → 2 req/s; 0 → only `--actor human` traffic (Burp, your terminal), tools and Claude refused
-   with `automation-forbidden`
+   with `automation-forbidden`. `automation: "forbidden"` refuses the same, except that with `claude_single: true` (BE-77, set only by
+   your "No scanners" choice on a manual target or a loaded program; no effect at rate 0 or with `ai_use: "forbidden"`) Claude's own
+   commands pass, each still approved by you; `bounty-run` refuses its active tools (§12.2). How many requests one approved command
+   sends isn't counted. An older guard ignores the field and stays strict
    Tools and Claude are strictly spaced (one request per 1/rps). Your own (human) category `target`
    traffic has a separate bucket that may burst up to 20 requests (a page load), sustained average
    ≤ the program's rps (BE-32). Human and tools running at once can together reach up to 2× rps
@@ -578,7 +583,7 @@ looked up once per guard start via a `recon-source` and logged on every line.
 | `program scope [suggestions\|approve\|reject] [HOST] [--handle H] [--json]` | §2.2; approve/reject human only | 0, 64 |
 | `program scope except\|unexcept URL [--handle H]` | §2.3; human only | 0, 64 |
 | `program page [H] [--save] [--json]` | §2.4: everything saved about the program's page; `--save` stores stdin, human only | 0, 64 |
-| `program load LINK [--json]` | §2.5, §2.6: load or update one Bugcrowd or HackerOne program; human only | 0, 2, 3, 64 |
+| `program load LINK [--no-scanners] [--json]` | §2.5, §2.6: load or update one Bugcrowd or HackerOne program; human only | 0, 2, 3, 64 |
 | `program show [H] [--json]` | profile, scope, rules, legal basis, application, recon/findings/time summary; H defaults to the guard's active program | 0, 64 |
 | `guard start` / `guard stop [--purge]` | start `kali-bounty` (stops `kali-lab`) / remove it (`--purge` also the guard volume) | 0, 5 Docker not running |
 | `guard status [--json]` | `guard.json` via docker exec | 0, 5 |
@@ -975,10 +980,10 @@ than **24 h** (was 7 days).
 ### 11.3 Manual targets in the app (BE-23)
 `bounty_use`, `bounty_guard_status` and the handle check accept `^(intigriti|manual|bugcrowd|hackerone)-[a-z0-9-]{1,100}$`.
 `bounty_manual_list()` → `[{handle, name, scope_in: int, scope_out: int, authorized_by, expires, url, status, synced_at,
-max_usd}]` from `programs/manual-*/program.json`, `programs/bugcrowd-*/program.json` and `programs/hackerone-*/program.json`
+max_usd, no_scanners}]` from `programs/manual-*/program.json`, `programs/bugcrowd-*/program.json` and `programs/hackerone-*/program.json`
 (`max_usd` only for amounts in USD).
-`bounty_program_load(link)` → the §2.5 `--json` object (BE-66); `n` opens its dialog, filled in when a loaded program's row is
-selected. `bounty_manual_add({name, scopeIn, scopeOut, rate, authorizedBy, note, expires, header, replace})` → the §2.1 `--json`
+`bounty_program_load(link, noScanners)` → the §2.5 `--json` object (BE-66); `n` opens its dialog, filled in when a loaded program's row is
+selected. `bounty_manual_add({name, scopeIn, scopeOut, rate, authorizedBy, note, expires, header, noScanners, replace})` → the §2.1 `--json`
 object (BE-68): the dialog's other choice, picked when a manual target is selected. A name that is taken comes back as an
 error; the form then offers "Replace target", until anything in it changes. Loaded programs are a **Bugcrowd** and a **HackerOne** section above the manual targets. `open_program` also takes
 `https://bugcrowd.com/engagements/…` and `https://hackerone.com/<handle>`. UI (FE-7): a compact **Manual targets** section under the

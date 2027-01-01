@@ -46,6 +46,8 @@ owner's written permission should be recorded (`host/bounty manual add ... --aut
   send to: for missing scripts, ask the user to open that part of the app in Burp's browser.
 - A stderr `bounty-guard: REFUSED` line (or a body starting `bounty-guard REFUSED`) means the
   guard refused that request, not the target: never report it as the target's 403.
+- `automation no-scanners` in `guard status`: the program bans scanning. Send single requests you chose
+  by hand, each in its own command: no loops, no lists of paths or values, no scripts that send many.
 - Respect the rate limit and the program rules (no DoS, no brute force of real accounts, no
   social engineering, test accounts only).
 - If a response contains another real user's personal data, **stop**, tell the user, and don't

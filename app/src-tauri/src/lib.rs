@@ -247,8 +247,8 @@ async fn bounty_set_application(handle: String, state: String) -> Result<(), Str
 
 /// Load one Bugcrowd or HackerOne program by its link, or load it again (CONTRACTS §2.5).
 #[tauri::command]
-async fn bounty_program_load(link: String) -> Result<bounty::LoadedProgram, String> {
-    tauri::async_runtime::spawn_blocking(move || bounty::load_program(&link)).await.map_err(|e| e.to_string())?
+async fn bounty_program_load(link: String, no_scanners: bool) -> Result<bounty::LoadedProgram, String> {
+    tauri::async_runtime::spawn_blocking(move || bounty::load_program(&link, no_scanners)).await.map_err(|e| e.to_string())?
 }
 
 /// Add a target you may test outside a platform, or replace one (CONTRACTS §2.1).

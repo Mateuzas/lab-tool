@@ -707,7 +707,7 @@ pub struct LoadedProgram {
     pub notes: Vec<String>,
 }
 
-pub fn load_program(link: &str) -> Result<LoadedProgram, String> {
+pub fn load_program(link: &str, no_scanners: bool) -> Result<LoadedProgram, String> {
     let link = link.trim();
     if link.is_empty() || link.len() > 500 || link.chars().any(char::is_control) {
         return Err("Paste the program's link.".into());
@@ -717,7 +717,10 @@ pub fn load_program(link: &str) -> Result<LoadedProgram, String> {
     if !repo.join(format!("workspace/secrets/{secret}.enc.yaml")).is_file() {
         return Err(format!("Your {name} token isn't saved yet. In Terminal, run ~/Developer/kali-lab/scripts/save-{secret}-key.sh, then try again."));
     }
-    let out = cli(&repo, "scripts/secrets.sh", &["exec", secret, "--", "host/bounty", "program", "load", "--json", "--", link])
+    let mut args = vec!["exec", secret, "--", "host/bounty", "program", "load", "--json"];
+    args.extend(no_scanners.then_some("--no-scanners"));
+    args.extend(["--", link]);
+    let out = cli(&repo, "scripts/secrets.sh", &args)
         .output()
         .map_err(|e| format!("couldn't run program load: {e}"))?;
     if !out.status.success() {
@@ -739,6 +742,7 @@ pub struct NewTarget {
     pub note: String,
     pub expires: String,
     pub header: String,
+    pub no_scanners: bool,
     pub replace: bool,
 }
 
@@ -756,6 +760,9 @@ pub fn manual_add_args(t: &NewTarget) -> Result<Vec<String>, String> {
     let one = [("authorized-by", &t.authorized_by), ("auth-note", &t.note), ("expires", &t.expires), ("header", &t.header)];
     let fields = t.scope_in.iter().map(|v| ("scope", v)).chain(t.scope_out.iter().map(|v| ("out", v))).chain(one);
     args.extend(fields.filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| format!("--{k}={}", v.trim())));
+    if t.no_scanners {
+        args.push("--no-scanners".into());
+    }
     if t.replace {
         args.push("--force".into());
     }
@@ -791,6 +798,8 @@ pub struct ManualTarget {
     pub status: Option<String>,
     pub synced_at: Option<String>,
     pub max_usd: Option<f64>,
+    /// Your "No scanners" choice: Claude's single commands stay allowed (BE-77).
+    pub no_scanners: bool,
 }
 
 /// A `programs/manual-*`, `bugcrowd-*` or `hackerone-*` program.json -> ManualTarget (None if it isn't a valid one).
@@ -813,6 +822,7 @@ pub fn parse_manual(v: &Value) -> Option<ManualTarget> {
         status: str_of(v, "status"),
         synced_at: str_of(v, "synced_at"),
         max_usd: v.pointer("/bounty/max").and_then(Value::as_f64).filter(|_| v.pointer("/bounty/currency").and_then(Value::as_str) == Some("USD")),
+        no_scanners: v.pointer("/rules/claude_single") == Some(&Value::Bool(true)),
     })
 }
 
@@ -1860,7 +1870,7 @@ mod tests {
         assert!(handle_ok("intigriti-dropbox"));
         assert!(handle_ok(&format!("intigriti-{}", "a".repeat(100))));
         assert!(handle_ok("manual-friends-site") && handle_ok("bugcrowd-acme-mbb-og") && handle_ok("hackerone-acme"));
-        assert!(load_program("a\nb").is_err() && load_program(" ").is_err());
+        assert!(load_program("a\nb", false).is_err() && load_program(" ", false).is_err());
         assert!(!handle_ok("manual-"));
         assert!(!handle_ok("manual-A"));
         assert!(!handle_ok("other-x"));
@@ -1878,8 +1888,8 @@ mod tests {
                             rate: 2.5, header: "X-Who: me".into(), ..Default::default() };
         assert_eq!(manual_add_args(&t).unwrap(),
                    ["manual", "add", "--json", "--rate=2.5", "--scope=*.a.test", "--out=--force", "--header=X-Who: me", "--", "--force"]);
-        let again = manual_add_args(&NewTarget { name: "x".into(), replace: true, ..Default::default() }).unwrap();
-        assert_eq!(again[3..], ["--rate=0", "--force", "--", "x"]);
+        let again = manual_add_args(&NewTarget { name: "x".into(), no_scanners: true, replace: true, ..Default::default() }).unwrap();
+        assert_eq!(again[3..], ["--rate=0", "--no-scanners", "--force", "--", "x"]);
         assert!(manual_add_args(&NewTarget::default()).is_err());
         assert!(manual_add_args(&NewTarget { name: "x".into(), note: "a\nb".into(), ..Default::default() }).is_err());
     }
@@ -1896,7 +1906,7 @@ mod tests {
         assert_eq!(parse_manual(&v), Some(ManualTarget {
             handle: "manual-friends-site".into(), name: "Friend's site".into(), scope_in: 2, scope_out: 1,
             authorized_by: Some("Jonas".into()), expires: Some("2026-12-31".into()),
-            url: None, status: None, synced_at: None, max_usd: None,
+            url: None, status: None, synced_at: None, max_usd: None, no_scanners: false,
         }));
         let mut crowd = v.clone();
         for (k, x) in [("handle", "bugcrowd-acme"), ("platform", "bugcrowd"), ("status", "open"), ("url", "https://bugcrowd.com/engagements/acme")] {
@@ -1905,6 +1915,8 @@ mod tests {
         crowd["bounty"] = serde_json::json!({"max": 2500, "currency": "USD"});
         let c = parse_manual(&crowd).unwrap();
         assert_eq!((c.status.as_deref(), c.max_usd), (Some("open"), Some(2500.0)));
+        crowd["rules"] = serde_json::json!({"automation": "forbidden", "claude_single": true});
+        assert!(!c.no_scanners && parse_manual(&crowd).unwrap().no_scanners);
         crowd["bounty"]["currency"] = "EUR".into();
         assert_eq!(parse_manual(&crowd).unwrap().max_usd, None);
         crowd["platform"] = "manual".into();

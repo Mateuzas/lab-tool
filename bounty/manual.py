@@ -58,14 +58,15 @@ def classify(value):
 
 
 def build_profile(name, scope_in, scope_out, rate_rps, request_header, authorized_by,
-                  note_path, expires):
+                  note_path, expires, no_scanners=False):
     now = _now()
     if not scope_in:
         raise BountyError("usage", "a manual target needs at least one --scope entry", 64)
     rules = {
         "version": None, "changed_at": now, "safe_harbour": None,
         "rate_limit_rps": rate_rps,
-        "automation": "allowed" if (rate_rps is None or rate_rps > 0) else "forbidden",
+        "automation": "forbidden" if rate_rps == 0 or no_scanners else "allowed",
+        "claude_single": no_scanners and rate_rps != 0,
         "intigriti_me": False, "user_agent": None,
         "request_header": request_header, "ai_use": "unknown",
         "text": "Manual target. Authorised by: %s." % (authorized_by or "(unrecorded)"),
@@ -99,7 +100,7 @@ def add(ws, args, out):
         if not os.path.isfile(note_path):
             raise BountyError("usage", "there is no file at %s" % args.auth_note, 64)
     profile = build_profile(args.name, args.scope or [], args.out or [], args.rate,
-                            header, args.authorized_by, note_path, args.expires)
+                            header, args.authorized_by, note_path, args.expires, args.no_scanners)
     # Validate against the real guard policy before writing, so `program use` can't later fail.
     _validate(profile)
     h = profile["handle"]

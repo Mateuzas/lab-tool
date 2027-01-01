@@ -252,7 +252,8 @@ host/bounty manual add "Acme staging" --scope '*.acme.test' --scope acme.test \
 
 This writes `programs/manual-acme-staging/program.json` (`legal_basis: authorization`). Scope
 entries: `*.example.com` (subdomains, not the apex), `example.com`, `https://example.com/app`, or
-a CIDR. `--rate 0` allows only your own traffic (no tools, no Claude). `--header 'Name: value'`
+a CIDR. `--rate 0` allows only your own traffic (no tools, no Claude). `--no-scanners` is for rules that ban
+scanning but not testing by hand: tools stay off, Claude's single commands still work. `--header 'Name: value'`
 adds a required header. `--force` overwrites. Manual targets show under the ranked table in a
 **Manual targets** section; use `u`/`b`/`g` there as for programs, or
 `host/bounty program use manual-acme-staging` from the CLI. They are never synced, ranked or
@@ -353,8 +354,9 @@ metadata address, which is refused unless the profile lists it.
 the app shows `N dropped` on the guard indicator when any of yours were still refused). Slow the tool (`-rl`, `-rate`,
 threads) to the program's rate (`guard status`). A program with no stated rate gets 2 req/s.
 
-**`reason=automation-forbidden`.** The program's rate is 0: only your own Burp and shell traffic is
-allowed; tools, `recon map`, `recon exposures`, `recon js`, `ac replay` and Claude's active tools are refused.
+**`reason=automation-forbidden`.** The program's rate is 0 or its page bans automated tools: only your own Burp and shell traffic is
+allowed; tools, `recon map`, `recon exposures`, `recon js`, `ac replay` and Claude are refused.
+If a Bugcrowd or HackerOne page bans only scanning, load it again with `n` and tick **No scanners**: Claude's single commands work again.
 
 **The guard refuses after `program use` with a template error.** The program's required header or
 User-Agent template has an unknown placeholder, or `INTIGRITI_USERNAME` is missing: run it through

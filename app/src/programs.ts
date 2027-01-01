@@ -31,7 +31,7 @@ export type RankedProgram = {
 };
 /** A target the owner authorised outside a platform, or a Bugcrowd or HackerOne program you loaded (CONTRACTS §11.3). */
 export type ManualTarget = { handle: string; name: string; scope_in: number; scope_out: number; authorized_by: string | null; expires: string | null;
-  url: string | null; status: string | null; synced_at: string | null; max_usd: number | null };
+  url: string | null; status: string | null; synced_at: string | null; max_usd: number | null; no_scanners?: boolean };
 const LOADED = ["Bugcrowd", "HackerOne"] as const;
 const loadedFrom = (handle: string | null) => LOADED.find((p) => handle?.startsWith(`${p.toLowerCase()}-`));
 export type SyncEvent =
@@ -451,6 +451,7 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
     const scope = el("span", "scope");
     scope.append(el("b", "", String(m.scope_in)), " in ", el("b", "", String(m.scope_out)), " out");
     info.append(scope);
+    if (m.no_scanners) info.append(el("span", "", "no scanners"));
     const platform = loadedFrom(m.handle);
     if (platform) {
       const pays = el("span", "", m.max_usd ? "up to " : "no dollar amounts");
@@ -797,7 +798,11 @@ export function setupPrograms(opts: { visible: () => boolean; setModeState: (tex
       case "v": openAccess(); break;
       case "f": if (selected) findings.open(selected); break;
       case "p": if (loadedFrom(selected) || ranking?.programs.some((x) => x.handle === selected)) page.open(selected!); break;
-      case "n": loader.open((loadedFrom(selected) && manual.find((m) => m.handle === selected)?.url) || "", !!selected?.startsWith("manual-")); break;
+      case "n": {
+        const m = loadedFrom(selected) ? manual.find((x) => x.handle === selected) : undefined;
+        loader.open(m?.url || "", !!selected?.startsWith("manual-"), !!m?.no_scanners);
+        break;
+      }
       case "T": void timer.toggle(); break;
       case "g": void guard.stop(); break;
       case "a": void cycleApplication(); break;

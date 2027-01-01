@@ -625,6 +625,8 @@ class Policy(object):
             self.automation = True
         if rules.get("automation") == "forbidden":
             self.automation = False
+        # your choice (BE-77): only scanners are banned, Claude's single commands stay. Never with a rate of 0.
+        self.claude_single = rules.get("claude_single") is True and rps != 0
         self.ai_forbidden = rules.get("ai_use") == "forbidden"
         self.rules_rps = rps
         self.ident = Identification(rules, username)
@@ -716,7 +718,7 @@ class Policy(object):
     def actor_decision(self, actor):
         if actor == "human":
             return None
-        if not self.automation:
+        if not self.automation and not (actor == "claude" and self.claude_single):
             return "automation-forbidden"
         if actor == "claude" and self.ai_forbidden:
             return "automation-forbidden"
@@ -774,7 +776,7 @@ class Policy(object):
     def describe(self):
         return {"program": self.handle, "rate_limit_rps": self.rules_rps, "effective_rps": self.rps,
                 "browse_hosts": len(self.browse),
-                "automation": "allowed" if self.automation else "forbidden",
+                "automation": "allowed" if self.automation else "no-scanners" if self.claude_single else "forbidden",
                 "ai_use_forbidden": self.ai_forbidden, "identification": self.ident.describe(),
                 "scope_in": len(self.scope_in), "scope_out": len(self.scope_out),
                 "exceptions": sorted(x.host + x.path for xs in self.exceptions.values() for x in xs),
@@ -914,7 +916,7 @@ def refusal_body(reason, detail="", text=None, sent_by=""):
         "not-in-scope": "host or path is not in the active program's scope",
         "internal-address": "host resolves to an internal address the profile does not list",
         "rate-limited": "rate limit: no token within 10 s",
-        "automation-forbidden": "the program does not allow automated tools or Claude",
+        "automation-forbidden": "automated tools, or Claude, are not allowed for this program",
         "browse-human-only": "this host is approved for your own browsing only, not for tools or Claude",
         "browse-read-only": "this host is approved for browsing (GET/HEAD/OPTIONS) only",
         "as-no-grant": "not from a running bounty-run --as command",
