@@ -7,7 +7,7 @@ Used by container/bin/bounty-js (in kali-bounty) and imported by path in bounty/
   module_urls(url, js)          ES-module / Vite / Module Federation script URLs: import/export
                                 from, import("…"), new URL("…", import.meta.url), preload dep
                                 arrays, remoteEntry.js; relative to url, bare packages skipped
-  html_scripts(url, html)       <script src> and <link rel="modulepreload"> URLs in a page
+  html_scripts(url, html)       <script src>, <link rel="modulepreload"> and the script URLs in a page's inline scripts
   source_map_ref(js, url)       ("url", abs) | ("data", bytes) | None from //# sourceMappingURL
   safe_rel(source)              a source-map path made safe to write under src/ (no .., no root)
   rebuild(smap, dest)           write sourcesContent under dest; returns the relative paths
@@ -40,6 +40,19 @@ _PAIR = re.compile(r"\s*(?:" + _STR + r"|(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|(" + _
                    + _STR + r"|(\d+))\s*([,}])")
 _MAP_REF = re.compile(r"[#@]\s*sourceMappingURL\s*=\s*(\S+)")
 _ID = object()   # the chunk id itself inside a filename expression
+
+
+def _urls(base, refs):
+    """refs as absolute http(s) URLs, each once; a broken one ("http://[") is left out."""
+    out = []
+    for ref in refs:
+        try:
+            u = urllib.parse.urljoin(base, ref)
+            if urllib.parse.urlsplit(u).scheme in ("http", "https"):
+                out.append(u)
+        except ValueError:
+            pass
+    return list(dict.fromkeys(out))
 
 
 def _key(raw, quoted):
@@ -168,8 +181,9 @@ def chunk_base(runtime_url, js, sample):
     """Where chunk filenames are relative to: the runtime's public path (`X.p="/static/"`), or for
     an automatic one the runtime's folder minus the filename's own folder (static/js/…)."""
     m = _PUBLIC_PATH.search(js)
-    if m and m.group(2) not in ("", "auto"):
-        return urllib.parse.urljoin(runtime_url, m.group(2))
+    public = _urls(runtime_url, [m.group(2)]) if m and m.group(2) not in ("", "auto") else []
+    if public:
+        return public[0]
     base = urllib.parse.urljoin(runtime_url, "./")
     d = posixpath.dirname(sample)
     p = urllib.parse.urlsplit(base)
@@ -182,14 +196,13 @@ def chunk_urls(runtime_url, js):
     names = chunk_names(js)
     if not names:
         return []
-    base = chunk_base(runtime_url, js, names[0])
-    return [urllib.parse.urljoin(base, n) for n in names]
+    return _urls(chunk_base(runtime_url, js, names[0]), names)
 
 
 _JS = re.compile(r"\.m?js$", re.I)
 _SPEC = r"[\"'`]([^\"'`\s$]+)[\"'`]"
 _MODULE_REFS = (
-    re.compile(r"(?<![\w$.])(?:import|export)\s*(?:[\w$\s{},*]*?\bfrom\s*)?" + _SPEC),   # static
+    re.compile(r"(?<![\w$.])(?:import|export)\s*(?:(?!\s)(?:(?!\b(?:import|export)\b)[\w$\s{},*])*?\bfrom\s*)?" + _SPEC),   # static; stops at the next one
     re.compile(r"(?<![\w$.])(?:import|__federation_import)\s*\(\s*" + _SPEC + r"\s*\)"),  # dynamic
     re.compile(r"\bnew\s+URL\s*\(\s*" + _SPEC + r"\s*,\s*import\.meta\.url"),
     re.compile(r"[\"'`](?:[\w$-]+@)?([^\"'`\s@]*remoteEntry[\w.-]*\.m?js)[\"'`]"),       # federation remotes
@@ -217,32 +230,33 @@ def module_urls(url, js):
     for rx in _MODULE_REFS:
         for spec in rx.findall(js):
             if spec.startswith(("./", "../", "/", "http://", "https://")) or "remoteEntry" in spec:
-                out.append(urllib.parse.urljoin(url, spec))
+                out.append(spec)
     for arr in _DEPS.findall(js):
         for dep in _DEP_ITEM.findall(arr):
             if "/" in dep:
-                out.append(urllib.parse.urljoin(url, dep) if dep.startswith(("./", "../", "/")) else _base_join(url, dep))
-    return [u for u in dict.fromkeys(out)
-            if urllib.parse.urlsplit(u).scheme in ("http", "https") and _JS.search(urllib.parse.urlsplit(u).path)]
+                out.append(dep if dep.startswith(("./", "../", "/")) else _base_join(url, dep))
+    return [u for u in _urls(url, out) if _JS.search(urllib.parse.urlsplit(u).path)]
 
 
 _TAG = re.compile(r"<(?:script|link)\b[^>]*>", re.I)
 _ATTR = re.compile(r"""\b(src|href|rel)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.I)
 
+_SCRIPT = re.compile(r"<script\b[^>]*>", re.I)
+_JS_ADDRESS = re.compile(r"[\"'`]((?:https?:)?/[^\"'`\s<>\\${]{1,500}?\.m?js(?:\?[^\"'`\s<>\\]{0,500})?)\\?[\"'`]", re.I)
+
 
 def html_scripts(url, html):
-    """<script src> (classic and type="module") and <link rel="modulepreload"> URLs in a page."""
+    """<script src> (classic and type="module") and <link rel="modulepreload"> URLs in a page, then the script
+    addresses its inline scripts name or import (BE-80), also written as \\/ or \\u002F."""
     out = []
     for tag in _TAG.findall(html):
         a = {m[0].lower(): m[1] or m[2] or m[3] for m in _ATTR.findall(tag)}
         ref = a.get("src") if tag[1:7].lower() == "script" else (a.get("href") if a.get("rel", "").lower() == "modulepreload" else None)
-        try:
-            u = urllib.parse.urljoin(url, ref or "")
-            if ref and urllib.parse.urlsplit(u).scheme in ("http", "https"):
-                out.append(u)
-        except ValueError:   # e.g. src="http://[": not a URL
-            pass
-    return list(dict.fromkeys(out))
+        out += [ref] if ref else []
+    for part in _SCRIPT.split(html)[1:]:
+        code = re.sub(r"\\(?:/|u002f)", "/", re.split("</script", part, maxsplit=1, flags=re.I)[0], flags=re.I)
+        out += _JS_ADDRESS.findall(code) + module_urls(url, code)
+    return _urls(url, out)
 
 
 def source_map_ref(js, url):
@@ -258,7 +272,8 @@ def source_map_ref(js, url):
         except (binascii.Error, ValueError):
             return None
         return ("data", data)
-    return ("url", urllib.parse.urljoin(url, ref))
+    ref = _urls(url, [ref])
+    return ("url", ref[0]) if ref else None
 
 
 def safe_rel(source, root=""):
