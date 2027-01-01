@@ -560,7 +560,10 @@ The log keeps full addresses (root and the guard only). Every reader on the Mac 
 the guard's refusal lines get them through `redact_core` (BE-74): login tokens, OAuth codes, JWTs, any parameter ending in `token`, `sig`,
 `signature` or `authKey`, a `ticket` that isn't a plain number → `[redacted]` (page tokens of a list stay), and a random-looking part of 16+ characters in the
 path of a hook address (`/integrations/`, `/webhooks/`, `/hooks/`, `/incoming/`, `hooks.*`; a UUID, a 24-digit hex id or a file name stays).
-The same rules hold for `--as` answers, Burp's history for the copilot, evidence files and the report check. `recon js` skips a script whose
+`once` (BE-78) also hides the key in the path of a one-time link (a part with `invit`, `reset`, `confirm`, `verif`, `unsubscri`, `activat`, `join` or
+`magic-link`, then 20+ random-looking characters; same exceptions) in these readers' addresses, evidence files and the report check, not in
+`--as` answers or Burp's history: Claude needs A's invitation to open it as B. Lower-case keys of words or without a digit aren't recognised.
+The other rules hold for `--as` answers, Burp's history for the copilot, evidence files and the report check. `recon js` skips a script whose
 address had such a value, as `js-flows` does. Raw: `flows export` (human only).
 A request the guard allowed but could not deliver (DNS failure, connect error, upstream TLS
 verification failure, server_connect refusal) also has `"error": "<text>"` and
@@ -647,7 +650,7 @@ into `findings/<id>/evidence/<flow_id>.txt` (request line, headers, body; respon
 body) and adds the ids to `flows`. Read by `bounty-evidence` (root, `docker exec`; no traffic).
 **Redacted:** values of `Cookie`/`Set-Cookie` (cookie names kept: `sid=<redacted>`),
 `Authorization`, `Proxy-Authorization` and any header whose name contains token, secret, session,
-auth, csrf, key or password; token-like URL query values and a hook address's key (`***`, §5); in every text body, the values
+auth, csrf, key or password; token-like URL query values and the key of a hook address or a one-time link (`***`, §5); in every text body, the values
 of secret-looking fields (password, pass, token, secret, otp, api key, session, refresh, pin, code…):
 by format for JSON and forms, by pattern for anything else (broken JSON, event streams, JSON lines,
 scripts, HTML form fields and meta tags, multipart), plus `Bearer`/`Basic` values and JWTs. This runs

@@ -666,8 +666,8 @@ def tiny(body):
 
 
 def redact_url(url):
-    """Query values of token-like keys, and a hook address's key -> ***."""
-    url = redact_core.links(url or "", "***")
+    """Query values of token-like keys, and the key of a hook address or a one-time link -> ***."""
+    url = redact_core.once(redact_core.links(url or "", "***"), "***")
     p = urllib.parse.urlsplit(url)
     if not p.query:
         return url

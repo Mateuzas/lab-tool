@@ -91,10 +91,10 @@ def read_state(cfg):
 
 
 def _masked(rec):
-    """A flow record without the login tokens and signed values in its addresses: Claude reads these (BE-74)."""
+    """A flow record without the login tokens, signed values and one-time links in its addresses: Claude reads these (BE-74, BE-78)."""
     _policy_module()   # puts container/share/bounty on the path
     import redact_core
-    return dict(rec, **{k: redact_core.redact_plain(rec[k]) for k in ("url", "location", "referer") if isinstance(rec.get(k), str)})
+    return dict(rec, **{k: redact_core.once(redact_core.redact_plain(rec[k])) for k in ("url", "location", "referer") if isinstance(rec.get(k), str)})
 
 
 def run_args(cfg, ws):

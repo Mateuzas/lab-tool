@@ -33,8 +33,19 @@ _S = r"(?:\\?/|%2[Ff])"
 _PATHKEY = re.compile(
     r"((?i:" + _S + _S + r"hooks?\.[\w.:-]+|" + _S + r"(?:integrations?|webhook\w*|hooks|incoming))"
     r"(?:" + _S + r"[\w.~@-]{1,100}){0,3}?" + _S + r")"
-    r"(?![0-9a-fA-F]{8}-[0-9a-fA-F]{4}-|[0-9a-fA-F]{24}(?![\w-]))(?=[\w-]*\d[\w-]*[A-Za-z])"
+    r"(?![0-9a-fA-F]{8}-[0-9a-fA-F]{4}-|[0-9a-fA-F]{24}(?![\w-]))(?=[A-Za-z_-]*\d[\d_-]*[A-Za-z])"
     r"(?:(?=[\w-]*[a-z])(?=[\w-]*[A-Z])[\w-]{16,}|[a-z0-9]{16,})(?![\w-]|\.\w)")
+
+# BE-78, in the path of an invitation, reset or other one-time link: 20+ random-looking characters (also signed: a.b.c, x--y),
+# not a UUID, a 24-digit hex id, words, or the address of a script, style, picture or font
+_ONCE = re.compile(
+    r"((?i:" + _S + r"[\w.-]{0,40}?(?:invit|(?<!p)reset|confirm|verif|unsubscri|activat|join|magic[-_]?link)[\w.-]{0,40})"
+    r"(?:" + _S + r"[\w.~@-]{1,100}){0,2}?" + _S + r")"
+    r"(?=(?:[\w.~=-]|%3D){20})(?![0-9a-fA-F]{8}-[0-9a-fA-F]{4}-|[0-9a-fA-F]{24}(?![\w~=-]|%3D))"
+    r"(?![^\s?#\"'<>]{0,300}\.(?:m?js|css|map|png|svg|jpe?g|gif|webp|ico|woff2?)(?!\w))"
+    r"(?:(?=[\w.~=-]*?[a-z])(?=[\w.~=-]*?[A-Z])(?=[A-Za-z_.~=-]*\d[\d_.~=-]*[A-Za-z])"       # both cases, a digit before a letter
+    r"|(?=[\w.~=-]*?(?=[A-Za-z]{0,15}\d)(?=\d{0,15}[A-Za-z])[A-Za-z0-9]{16}))"                # or 16 letters and digits in a row
+    r"(?:[\w~=-]|%3D|\.(?=\w))+")
 
 
 def _code(m):
@@ -53,6 +64,11 @@ def _jsonkey(m):
 
 def links(text, mask=R):
     return _PATHKEY.sub(lambda m: m[1] + mask, _LINK.sub(lambda m: m[1] + m[2] + m[3] + mask, text))
+
+
+def once(text, mask=R):
+    """For what is kept or sent on (log, evidence, report). Not in `links`: Claude needs A's invitation to open it as B."""
+    return _ONCE.sub(lambda m: m[1] + mask, text)
 
 
 def redact_plain(text):
