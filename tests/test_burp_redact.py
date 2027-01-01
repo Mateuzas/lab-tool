@@ -80,8 +80,39 @@ class Links(unittest.TestCase):
 
     def test_a_hostile_answer_is_quick(self):
         t = time.monotonic()
-        for text in ("/hooks/" * 40000, "/hooks/" + "a1" * 100000, "/hooks" + "/a-1" * 50000, "&" + "a-" * 100000):
+        for text in ("/hooks/" * 40000, "/hooks/" + "a1" * 100000, "/hooks" + "/a-1" * 50000, "&" + "a-" * 100000, "/hooks/" + "1" * 200000):
             rc.redact(text)
+        self.assertLess(time.monotonic() - t, 5)
+
+
+class OneTimeLinks(unittest.TestCase):
+    """BE-78: an invitation or reset link's key in the path. Hidden in the log, evidence and reports, not in an answer to Claude."""
+    KEYS = ("0a1b2c3d4e5f60718293a4b5c6d7e8f9", "c5nabc-0a1b2c3d4e5f60718293a4b5c6d7e8f9", "V1StGXR8_Z5jdHi6B-myT", "ImZvbyI.YxY2Zw.k3JhQz9_dLmN0pQr",
+            "0A1B2C3D4E5F60718293A4B5C6D7E8F9", "BAhJIgZ7Im9%3D%3D--0a1b2c3d4e5f60718293", "xB3" * 8)
+
+    def test_hidden(self):
+        for key in self.KEYS:
+            for text in ("https://app.acme.test/42/invitations/%s/accept", "/reset/MQ/%s/", "/password-reset/%s", "/join/%s?from=mail", "/Account/ConfirmEmail/%s",
+                         "/verify/9f1c2d3e-0000-4000-8000-00000000000a/%s", "/email/unsubscribe/%s", '{"u": "https:\\/\\/a.test\\/invite\\/%s"}',
+                         "/go?to=%%2Fjoin%%2F%s%%2Fx", "/users/activate/%s", "/magic-link/%s", "see https://a.test/invite/%s."):
+                out = rc.once(text % key)
+                self.assertEqual(out, text % rc.R, text)
+                self.assertEqual(rc.once(out), out)
+                self.assertIn(key, rc.scrub(text % key))
+        self.assertEqual(ac_core.redact_url("https://a.test/join/%s?id=7" % self.KEYS[0]), "https://a.test/join/***?id=7")
+
+    def test_what_a_hunter_needs_stays(self):
+        for text in ("/invitations/9f1c2d3e-0000-4000-8000-00000000000a/accept", "/invitations/64b7f0c2a1d3e4f5a6b7c8d9", "/invitations/123456789012345678901234/edit",
+                     "/join/our-community-of-hunters-2026", "/join/Product-Meetup-Vilnius-2026", "/verify/two-factor-authentication", "/users/" + self.KEYS[0],
+                     "/presets/" + self.KEYS[0], "/verify/static/main.4f3a9b2c1d0e8f7a6b5c.js", "/verify/%s/static/js/main.js" % self.KEYS[0], "/reset/getCustomerDataV2"):
+            self.assertEqual(rc.once(text), text)
+            self.assertEqual(ac_core.redact_url(text), text)
+
+    def test_a_hostile_answer_is_quick(self):
+        t = time.monotonic()
+        for text in ("/join/" * 40000, "/join/" + "a1" * 100000, "/join" + "/a-1" * 50000, "/" + "join" * 50000, ("/join/" + self.KEYS[0]) * 5000,
+                     "/join/" + "a" * 200000, "/join/" + "1." * 100000, "/join/" + "1" * 200000):
+            rc.once(text)
         self.assertLess(time.monotonic() - t, 5)
 
 

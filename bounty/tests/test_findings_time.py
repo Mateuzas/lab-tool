@@ -217,6 +217,8 @@ class Redaction(unittest.TestCase):
         self.assertEqual(ev.redact_body("plain text password=x", "text/plain"), "plain text password=<redacted>")
         self.assertEqual(ev.redact_body("{not json", "application/json"), "{not json")
         self.assertEqual(ev.redact_header("Location", "https://a.test/in?id=7&sig=abc"), "https://a.test/in?id=7&sig=<redacted>")   # BE-74
+        for body, ct in (('{"url": "https://a.test/join/%s"}', "application/json"), ('<a href="/join/%s">', "text/html")):   # BE-78
+            self.assertNotIn("0a1b" * 8, ev.redact_body(body % ("0a1b" * 8), ct))
 
     def test_secrets_in_any_body(self):
         """BE-60: whatever the format, a secret-looking field's value goes and the rest stays."""

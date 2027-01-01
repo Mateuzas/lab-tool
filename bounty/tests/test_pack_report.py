@@ -230,6 +230,8 @@ class Pack(unittest.TestCase):
         self.assertEqual(pack.credentials("GET https://a.test/in?id=7&sig=%s" % key), ["sig"])
         self.assertEqual(pack.credentials("POST https://a.test/integrations/%s/rooms" % key), ["key in a hook address"])
         self.assertEqual(pack.credentials("GET https://a.test/in?sig=<redacted>&ticket=<yours> /integrations/<yours>/rooms"), [])
+        self.assertEqual(pack.credentials("GET https://a.test/42/invitations/%s/accept" % key), ["key in an invitation or reset link"])
+        self.assertEqual(pack.credentials("GET https://a.test/42/invitations/<redacted>/accept"), [])
 
     def test_a_long_value_is_checked_quickly(self):
         start = time.monotonic()

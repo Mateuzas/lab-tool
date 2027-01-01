@@ -194,6 +194,8 @@ class Flows(unittest.TestCase):
         self.assertNotIn("S3CRET", out.getvalue() + json.dumps(st))
         self.assertEqual(st["last_refusals"][0]["url"], "https://app.acme.test/cb?state=x&code=[redacted]&id=7")
         self.assertIn("[redacted]&id=7", out.getvalue())
+        link = "https://app.acme.test/42/invitations/%s/accept"    # BE-78
+        self.assertEqual(guard._masked({"url": link % ("0a1b" * 8), "location": None}), {"url": link % "[redacted]", "location": None})
 
 
 if __name__ == "__main__":
