@@ -1066,11 +1066,17 @@ Since BE-44 the request that identifies the account (any method; one with a toke
 the session stored follow §3.8 "Which session": JWT subs, newer tokens merged with its cookies.
 TEXT is 4+ characters, one line; it travels to the helper on stdin like the session. For A, TEXT is
 also added as a marker. No match: exit 64 "no request of yours in the last 24 h shows 'TEXT' …".
-Output (`--json`): `{"who","names","markers","from":{"ts","method","url"},"handle"}`, URL redacted as
+Output (`--json`): `{"who","names","markers","from":{"ts","method","url","unsure"},"handle"}`, URL redacted as
 in §13.2; never a value. `ac session` (both forms) is denied to the copilot (hunter settings).
+A source 2 minutes old or more (BE-76) may be from before a newer login whose pages didn't show TEXT yet: the
+text form and the app then say how old it is and ask to open a page that shows TEXT and take it again. Whose
+the newer cookies are is never guessed.
+`from.unsure` (BE-76): the other account's stored session holds no login of the same name to compare with (no JWT
+either), as on a login host that signs people in for several sites, so this one may be the other account's. It is saved,
+and the text form, the app, `ac status` and `bounty-run --as` say so (`ac_core.told_apart`; anti-CSRF values don't count).
 
 `host/bounty ac status [--json]` prints per account the header **names**, the number of markers,
-when it was set and, for B, `expired` (bool, §13.3); never a value. `keys` in the JSON:
+when it was set, `from` (the source above, null when pasted; BE-76) and, for B, `expired` (bool, §13.3); never a value. `keys` in the JSON:
 `{"a": {"name","hosts","set_at"}|null, "b": …}`.
 
 ### 13.2 Candidates
@@ -1078,7 +1084,9 @@ when it was set and, for B, `expired` (bool, §13.3); never a value. `keys` in t
 allowed, in-scope (`category` target) flows with a 2xx answer whose request carries A's session
 and not B's, read from the guard's `.mitm` files. A's session matches when the request has A's
 `Authorization` or other non-cookie header with the same value, or any of A's cookies whose value
-is ≥ 16 characters; a value both stored sessions carry marks neither (BE-58). Static files (js, css, images, fonts, maps) are skipped; one row per
+is ≥ 16 characters and no time zone (`Europe%2FVilnius`, equal in both browsers: BE-76); a value both stored sessions
+carry marks neither (BE-58). One equal value is enough even when others differ: sites renew some cookies, and A's page
+showing B's email must stay A's. Static files (js, css, images, fonts, maps) are skipped; one row per
 method + URL (newest). Row: `{"flow_id","ts","method","url","status","length","safe":bool}` (URL query
 values for token-like keys shown as `***`). `safe` = GET, HEAD or OPTIONS.
 
@@ -1138,10 +1146,10 @@ text form shows `rows=N` after a counted variant's verdict and a note when any i
 ### 13.4 App (FE-9)
 | Command | Runs | Returns |
 |---|---|---|
-| `bounty_ac_status()` | `ac status --json` | `{handle, a: {names, markers, set_at, expired?}\|null, b: …\|null, keys: {a: {name, hosts, set_at}\|null, b: …\|null}}` |
+| `bounty_ac_status()` | `ac status --json` | `{handle, a: {names, markers, set_at, from, expired?}\|null, b: …\|null, keys: {a: {name, hosts, set_at}\|null, b: …\|null}}` |
 | `bounty_ac_set_key(who, header, hosts, value)` | `ac key <who> --header=… --host=…` with `value` written to the CLI's **stdin** (BE-57; `Authorization: Basic`: ID and secret on two lines) | `()` |
 | `bounty_ac_set_session(who, headers, markers)` | `ac session <who> [--marker m]…` with `headers` written to the CLI's **stdin** | `()` |
-| `bounty_ac_session_from_flows(who, identify)` | `ac session <who> --from-flows --identify=<text> --json` (`identify` trimmed, 4–200 chars, one line, checked in Rust) | `{names, markers, from: {ts, method, url} \| null}` |
+| `bounty_ac_session_from_flows(who, identify)` | `ac session <who> --from-flows --identify=<text> --json` (`identify` trimmed, 4–200 chars, one line, checked in Rust) | `{names, markers, from: {ts, method, url, unsure} \| null}` |
 | `bounty_ac_clear_session(who)` | `ac session <who> --clear` | `()` |
 | `bounty_ac_candidates(since_hours)` | `ac candidates --json --since H` | `AcCandidate[]` (§13.2 row) |
 | `bounty_ac_replay(ids, unsafe_ids, on_event: Channel<SyncEvent>)` | `ac replay <ids…> [--unsafe id]…`, progress streamed; one at a time | `()` after one `done` (no changes) / `error`; then emits `bounty-ac-updated {handle}` |
@@ -1157,7 +1165,8 @@ logged, stored, echoed back or kept in UI state after sending.
 UI: on the Programs screen **`v`** opens the **Access check** panel for the guard's active program
 (disabled with a tooltip when the guard is off or no program is active; in the `?` overlay, the
 footer key strip and as a button next to Shell/Claude/Burp). Header "Access check: <program>" with
-two session chips (A / B: header names, marker count, set time, or "not set"; red with `expired?`
+two session chips (A / B: header names, marker count, set time ("login from HH:MM" beside it when the source was
+older, BE-76; host and time in the tooltip), or "not set"; red with `expired?`
 when §13.3 says so), each with an attached **Latest** button. **`a`/`b`** take A's/B's session from
 the flows (`bounty_ac_session_from_flows`): the first time per program and account a small dialog
 asks for the identifier (the account's email), remembered in the app's localStorage per program

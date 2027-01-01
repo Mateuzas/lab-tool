@@ -312,6 +312,9 @@ def as_grant(who, write, gid, host):
         names = ", ".join("%s \u2190 %s%s %s" % (n, "renewed token via " if f.get("renewed") else "", f.get("host"), (f.get("ts") or "")[11:19] + "Z")
                           for n, f in sorted((src.get("from") or {}).items()))
         sys.stderr.write("bounty-run: as account %s: session from %s (%s)\n" % (who.upper(), what, names or src.get("ts")))
+        if src.get("unsure"):
+            sys.stderr.write("bounty-run: this login may be account %s's: %s has none on that host to compare with. Check whose it is first\n"
+                             % (("B", "B") if who == "a" else ("A", "A")))
     elif not src.get("key"):
         sys.stderr.write("bounty-run: no session for account %s: browse as %s in Burp first\n" % (who.upper(), who.upper()))
 

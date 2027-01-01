@@ -12,6 +12,9 @@ import urllib.parse
 
 SAFE = ("GET", "HEAD", "OPTIONS")
 STRONG_COOKIE = 16          # a cookie this long is a session credential, not a preference
+# unless it is a time zone, equal in both browsers (BE-76). One different cookie doesn't clear a request: sites renew some.
+# shortcut: only time zones, add the next constant cookie that makes one account's requests look like the other's
+_ZONE = re.compile(r"[A-Z][a-z]+(?:(?:/|%2[Ff])[A-Z][a-z]+(?:[_-][A-Za-z][a-z]+)*)+")
 SIMILAR = 0.95
 COMPARE_BYTES = 64 * 1024
 MAX_BODY = 1024 * 1024    # a JSON answer larger than this is not searched for tokens
@@ -556,11 +559,23 @@ def matches(session, headers):
     for name, value in session or []:
         if name.lower() == "cookie":
             for k, v in cookie_pairs(value).items():
-                if len(v) >= STRONG_COOKIE and req_cookies.get(k) == v:
+                if len(v) >= STRONG_COOKIE and req_cookies.get(k) == v and not _ZONE.fullmatch(v):
                     return True
         elif value in _get_all(headers, name):
             return True
     return False
+
+
+def told_apart(sess, other):
+    """BE-76: whether `sess` shows it isn't the `other` account's: JWTs for other users, or a login of the same name with
+    another value. On a host the other account has no stored login for (a shared login host) nothing does."""
+    a, b = flow_subs(sess), flow_subs(other)
+    if a and b:
+        return not a & b
+    jar = lambda s: {**cookie_pairs(_cookies(s, lambda k, v: len(v) >= STRONG_COOKIE and not _ZONE.fullmatch(v))),
+                     **{n.lower() + ":": v for n, v in s or [] if n.lower() != "cookie"}}
+    mine = jar(sess)
+    return any(mine.get(k, v) != v for k, v in jar(other).items() if not re.search("[cx]srf", k, re.I))
 
 
 def session_names(*sessions):

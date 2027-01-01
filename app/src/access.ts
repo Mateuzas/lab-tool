@@ -1,6 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { SyncEvent } from "./programs";
+import { ago, type SyncEvent } from "./programs";
 
 /**
  * The access check panel (FE-9, docs/CONTRACTS.md §13): replay requests made as test account A as
@@ -9,8 +9,9 @@ import type { SyncEvent } from "./programs";
  * Save is pressed, sent once and cleared; it never lives in this module's state. "Use latest" (BE-37)
  * sends only an identifier (the account's email), remembered per program in localStorage.
  */
-export type AcSession = { names: string[]; markers: number; set_at: string | null; expired?: boolean };
-type AcFromFlows = { names: string[]; markers: number; from: { ts: string | null; method: string; url: string } | null };
+type AcSource = { ts: string | null; method: string; url: string; unsure?: boolean };
+export type AcSession = { names: string[]; markers: number; set_at: string | null; from?: AcSource | null; expired?: boolean };
+type AcFromFlows = { names: string[]; markers: number; from: AcSource | null };
 export type AcKey = { name: string; hosts: string[]; set_at: string | null };
 const BASIC = "Authorization: Basic";      // an ID and a secret instead of one key (BE-67)
 export type AcStatus = { handle: string | null; a: AcSession | null; b: AcSession | null; keys?: { a: AcKey | null; b: AcKey | null } };
@@ -38,6 +39,10 @@ const hhmm = (iso: string | null | undefined) => {
   const d = new Date(iso);
   return isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 };
+// Saved just now, but from a request this much older: a newer login may be missing from it (BE-76; the CLI: OLD_MIN).
+const OLD_LOGIN = 2 * 60_000;
+const isOld = (from: AcSource | null | undefined, at: number) => !!from?.ts && at - Date.parse(from.ts) >= OLD_LOGIN;
+const hostOf = (url: string) => url.split("/")[2] ?? "";
 const HINT_RANK: Record<string, number> = { "likely-broken-access": 0, public: 1 };
 const FLAGGED = new Set(["leak", "same-as-a", "a-data", "wrote"]);
 const VERDICT_TITLE: Record<string, string> = {
@@ -324,7 +329,12 @@ export function setupAccess(opts: {
       const res = await invoke<AcFromFlows>("bounty_ac_session_from_flows", { who, identify: ident });
       localStorage.setItem(identKey(h, who), ident);
       const src = res.from ? ` from ${res.from.method} ${res.from.url}${hhmm(res.from.ts) ? ` (${hhmm(res.from.ts)})` : ""}` : "";
-      note = { text: `Account ${W} set${src}.`, kind: "ok" };
+      const other = who === "a" ? "B" : "A";
+      note = res.from?.unsure
+        ? { text: `Account ${W} set from ${hostOf(res.from.url)}, but this may be ${other}'s login: ${other} has none there to compare with. Open a page of the site you test that shows ${ident}, then press ${who} again.`, kind: "confirm" }
+        : isOld(res.from, Date.now())
+        ? { text: `Account ${W} set with a login from ${ago(res.from!.ts)} (${hostOf(res.from!.url)}). Logged in again since? Open a page that shows ${ident}, then press ${who} again.`, kind: "confirm" }
+        : { text: `Account ${W} set${src}.`, kind: "ok" };
       void load();
     } catch (e) {
       note = null;
@@ -428,7 +438,7 @@ export function setupAccess(opts: {
       const names = el("span", "ac-names", s.names.join(", ") || "headers");
       names.title = s.names.join(", ");
       body.append(names);
-      const meta = [who === "a" && s.markers ? `${s.markers} marker${s.markers === 1 ? "" : "s"}` : "", hhmm(s.set_at) && `set ${hhmm(s.set_at)}`, k && `${key} ${keySet}`]
+      const meta = [who === "a" && s.markers ? `${s.markers} marker${s.markers === 1 ? "" : "s"}` : "", hhmm(s.set_at) && `set ${hhmm(s.set_at)}${isOld(s.from, Date.parse(s.set_at!)) ? `, login from ${hhmm(s.from!.ts)}` : ""}`, s.from?.unsure && `may be ${who === "a" ? "B" : "A"}'s`, k && `${key} ${keySet}`]
         .filter(Boolean).join(", ");
       const m = el("span", "ac-meta", s.expired ? "" : meta);
       if (s.expired) m.append(el("span", "ac-expired", "expired?"), ` ${meta}`);
@@ -441,6 +451,7 @@ export function setupAccess(opts: {
     c.title = s?.expired
       ? `Account ${who.toUpperCase()}: replays as ${who.toUpperCase()} got 401 or a login page, so the session may have expired. Press ${who} to take the latest one`
       : s ? `Account ${who.toUpperCase()}: press ${who === "a" ? 1 : 2} to replace, c to clear` : `Press ${who === "a" ? 1 : 2} to paste account ${who.toUpperCase()}'s session headers`;
+    if (s?.from) c.title += `. Taken from ${hostOf(s.from.url)} at ${hhmm(s.from.ts)}`;
     if (k) c.title += `. API key (${k.name}) ${keySet}: x to replace`;
     const lb = $<HTMLButtonElement>(`ac-${who}-latest`);
     const busy = fetching === who;

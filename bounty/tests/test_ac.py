@@ -482,6 +482,19 @@ class FromFlowsHelper(unittest.TestCase):
         with self.reading():
             return self.h.session_from_flows("test-acme", who, ident, 24.0)
 
+    def test_the_source_is_kept_for_status(self):
+        """BE-76: where and when the session came from, never a value; a pasted one has none."""
+        def run(fn, stdin="", **kw):
+            with self.reading(), mock.patch("sys.stdin", io.StringIO(stdin)), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                fn(mock.Mock(handle="test-acme", who="a", since=24.0, **kw))
+            return json.loads(out.getvalue())
+        src = run(self.h.cmd_session_set, '{"identify": "alice@acme.test"}', from_flows=True)["from"]
+        st = run(self.h.cmd_status)
+        self.assertEqual((st["a"]["from"], src["url"]), (src, "https://app.acme.test/me?token=***"))
+        self.assertNotIn("c" * 20, json.dumps(st))
+        run(self.h.cmd_session_set, json.dumps({"headers": "Cookie: sid=" + "a" * 20}), from_flows=False)
+        self.assertIsNone(run(self.h.cmd_status)["a"]["from"])
+
     def test_js_flows_takes_only_script_urls_from_pages(self):
         """BE-64: any actor's page names its scripts; its text, a token and a host outside the scope stay in the store."""
         h, stage = self.h, os.path.join(self.dir, "stage")
@@ -530,6 +543,25 @@ class FromFlowsHelper(unittest.TestCase):
             self.assertEqual({r["flow_id"] for r in got}, {"f-a", "f-share"})
             self.assertEqual({r["flow_id"] for r in self.h.candidates("test-acme", 24.0, [["Cookie", "sid=" + "a" * 20]], None)}, {"f-a", "f-share"})
 
+    def test_a_new_login_of_b_sharing_a_time_zone_with_a(self):
+        """BE-76: B was saved before its time zone cookie existed; that cookie must not make B's new login look like A's.
+        A's page that shows bob stays A's, also when one of A's cookies was renewed since."""
+        bob, zone = b'{"email":"bob@acme.test"}', "; tz=Europe%2FVilnius"
+        self.h.save_session("test-acme", "a", {"headers": [["Cookie", "sid=" + "a" * 20 + "; csrf=" + "x" * 20 + zone]], "identify": "alice@acme.test"})
+        self.h.save_session("test-acme", "b", {"headers": [["Cookie", "sid=" + "b" * 20]], "identify": "bob@acme.test"})
+        login = self._flow("", bob, "login")
+        login.request.headers.items = lambda multi=True: [("Cookie", "idp=" + "i" * 20)]
+        self.add("test-acme", "f-login", self.ts(9), "human", login)
+        self.assertTrue(self.pick("b", "bob@acme.test")[1]["unsure"])     # A's login there isn't known: it may be A's
+        self.add("test-acme", "f-b", self.ts(3), "human", self._flow("d" * 20 + "; csrf=" + "y" * 20 + zone, bob, "app"))
+        self.add("test-acme", "f-share", self.ts(1), "human", self._flow("a" * 20 + "; csrf=" + "z" * 20 + zone, bob, "people"))
+        src = self.pick("b", "bob@acme.test")[1]
+        self.assertEqual((src["url"], src["unsure"]), ("https://app.acme.test/app", False))
+        with self.reading():
+            got = self.h.candidates("test-acme", 24.0, *(self.h.load_session("test-acme", w)["headers"] for w in "ab"))
+        self.assertNotIn("f-b", {r["flow_id"] for r in got})
+        self.assertIn("f-share", {r["flow_id"] for r in got})
+
     def test_newest_human_in_this_program(self):
         sess, src, subs = self.pick()
         self.assertEqual(subs, [])
@@ -564,6 +596,23 @@ class Expiry(unittest.TestCase):
         self.assertFalse(core.matches(A, [["Cookie", "theme=dark"]]))      # short cookie isn't a session
         self.assertTrue(core.matches([["Authorization", "Bearer t"]], [["authorization", "Bearer t"]]))
         self.assertFalse(core.matches([["Authorization", "Bearer t"]], [["Authorization", "Bearer u"]]))
+        for zone in ("Europe%2FVilnius", "Europe/Bratislava", "America%2FArgentina%2FBuenos_Aires", "America/Port-au-Prince"):   # BE-76
+            self.assertFalse(core.matches([["Cookie", "tz=%s; sid=%s" % (zone, "a" * 20)]], [["Cookie", "tz=%s; sid=%s" % (zone, "b" * 20)]]), zone)
+        for login in ("aBcDeFgH/iJkLmNoPq", "Abcdefgh/Ijklmno1", "kkkkkkkkkkkkkkkk"):
+            self.assertTrue(core.matches([["Cookie", "sid=" + login]], [["Cookie", "sid=" + login]]), login)
+
+    def test_told_apart(self):
+        """BE-76: only a login of the same name with another value shows that a session isn't the other account's."""
+        c = lambda text: [["Cookie", text]]
+        a = c("sid=%s; csrf=%s; tz=Europe%%2FVilnius; theme=dark" % ("a" * 20, "x" * 20))
+        for mine, want in ((c("sid=" + "b" * 20), True),
+                           (c("idp=" + "i" * 20), False),                          # a shared login host: A has no login there
+                           (c("idp=%s; csrf=%s; tz=America%%2FNew_York; theme=light" % ("i" * 20, "y" * 20)), False)):
+            self.assertEqual(core.told_apart(mine, a), want, mine)
+        bearer = lambda t: [["Authorization", "Bearer " + t]]
+        self.assertTrue(core.told_apart(bearer("t1"), bearer("t2")))
+        self.assertFalse(core.told_apart(bearer("t1"), a))
+        self.assertTrue(core.told_apart(bearer(_jwt("user_b", 1)), c("__session=" + _jwt("user_a", 1))))
 
     def test_rewrite_swaps_sessions(self):
         req = [["Host", "a.test"], ["Cookie", "sid=aaaaaaaaaaaaaaaaaaaa"], ["X-Csrf", "tokA"],
@@ -759,7 +808,7 @@ class MacSide(unittest.TestCase):
 
         def fake(args, check=False, capture=True, env=None, input_text=None):
             calls.append((args, input_text))
-            return 0, json.dumps({"names": ["Cookie"], "markers": 1, "from": {"ts": "t", "method": "GET", "url": "https://a/me"}}), ""
+            return 0, json.dumps({"names": ["Cookie"], "markers": 1, "from": {"ts": "2026-12-19T10:00:00.000Z", "method": "GET", "url": "https://a/me"}}), ""
         r, p = self._active()
         with r, p, mock.patch.object(ac.guard, "_docker", side_effect=fake):
             out = io.StringIO()
@@ -770,6 +819,23 @@ class MacSide(unittest.TestCase):
         self.assertNotIn("alice@a.test", " ".join(args))
         self.assertEqual(json.loads(stdin), {"identify": "alice@a.test", "markers": []})
         self.assertIn("from GET https://a/me", out.getvalue())
+
+    def test_an_old_login_says_so(self):
+        """BE-76: saved now, but from a request of before a newer login: the age and a question; in `ac status` too."""
+        now = ac.datetime.datetime.now(ac.datetime.timezone.utc)
+        r, p = self._active()
+        for minutes, asked in ((0, False), (32, True)):
+            src = {"ts": (now - ac.datetime.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S.000Z"), "method": "GET", "url": "https://login.acme.test/me"}
+            with r, p, mock.patch.object(ac.guard, "_docker", return_value=(0, json.dumps({"names": ["Cookie"], "from": src}), "")):
+                out = io.StringIO()
+                ac.session(self.ws, "b", from_flows=True, identify="bob@acme.test", out=out)
+            self.assertIn("at %s, %d min ago)" % (src["ts"], minutes), out.getvalue())
+            self.assertEqual("Logged in again since? Open a page that shows bob@acme.test" in out.getvalue(), asked)
+        st = {"b": {"names": ["Cookie"], "markers": 0, "set_at": "2026-12-19T10:32:00.000Z", "from": dict(src, ts="2026-12-19T10:00:00.000Z")}}
+        with r, p, mock.patch.object(ac.guard, "_docker", return_value=(0, json.dumps(st), "")):
+            out = io.StringIO()
+            ac.status(self.ws, out=out)
+        self.assertIn("set 2026-12-19T10:32:00.000Z, taken from login.acme.test 2026-12-19T10:00:00.000Z)", out.getvalue())
 
     def test_from_flows_needs_identify(self):
         for kw in ({"from_flows": True}, {"identify": "x@y.z"}):
