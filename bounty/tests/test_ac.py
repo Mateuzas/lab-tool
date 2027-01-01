@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -16,6 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 
 def _core():
+    sys.path.insert(0, os.path.join(ROOT, "container", "share", "bounty"))   # ac_core imports redact_core
     p = os.path.join(ROOT, "container", "share", "bounty", "ac_core.py")
     spec = importlib.util.spec_from_file_location("ac_core", p)
     m = importlib.util.module_from_spec(spec)

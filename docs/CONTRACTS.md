@@ -318,7 +318,8 @@ without traffic (mitmproxy `tcp_timeout`). HTTP/1.1 only towards clients and ser
 ### 3.2 Refusal response
 `HTTP/1.1 403 Forbidden`, header `X-Bounty-Guard: refused; reason=<code>`, body two lines of text:
 `bounty-guard REFUSED (<code>): this response is from the scope guard, not the target`, then the
-explanation (BE-36). The status stays 403 (browsers and Burp rely on it).
+explanation (BE-36) with the refused host in brackets. When a redirect of an allowed host sent your browser there in the last 30 s, a
+third line names that host (BE-75; `human` only). The status stays 403 (browsers and Burp rely on it).
 Reason codes: `no-profile`, `host-mismatch`, `out-of-scope`, `not-in-scope`, `internal-address`,
 `rate-limited`, `automation-forbidden`.
 Guard-made errors (BE-40): when the request was allowed but the target wasn't reached, the guard's
@@ -546,6 +547,12 @@ One line per request the guard saw, allowed or refused:
 
 Optional (BE-39): `location` (a 3xx answer's Location), `referer` (Referer, else Origin) and `dest`
 (Sec-Fetch-Dest); location and referer without their query string.
+The log keeps full addresses (root and the guard only). Every reader on the Mac (`flows`, `guard status`, scope suggestions, `recon js`) and
+the guard's refusal lines get them through `redact_core` (BE-74): login tokens, OAuth codes, JWTs, any parameter ending in `token`, `sig`,
+`signature` or `authKey`, a `ticket` that isn't a plain number → `[redacted]` (page tokens of a list stay), and a random-looking part of 16+ characters in the
+path of a hook address (`/integrations/`, `/webhooks/`, `/hooks/`, `/incoming/`, `hooks.*`; a UUID, a 24-digit hex id or a file name stays).
+The same rules hold for `--as` answers, Burp's history for the copilot, evidence files and the report check. `recon js` skips a script whose
+address had such a value, as `js-flows` does. Raw: `flows export` (human only).
 A request the guard allowed but could not deliver (DNS failure, connect error, upstream TLS
 verification failure, server_connect refusal) also has `"error": "<text>"` and
 `"guard_error": "dns|connect|tls|upstream"` (BE-40, BE-28).
@@ -571,7 +578,7 @@ looked up once per guard start via a `recon-source` and logged on every line.
 | `program show [H] [--json]` | profile, scope, rules, legal basis, application, recon/findings/time summary; H defaults to the guard's active program | 0, 64 |
 | `guard start` / `guard stop [--purge]` | start `kali-bounty` (stops `kali-lab`) / remove it (`--purge` also the guard volume) | 0, 5 Docker not running |
 | `guard status [--json]` | `guard.json` via docker exec | 0, 5 |
-| `flows [--handle H] [--tail N] [--json]` | the flow log via docker exec | 0, 5 |
+| `flows [--handle H] [--tail N] [--json]` | the flow log via docker exec, secrets in its addresses masked (§5) | 0, 5 |
 | `flows export <handle> <dir>` | copy that program's flows (jsonl + mitm, session values included) to a Mac folder; human only (`CLAUDECODE=1`: 64) | 0, 5, 64 |
 | `time start [note] [--handle H]` / `time stop` / `time status` / `time report [--since DAYS] [--json]` | §14 | 0, 64 |
 | `finding new <slug> [--title T] [--handle H]` / `finding list [--handle H] [--json]` / `finding evidence <id> FLOW_ID…` | §7 | 0; evidence 3 guard not running, 64 |
@@ -631,7 +638,7 @@ into `findings/<id>/evidence/<flow_id>.txt` (request line, headers, body; respon
 body) and adds the ids to `flows`. Read by `bounty-evidence` (root, `docker exec`; no traffic).
 **Redacted:** values of `Cookie`/`Set-Cookie` (cookie names kept: `sid=<redacted>`),
 `Authorization`, `Proxy-Authorization` and any header whose name contains token, secret, session,
-auth, csrf, key or password; token-like URL query values (`***`); in every text body, the values
+auth, csrf, key or password; token-like URL query values and a hook address's key (`***`, §5); in every text body, the values
 of secret-looking fields (password, pass, token, secret, otp, api key, session, refresh, pin, code…):
 by format for JSON and forms, by pattern for anything else (broken JSON, event streams, JSON lines,
 scripts, HTML form fields and meta tags, multipart), plus `Bearer`/`Basic` values and JWTs. This runs

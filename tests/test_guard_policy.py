@@ -557,6 +557,13 @@ class Refusals(unittest.TestCase):
             self.assertTrue(text.endswith("\n") and text.count("\n") == 1)
             self.assertNotIn(r, text)          # a readable explanation, not the bare code
 
+    def test_names_the_host_and_who_sent_you(self):
+        self.assertEqual(gp.refusal_body("out-of-scope", "acme.test", sent_by="app.acme.test").split("\n", 1)[1],
+                         "host or path is out of scope for the active program (acme.test)\napp.acme.test sent you on to acme.test, which "
+                         "this program excludes. If you wanted to log in, open the login address directly.\n")
+        self.assertIn("which is not in this program's scope", gp.refusal_body("not-in-scope", "x.test", sent_by="app.acme.test"))
+        self.assertNotIn("sent you", gp.refusal_body("rate-limited", "acme.test", sent_by="app.acme.test"))
+
 
 class RunAs(unittest.TestCase):
     """BE-43: bounty-run --as: the marker, the label and the per-request gate."""

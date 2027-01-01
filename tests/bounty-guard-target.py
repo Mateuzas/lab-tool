@@ -179,6 +179,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == "/ip":
             body = b"198.51.100.20\n"
             ctype = "text/plain"
+        elif self.path == "/go/out":             # BE-75: an in-scope page that sends you to an excluded host
+            status, body, ctype = 302, b"", "text/plain"
+            extra = {"Location": "https://community.acme.test/landing?sig=s1gned-value"}
         elif self.path == "/conns":
             body = b"%d\n" % open_conns[0]
             ctype = "text/plain"

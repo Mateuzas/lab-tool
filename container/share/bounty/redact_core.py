@@ -23,6 +23,18 @@ _JSONKEY = re.compile(
     r"(?:(\\?\")(?:\\.|[^\"\\])*\"?|[^,{}\[\]\s\"]+)", re.I)  # quoted string or bare number/literal
 _JWT = re.compile(r"eyJ[\w-]*\.[\w-]+\.[\w-]*")
 _LINE_END = re.compile(r"[\r\n]|\\[rn]")
+# BE-74, in addresses: signed and one-time values (also escaped), not a list's page token or a ticket's number
+_LINK = re.compile(
+    r"([?&]|&amp;|\\u0026|%3F|%26)"
+    r"((?!next|page|cont|sync|skip)[\w-]{0,40}(?:sig|signature|token|auth_?key)|ticket(?!(?:=|%3D)\d+(?![\w%.~-])))"
+    r"(=|%3D)(?!\[redacted|\*\*\*)([^&\s\"'#<>\\;,]+)", re.I)
+# and a posting key in the path of a hook address: a random-looking part, not a UUID, a 24-digit hex id or a file name
+_S = r"(?:\\?/|%2[Ff])"
+_PATHKEY = re.compile(
+    r"((?i:" + _S + _S + r"hooks?\.[\w.:-]+|" + _S + r"(?:integrations?|webhook\w*|hooks|incoming))"
+    r"(?:" + _S + r"[\w.~@-]{1,100}){0,3}?" + _S + r")"
+    r"(?![0-9a-fA-F]{8}-[0-9a-fA-F]{4}-|[0-9a-fA-F]{24}(?![\w-]))(?=[\w-]*\d[\w-]*[A-Za-z])"
+    r"(?:(?=[\w-]*[a-z])(?=[\w-]*[A-Z])[\w-]{16,}|[a-z0-9]{16,})(?![\w-]|\.\w)")
 
 
 def _code(m):
@@ -39,12 +51,16 @@ def _jsonkey(m):
     return m.group(1) + m.group(2) + m.group(1) + m.group(3) + value
 
 
+def links(text, mask=R):
+    return _PATHKEY.sub(lambda m: m[1] + mask, _LINK.sub(lambda m: m[1] + m[2] + m[3] + mask, text))
+
+
 def redact_plain(text):
     text = _HEADER.sub(lambda m: m.group(1) + m.group(2) + ": " + R, text)
     text = _JSONKEY.sub(_jsonkey, text)
     text = _PARAM.sub(lambda m: m.group(1) + "=" + R, text)
     text = _CODE.sub(_code, text)
-    return _JWT.sub("[redacted-jwt]", text)
+    return links(_JWT.sub("[redacted-jwt]", text))
 
 
 def _walk(obj):

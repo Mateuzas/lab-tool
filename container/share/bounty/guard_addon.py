@@ -24,6 +24,7 @@ import ssl
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -43,6 +44,7 @@ NO_PROFILE = "_none"   # flows refused while no program was active
 AS_DIR = os.path.join(os.path.dirname(SNAPSHOT), "as")   # bounty-run --as grants (BE-43), root 0640
 CLAUDE_PORT = int(os.environ.get("BOUNTY_CLAUDE_PORT", "8082"))
 DNS_TTL = 30.0
+SENT_ON_TTL = 30.0  # how long a refusal names the site whose redirect led there
 ASSET_TTL = 60.0   # how long server_connect accepts a host `request` just allowed as asset/third-party
 
 
@@ -103,6 +105,7 @@ class BountyGuard(object):
         self.tunnels = {}
         self.dns = {}
         self.asset_hosts = {}   # host -> monotonic expiry (§3.6 assets, §3.7 third parties)
+        self.sent_on = {}       # host -> (the host whose redirect named it to your browser, monotonic expiry)
         self.pins = {}          # srv.address host -> the IP server_connect checked for it
         self.live = {}          # upstream connection id -> (host, pinned IP), while it may be reused
         self.renewed = []       # BE-45: unexpired tokens from your browser's answers (memory only), for --as
@@ -266,10 +269,10 @@ class BountyGuard(object):
             return None
         return g if isinstance(g, dict) and g.get("who") == who and g.get("handle") == handle else None
 
-    def _refuse(self, flow, meta, reason, detail="", text=None):
+    def _refuse(self, flow, meta, reason, detail="", text=None, sent_by=""):
         meta["decision"], meta["reason"] = "refused", reason
         flow.response = http.Response.make(
-            403, gp.refusal_body(reason, detail, text).encode(),
+            403, gp.refusal_body(reason, detail, text, sent_by).encode(),
             {"X-Bounty-Guard": "refused; reason=%s" % reason, "Content-Type": "text/plain; charset=utf-8",
              "Connection": "close"})
 
@@ -316,8 +319,9 @@ class BountyGuard(object):
         if d.allowed and (gp.norm_host(req.host) != d.host or (tunnel is not None and tunnel.port != req.port)):
             d = gp.Decision(False, "host-mismatch", d.category, d.host)
         if not d.allowed:
-            detail = self.policy_error if (d.reason == "no-profile" and self.policy_error) else ""
-            return self._refuse(flow, meta, d.reason, detail)
+            detail = (self.policy_error or "") if d.reason == "no-profile" else d.host or ""
+            by, until = self.sent_on.get(d.host, ("", 0))
+            return self._refuse(flow, meta, d.reason, detail, sent_by=by if actor == "human" and until > time.monotonic() else "")
         key = ac.grant_key(grant, d.host, req.scheme)   # BE-57: on its hosts the API key is the whole session
         if mark:
             reason = gp.as_decision(dict(grant, headers=key) if key else grant, req.method, "upgrade" in req.headers)
@@ -410,11 +414,25 @@ class BountyGuard(object):
 
     def response(self, flow):
         meta = flow.metadata.get("bounty") or {}
+        if meta.get("actor") == "human" and meta.get("decision") == "allowed" and 300 <= flow.response.status_code < 400:
+            self._sent_on(flow, meta)
         if meta.get("as_values"):
             self._redact(flow, meta)
         elif meta.get("actor") == "human" and meta.get("category") == "target" and meta.get("decision") == "allowed":
             self._harvest(flow, meta)
         self._log(flow)
+
+    def _sent_on(self, flow, meta):
+        """BE-75: remember for a moment which host a redirect sent your browser to, for the refusal's text."""
+        try:
+            to = gp.norm_host(urllib.parse.urlsplit(urllib.parse.urljoin(
+                flow.request.pretty_url, flow.response.headers.get("location") or "")).hostname)
+        except ValueError:
+            return
+        mono = time.monotonic()
+        self.sent_on = {h: v for h, v in self.sent_on.items() if v[1] > mono}
+        if to and to != meta.get("host"):
+            self.sent_on[to] = (meta.get("host"), mono + SENT_ON_TTL)
 
     def _harvest(self, flow, meta):
         """BE-45: tokens your browser's 2xx JSON answers carry (a session-token renewal), kept in memory
@@ -501,7 +519,7 @@ class BountyGuard(object):
         if rec["decision"] == "refused":
             self.counts["refused"] += 1
             self.last_refusals.append({"ts": rec["ts"], "reason": rec["reason"], "actor": rec["actor"],
-                                       "method": rec["method"], "url": rec["url"][:300]})
+                                       "method": rec["method"], "url": rc.redact_plain(rec["url"])[:300]})
         else:
             self.counts["allowed"] += 1
         day = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")

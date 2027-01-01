@@ -212,6 +212,16 @@ expect "$(req human https://intranet.acme.test/f3)" "200 " "allowed once the pro
 expect "$(req human https://10.99.0.10/f4)" "200 " "listed CIDR also allows the IP literal"
 use test-acme
 
+echo "== (f3) a refusal names the host and who sent you there; no signed value in what Claude can read (BE-74, BE-75)"
+out=$(docker exec "$C" bounty-run --actor human -- curl -sL -m 20 https://app.acme.test/go/out 2>"$WS/go.err")
+case "$out" in *"for the active program (community.acme.test)"*"app.acme.test sent you on to community.acme.test, which this program excludes."*)
+  check ok "refusal body: the refused host and the site that sent you on";; *) check bad "refusal body: the refused host and the site that sent you on (got: $out)";; esac
+out=$(body claude https://community.acme.test/landing)
+case "$out" in *"sent you on"*|"") check bad "Claude's refusal says nothing about your browsing (got: $out)";; *) check ok "Claude's refusal says nothing about your browsing";; esac
+sleep 2
+out=$(cat "$WS/go.err"; host/bounty flows --handle test-acme --tail 20; host/bounty flows --handle test-acme --tail 20 --json; host/bounty guard status; host/bounty guard status --json; as_root bounty-ctl status --json)
+expect "$(grep -c 'landing?sig=\[redacted\]' <<<"$out") $(grep -c s1gned-value <<<"$out")" "6 0" "a signed value is hidden in flows, guard status and bounty-run's line"
+
 echo "== (f2) a refusal is identifiable from curl's output alone (BE-36)"
 first=$(body human https://intranet.acme.test/f5 | head -1)
 expect "$first" "bounty-guard REFUSED (internal-address): this response is from the scope guard, not the target" \

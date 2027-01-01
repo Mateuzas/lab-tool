@@ -216,6 +216,7 @@ class Redaction(unittest.TestCase):
                          "user=bob&pass=<redacted>&remember=1")
         self.assertEqual(ev.redact_body("plain text password=x", "text/plain"), "plain text password=<redacted>")
         self.assertEqual(ev.redact_body("{not json", "application/json"), "{not json")
+        self.assertEqual(ev.redact_header("Location", "https://a.test/in?id=7&sig=abc"), "https://a.test/in?id=7&sig=<redacted>")   # BE-74
 
     def test_secrets_in_any_body(self):
         """BE-60: whatever the format, a secret-looking field's value goes and the rest stays."""

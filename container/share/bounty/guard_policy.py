@@ -905,7 +905,8 @@ def decide(policy, authority, sni, host_header, tls, scheme, port, path, actor, 
     return Decision(True, None, category, host)
 
 
-def refusal_body(reason, detail="", text=None):
+def refusal_body(reason, detail="", text=None, sent_by=""):
+    """sent_by: the host whose redirect led your browser to the refused one (`detail`), BE-75."""
     text = text or {
         "no-profile": "no active program profile (host/bounty program use <handle>)",
         "host-mismatch": "CONNECT target, TLS SNI and Host header disagree",
@@ -920,8 +921,11 @@ def refusal_body(reason, detail="", text=None):
         "as-write": "bounty-run --as sends only GET/HEAD/OPTIONS; add --write to that command for a state-changing test",
         "as-upgrade": "bounty-run --as does not upgrade connections (WebSocket)",
     }.get(reason, reason)
-    return ("bounty-guard REFUSED (%s): this response is from the scope guard, not the target\n%s%s\n"
-            % (reason, text, (" (" + detail + ")") if detail else ""))
+    why = {"out-of-scope": "this program excludes", "not-in-scope": "is not in this program's scope"}.get(reason)
+    return ("bounty-guard REFUSED (%s): this response is from the scope guard, not the target\n%s%s\n%s"
+            % (reason, text, (" (" + detail + ")") if detail else "",
+               "%s sent you on to %s, which %s. If you wanted to log in, open the login address directly.\n"
+               % (sent_by, detail, why) if sent_by and why else ""))
 
 
 

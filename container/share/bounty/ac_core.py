@@ -10,6 +10,8 @@ import json
 import re
 import urllib.parse
 
+import redact_core
+
 SAFE = ("GET", "HEAD", "OPTIONS")
 STRONG_COOKIE = 16          # a cookie this long is a session credential, not a preference
 # unless it is a time zone, equal in both browsers (BE-76). One different cookie doesn't clear a request: sites renew some.
@@ -664,8 +666,9 @@ def tiny(body):
 
 
 def redact_url(url):
-    """Query values of token-like keys -> ***."""
-    p = urllib.parse.urlsplit(url or "")
+    """Query values of token-like keys, and a hook address's key -> ***."""
+    url = redact_core.links(url or "", "***")
+    p = urllib.parse.urlsplit(url)
     if not p.query:
         return url
     q = [(k, "***" if SECRET_KEY.search(k) else v) for k, v in urllib.parse.parse_qsl(p.query, keep_blank_values=True)]

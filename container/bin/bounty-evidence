@@ -67,7 +67,7 @@ def _redact_text(text):
             out += [text[at:m.end()], q[1] + "<redacted>" + q[3] if q else "<redacted>"]
             at = v.end()
     text = "".join(out) + text[at:]
-    return redact_core._JWT.sub("<redacted>", _BEARER.sub(r"\1\2<redacted>", text))
+    return redact_core.links(redact_core._JWT.sub("<redacted>", _BEARER.sub(r"\1\2<redacted>", text)), "<redacted>")
 
 
 def _redact_json(v):

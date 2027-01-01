@@ -110,6 +110,9 @@ def credentials(text):
             name, _, value = m.group(0).partition(sep)
             if _left(value):
                 found.add(name.strip("\\\"'"))
+    found |= {m[2] for m in redact_core._LINK.finditer(text) if _left(m[4])}
+    if redact_core._PATHKEY.search(text):
+        found.add("key in a hook address")
     for m in redact_core._CODE.finditer(text):
         if redact_core._code(m) != m.group(0) and _left(m.group(0)[5:]):
             found.add("code")
