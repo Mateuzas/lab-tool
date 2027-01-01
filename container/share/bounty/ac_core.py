@@ -12,6 +12,9 @@ import urllib.parse
 
 SAFE = ("GET", "HEAD", "OPTIONS")
 STRONG_COOKIE = 16          # a cookie this long is a session credential, not a preference
+# unless it is a time zone, equal in both browsers (BE-76). One different cookie doesn't clear a request: sites renew some.
+# shortcut: only time zones, add the next constant cookie that makes one account's requests look like the other's
+_ZONE = re.compile(r"[A-Z][a-z]+(?:(?:/|%2[Ff])[A-Z][a-z]+(?:[_-][A-Za-z][a-z]+)*)+")
 SIMILAR = 0.95
 COMPARE_BYTES = 64 * 1024
 MAX_BODY = 1024 * 1024    # a JSON answer larger than this is not searched for tokens
@@ -556,7 +559,7 @@ def matches(session, headers):
     for name, value in session or []:
         if name.lower() == "cookie":
             for k, v in cookie_pairs(value).items():
-                if len(v) >= STRONG_COOKIE and req_cookies.get(k) == v:
+                if len(v) >= STRONG_COOKIE and req_cookies.get(k) == v and not _ZONE.fullmatch(v):
                     return True
         elif value in _get_all(headers, name):
             return True

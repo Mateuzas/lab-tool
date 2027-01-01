@@ -1081,7 +1081,9 @@ when it was set, `from` (the source above, null when pasted; BE-76) and, for B, 
 allowed, in-scope (`category` target) flows with a 2xx answer whose request carries A's session
 and not B's, read from the guard's `.mitm` files. A's session matches when the request has A's
 `Authorization` or other non-cookie header with the same value, or any of A's cookies whose value
-is ≥ 16 characters; a value both stored sessions carry marks neither (BE-58). Static files (js, css, images, fonts, maps) are skipped; one row per
+is ≥ 16 characters and no time zone (`Europe%2FVilnius`, equal in both browsers: BE-76); a value both stored sessions
+carry marks neither (BE-58). One equal value is enough even when others differ: sites renew some cookies, and A's page
+showing B's email must stay A's. Static files (js, css, images, fonts, maps) are skipped; one row per
 method + URL (newest). Row: `{"flow_id","ts","method","url","status","length","safe":bool}` (URL query
 values for token-like keys shown as `***`). `safe` = GET, HEAD or OPTIONS.
 

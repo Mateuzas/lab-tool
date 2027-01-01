@@ -543,6 +543,21 @@ class FromFlowsHelper(unittest.TestCase):
             self.assertEqual({r["flow_id"] for r in got}, {"f-a", "f-share"})
             self.assertEqual({r["flow_id"] for r in self.h.candidates("test-acme", 24.0, [["Cookie", "sid=" + "a" * 20]], None)}, {"f-a", "f-share"})
 
+    def test_a_new_login_of_b_sharing_a_time_zone_with_a(self):
+        """BE-76: B was saved before its time zone cookie existed; that cookie must not make B's new login look like A's.
+        A's page that shows bob stays A's, also when one of A's cookies was renewed since."""
+        bob, zone = b'{"email":"bob@acme.test"}', "; tz=Europe%2FVilnius"
+        self.h.save_session("test-acme", "a", {"headers": [["Cookie", "sid=" + "a" * 20 + "; csrf=" + "x" * 20 + zone]], "identify": "alice@acme.test"})
+        self.h.save_session("test-acme", "b", {"headers": [["Cookie", "sid=" + "b" * 20]], "identify": "bob@acme.test"})
+        self.add("test-acme", "f-login", self.ts(9), "human", self._flow("i" * 20, bob, "login"))
+        self.add("test-acme", "f-b", self.ts(3), "human", self._flow("d" * 20 + "; csrf=" + "y" * 20 + zone, bob, "app"))
+        self.add("test-acme", "f-share", self.ts(1), "human", self._flow("a" * 20 + "; csrf=" + "z" * 20 + zone, bob, "people"))
+        self.assertEqual(self.pick("b", "bob@acme.test")[1]["url"], "https://app.acme.test/app")
+        with self.reading():
+            got = self.h.candidates("test-acme", 24.0, *(self.h.load_session("test-acme", w)["headers"] for w in "ab"))
+        self.assertNotIn("f-b", {r["flow_id"] for r in got})
+        self.assertIn("f-share", {r["flow_id"] for r in got})
+
     def test_newest_human_in_this_program(self):
         sess, src, subs = self.pick()
         self.assertEqual(subs, [])
@@ -577,6 +592,10 @@ class Expiry(unittest.TestCase):
         self.assertFalse(core.matches(A, [["Cookie", "theme=dark"]]))      # short cookie isn't a session
         self.assertTrue(core.matches([["Authorization", "Bearer t"]], [["authorization", "Bearer t"]]))
         self.assertFalse(core.matches([["Authorization", "Bearer t"]], [["Authorization", "Bearer u"]]))
+        for zone in ("Europe%2FVilnius", "Europe/Bratislava", "America%2FArgentina%2FBuenos_Aires", "America/Port-au-Prince"):   # BE-76
+            self.assertFalse(core.matches([["Cookie", "tz=%s; sid=%s" % (zone, "a" * 20)]], [["Cookie", "tz=%s; sid=%s" % (zone, "b" * 20)]]), zone)
+        for login in ("aBcDeFgH/iJkLmNoPq", "Abcdefgh/Ijklmno1", "kkkkkkkkkkkkkkkk"):
+            self.assertTrue(core.matches([["Cookie", "sid=" + login]], [["Cookie", "sid=" + login]]), login)
 
     def test_rewrite_swaps_sessions(self):
         req = [["Host", "a.test"], ["Cookie", "sid=aaaaaaaaaaaaaaaaaaaa"], ["X-Csrf", "tokA"],
