@@ -74,7 +74,7 @@ docker run --rm --network none -v "$WS/testca":/w "$IMAGE" sh -c '
   openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=guard-test CA" -keyout ca.key -out ca.pem \
     -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
   openssl req -newkey rsa:2048 -nodes -subj "/CN=app.acme.test" -keyout leaf.key -out leaf.csr 2>/dev/null
-  printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\nsubjectAltName=DNS:app.acme.test,DNS:deep.app.acme.test,DNS:js2.acme.test,DNS:js3.acme.test,DNS:acme.test,DNS:community.acme.test,DNS:legacy.acme.test,DNS:other.test,DNS:shop.other.test,DNS:unrelated.test,DNS:whoami.recon.test,DNS:intranet.acme.test,DNS:meta.acme.test,IP:10.99.0.10,IP:203.0.113.10\n" > ext
+  printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\nsubjectAltName=DNS:app.acme.test,DNS:deep.app.acme.test,DNS:js2.acme.test,DNS:js3.acme.test,DNS:js4.acme.test,DNS:acme.test,DNS:community.acme.test,DNS:legacy.acme.test,DNS:other.test,DNS:shop.other.test,DNS:unrelated.test,DNS:whoami.recon.test,DNS:intranet.acme.test,DNS:meta.acme.test,IP:10.99.0.10,IP:203.0.113.10\n" > ext
   openssl x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile ext -out leaf.pem 2>/dev/null
   chmod 644 *' || { echo "test CA failed"; exit 1; }
 
@@ -124,7 +124,7 @@ mkdir -p "$WS/programs/test-broken" && echo '{"schema": 1, "handle": "test-broke
 
 # The root filesystem is read-only, so the fake names go into /etc/hosts when the container is made.
 BOUNTY_GUARD_ADD_HOSTS=""
-for n in app.acme.test deep.app.acme.test js2.acme.test js3.acme.test acme.test community.acme.test legacy.acme.test other.test shop.other.test unrelated.test whoami.recon.test; do
+for n in app.acme.test deep.app.acme.test js2.acme.test js3.acme.test js4.acme.test acme.test community.acme.test legacy.acme.test other.test shop.other.test unrelated.test whoami.recon.test; do
   BOUNTY_GUARD_ADD_HOSTS="$BOUNTY_GUARD_ADD_HOSTS $n:203.0.113.10"
 done
 export BOUNTY_GUARD_ADD_HOSTS="$BOUNTY_GUARD_ADD_HOSTS notls.acme.test:203.0.113.10 intranet.acme.test:10.99.0.10 meta.acme.test:169.254.169.254 intranet.unrelated.test:10.99.0.10"
@@ -910,7 +910,8 @@ use test-acme
 for pth in static/js/runtime.js static/js/main.js visited; do
   docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null "https://app.acme.test/rjs/$pth"
 done
-docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null "https://acme.test/vite/assets/boot.js"
+# js4: a host (p)'s crawl never saw. What katana finds in scripts differs per version, and a crawled path counts as visited.
+docker exec "$C" bounty-run --actor human -- curl -s -o /dev/null "https://js4.acme.test/vite/assets/boot.js"
 sleep 1
 before=$(flows test-acme | wc -l)
 env -u CLAUDECODE host/bounty recon js >"$WS/js.out" 2>"$WS/js.err"; rc=$?
@@ -920,7 +921,7 @@ J="$WS/work/test-acme/js/app.acme.test"
   && check ok "both chunks fetched (8e3 key = chunk 8000)" || check bad "both chunks fetched (8e3 key = chunk 8000) ($(ls -R "$J" 2>&1 | head -20))"
 [ -s "$J/src/app/src/App.jsx" ] && [ -s "$J/src/escape.js" ] && [ ! -e "$WS/work/test-acme/escape.js" ] \
   && check ok "source tree rebuilt from sourcesContent, paths kept inside src/" || check bad "source tree rebuilt from sourcesContent, paths kept inside src/"
-V="$WS/work/test-acme/js/acme.test/vite/assets"
+V="$WS/work/test-acme/js/js4.acme.test/vite/assets"
 missing=$(for f in index-D1 vendor-B1 shared-S1 Lazy-L1 Dash-D1 Chart-C1 worker-W1; do [ -s "$V/$f.js" ] || echo "$f"; done
   for f in remoteEntry __federation_expose_Button-k9; do [ -s "$J/vite/remote/$f.js" ] || echo "$f"; done)
 expect "$missing" "" "Vite app followed: module entry + modulepreload from the page, import/export, import(), preload deps, new URL(), federation remote + its exposed module"
