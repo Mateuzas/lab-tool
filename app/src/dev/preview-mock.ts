@@ -264,7 +264,7 @@ function scopeDecide(host: string) {
 // reach the mock's state: only names are kept.
 const acMode = new URLSearchParams(location.search).get("ac") ?? "set";
 let acKeys: Record<string, { name: string; hosts: string[]; set_at: string } | null> = { a: null, b: null };
-let acSessions: Record<string, { names: string[]; markers: number; set_at: string; expired?: boolean; from?: { ts: string; method: string; url: string } } | null> = acMode === "empty" ? { a: null, b: null } : {
+let acSessions: Record<string, { names: string[]; markers: number; set_at: string; expired?: boolean; from?: { ts: string; method: string; url: string; unsure?: boolean } } | null> = acMode === "empty" ? { a: null, b: null } : {
   a: { names: ["Cookie", "X-Csrf-Token"], markers: 1, set_at: iso(42) },
   b: { names: ["Cookie", "X-Csrf-Token"], markers: 0, set_at: iso(38), expired: acMode === "expired" },
 };
@@ -408,7 +408,7 @@ async function bountyRefresh(channel: { id: number }) {
       await sleep(300);
       if (/nobody/.test(a.identify)) throw `no request of yours in the last 24 h shows '${a.identify}' in its answer and carries a session: log in as account ${a.who.toUpperCase()} and open a page that shows it, through the guard`;
       const names = ["Cookie", "X-Csrf-Token"];
-      const from = { ts: iso(acMode === "old" ? 32 : 1), method: "GET", url: "https://www.dropbox.com/2/users/get_current_account" };
+      const from = { ts: iso(acMode === "old" ? 32 : 1), method: "GET", url: "https://www.dropbox.com/2/users/get_current_account", unsure: acMode === "unsure" };
       acSessions = { ...acSessions, [a.who]: { names, markers: a.who === "a" ? 1 : 0, set_at: iso(0), from } };
       return { names, markers: a.who === "a" ? 1 : 0, from };
     }

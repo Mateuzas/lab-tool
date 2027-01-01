@@ -1066,11 +1066,14 @@ Since BE-44 the request that identifies the account (any method; one with a toke
 the session stored follow §3.8 "Which session": JWT subs, newer tokens merged with its cookies.
 TEXT is 4+ characters, one line; it travels to the helper on stdin like the session. For A, TEXT is
 also added as a marker. No match: exit 64 "no request of yours in the last 24 h shows 'TEXT' …".
-Output (`--json`): `{"who","names","markers","from":{"ts","method","url"},"handle"}`, URL redacted as
+Output (`--json`): `{"who","names","markers","from":{"ts","method","url","unsure"},"handle"}`, URL redacted as
 in §13.2; never a value. `ac session` (both forms) is denied to the copilot (hunter settings).
 A source 2 minutes old or more (BE-76) may be from before a newer login whose pages didn't show TEXT yet: the
 text form and the app then say how old it is and ask to open a page that shows TEXT and take it again. Whose
 the newer cookies are is never guessed.
+`from.unsure` (BE-76): the other account's stored session holds no login of the same name to compare with (no JWT
+either), as on a login host that signs people in for several sites, so this one may be the other account's. It is saved,
+and the text form, the app, `ac status` and `bounty-run --as` say so (`ac_core.told_apart`; anti-CSRF values don't count).
 
 `host/bounty ac status [--json]` prints per account the header **names**, the number of markers,
 when it was set, `from` (the source above, null when pasted; BE-76) and, for B, `expired` (bool, §13.3); never a value. `keys` in the JSON:
@@ -1146,7 +1149,7 @@ text form shows `rows=N` after a counted variant's verdict and a note when any i
 | `bounty_ac_status()` | `ac status --json` | `{handle, a: {names, markers, set_at, from, expired?}\|null, b: …\|null, keys: {a: {name, hosts, set_at}\|null, b: …\|null}}` |
 | `bounty_ac_set_key(who, header, hosts, value)` | `ac key <who> --header=… --host=…` with `value` written to the CLI's **stdin** (BE-57; `Authorization: Basic`: ID and secret on two lines) | `()` |
 | `bounty_ac_set_session(who, headers, markers)` | `ac session <who> [--marker m]…` with `headers` written to the CLI's **stdin** | `()` |
-| `bounty_ac_session_from_flows(who, identify)` | `ac session <who> --from-flows --identify=<text> --json` (`identify` trimmed, 4–200 chars, one line, checked in Rust) | `{names, markers, from: {ts, method, url} \| null}` |
+| `bounty_ac_session_from_flows(who, identify)` | `ac session <who> --from-flows --identify=<text> --json` (`identify` trimmed, 4–200 chars, one line, checked in Rust) | `{names, markers, from: {ts, method, url, unsure} \| null}` |
 | `bounty_ac_clear_session(who)` | `ac session <who> --clear` | `()` |
 | `bounty_ac_candidates(since_hours)` | `ac candidates --json --since H` | `AcCandidate[]` (§13.2 row) |
 | `bounty_ac_replay(ids, unsafe_ids, on_event: Channel<SyncEvent>)` | `ac replay <ids…> [--unsafe id]…`, progress streamed; one at a time | `()` after one `done` (no changes) / `error`; then emits `bounty-ac-updated {handle}` |

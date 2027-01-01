@@ -549,10 +549,14 @@ class FromFlowsHelper(unittest.TestCase):
         bob, zone = b'{"email":"bob@acme.test"}', "; tz=Europe%2FVilnius"
         self.h.save_session("test-acme", "a", {"headers": [["Cookie", "sid=" + "a" * 20 + "; csrf=" + "x" * 20 + zone]], "identify": "alice@acme.test"})
         self.h.save_session("test-acme", "b", {"headers": [["Cookie", "sid=" + "b" * 20]], "identify": "bob@acme.test"})
-        self.add("test-acme", "f-login", self.ts(9), "human", self._flow("i" * 20, bob, "login"))
+        login = self._flow("", bob, "login")
+        login.request.headers.items = lambda multi=True: [("Cookie", "idp=" + "i" * 20)]
+        self.add("test-acme", "f-login", self.ts(9), "human", login)
+        self.assertTrue(self.pick("b", "bob@acme.test")[1]["unsure"])     # A's login there isn't known: it may be A's
         self.add("test-acme", "f-b", self.ts(3), "human", self._flow("d" * 20 + "; csrf=" + "y" * 20 + zone, bob, "app"))
         self.add("test-acme", "f-share", self.ts(1), "human", self._flow("a" * 20 + "; csrf=" + "z" * 20 + zone, bob, "people"))
-        self.assertEqual(self.pick("b", "bob@acme.test")[1]["url"], "https://app.acme.test/app")
+        src = self.pick("b", "bob@acme.test")[1]
+        self.assertEqual((src["url"], src["unsure"]), ("https://app.acme.test/app", False))
         with self.reading():
             got = self.h.candidates("test-acme", 24.0, *(self.h.load_session("test-acme", w)["headers"] for w in "ab"))
         self.assertNotIn("f-b", {r["flow_id"] for r in got})
@@ -596,6 +600,19 @@ class Expiry(unittest.TestCase):
             self.assertFalse(core.matches([["Cookie", "tz=%s; sid=%s" % (zone, "a" * 20)]], [["Cookie", "tz=%s; sid=%s" % (zone, "b" * 20)]]), zone)
         for login in ("aBcDeFgH/iJkLmNoPq", "Abcdefgh/Ijklmno1", "kkkkkkkkkkkkkkkk"):
             self.assertTrue(core.matches([["Cookie", "sid=" + login]], [["Cookie", "sid=" + login]]), login)
+
+    def test_told_apart(self):
+        """BE-76: only a login of the same name with another value shows that a session isn't the other account's."""
+        c = lambda text: [["Cookie", text]]
+        a = c("sid=%s; csrf=%s; tz=Europe%%2FVilnius; theme=dark" % ("a" * 20, "x" * 20))
+        for mine, want in ((c("sid=" + "b" * 20), True),
+                           (c("idp=" + "i" * 20), False),                          # a shared login host: A has no login there
+                           (c("idp=%s; csrf=%s; tz=America%%2FNew_York; theme=light" % ("i" * 20, "y" * 20)), False)):
+            self.assertEqual(core.told_apart(mine, a), want, mine)
+        bearer = lambda t: [["Authorization", "Bearer " + t]]
+        self.assertTrue(core.told_apart(bearer("t1"), bearer("t2")))
+        self.assertFalse(core.told_apart(bearer("t1"), a))
+        self.assertTrue(core.told_apart(bearer(_jwt("user_b", 1)), c("__session=" + _jwt("user_a", 1))))
 
     def test_rewrite_swaps_sessions(self):
         req = [["Host", "a.test"], ["Cookie", "sid=aaaaaaaaaaaaaaaaaaaa"], ["X-Csrf", "tokA"],

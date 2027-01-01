@@ -566,6 +566,18 @@ def matches(session, headers):
     return False
 
 
+def told_apart(sess, other):
+    """BE-76: whether `sess` shows it isn't the `other` account's: JWTs for other users, or a login of the same name with
+    another value. On a host the other account has no stored login for (a shared login host) nothing does."""
+    a, b = flow_subs(sess), flow_subs(other)
+    if a and b:
+        return not a & b
+    jar = lambda s: {**cookie_pairs(_cookies(s, lambda k, v: len(v) >= STRONG_COOKIE and not _ZONE.fullmatch(v))),
+                     **{n.lower() + ":": v for n, v in s or [] if n.lower() != "cookie"}}
+    mine = jar(sess)
+    return any(mine.get(k, v) != v for k, v in jar(other).items() if not re.search("[cx]srf", k, re.I))
+
+
 def session_names(*sessions):
     return {name.lower() for s in sessions for name, _ in (s or [])}
 

@@ -879,6 +879,9 @@ pub struct AcSource {
     pub method: String,
     #[serde(default)]
     pub url: String,
+    /// It may be the other account's login: nothing on that host to compare it with (BE-76).
+    #[serde(default)]
+    pub unsure: bool,
 }
 
 /// `ac session <who> --from-flows --json`: header names, marker count and the source request.
@@ -1732,7 +1735,8 @@ mod tests {
             assert!(ac_identify_arg(bad).is_err(), "{bad:?}");
         }
         let st: AcStatus = serde_json::from_str(r#"{"handle":"h","a":{"names":["Cookie"],"markers":1,"set_at":"t"},
-            "b":{"names":["Cookie"],"markers":0,"set_at":"t","expired":true,"from":{"ts":"t0","method":"GET","url":"https://x.test/me"}}}"#).unwrap();
+            "b":{"names":["Cookie"],"markers":0,"set_at":"t","expired":true,"from":{"ts":"t0","method":"GET","url":"https://x.test/me","unsure":true}}}"#).unwrap();
+        assert!(st.b.as_ref().unwrap().from.as_ref().unwrap().unsure);
         assert!(st.a.as_ref().unwrap().from.is_none() && st.b.as_ref().unwrap().from.as_ref().unwrap().ts.as_deref() == Some("t0"));
         assert!(!st.a.unwrap().expired && st.b.unwrap().expired);
         let f: AcSetFromFlows = serde_json::from_str(r#"{"who":"a","names":["Cookie"],"markers":1,"handle":"h",

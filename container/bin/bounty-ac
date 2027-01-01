@@ -112,14 +112,15 @@ def save_session(handle, who, rec):
 
 def account_session(handle, who, ident, stored, since_hours, near=None, mine=None, subs=()):
     """BE-44: ac.as_session over your flows for one account -> ((session, {name: flow}) or None,
-    the flows). The other account is told apart by its subs (its identifier, else the ones stored
-    with it: BE-45) and by the parts of its stored session the two don't share with `mine` (default
+    the flows, whether the session may be the other account's: BE-76). The other account is told
+    apart by its subs (its identifier, else the ones stored with it: BE-45) and by the parts of its stored session the two don't share with `mine` (default
     `stored`, else ac.common; one browser can hold both accounts' Clerk cookies)."""
     o = load_session(handle, "b" if who == "a" else "a") or {}
     flows = list(human_flows(handle, since_hours))
     mine = mine or stored or ac.common(flows, ident, o.get("identify"))
     osubs = ac.account_subs(flows, o.get("identify"), o.get("headers"), (ac.distinct(mine, o.get("headers")),), o.get("subs"))[1]
-    return ac.as_session(flows, ident, stored, (ac.distinct(o.get("headers"), mine),), near, osubs, subs, o.get("identify")), flows
+    got = ac.as_session(flows, ident, stored, (ac.distinct(o.get("headers"), mine),), near, osubs, subs, o.get("identify"))
+    return got, flows, bool(got and o.get("headers") and not ac.told_apart(got[0], o["headers"]))
 
 
 def session_from_flows(handle, who, ident, since_hours):
@@ -128,7 +129,7 @@ def session_from_flows(handle, who, ident, since_hours):
     session is never taken."""
     if not isinstance(ident, str) or len(ident.strip()) < 4 or any(c in ident for c in "\r\n"):
         raise Usage("--identify needs one line of at least 4 characters that this account's pages show (its email)")
-    got, flows = account_session(handle, who, ident.strip(), None, since_hours, mine=(load_session(handle, who) or {}).get("headers"))
+    got, flows, unsure = account_session(handle, who, ident.strip(), None, since_hours, mine=(load_session(handle, who) or {}).get("headers"))
     n = 0 if got else sum(ac.shows(ident, f["body"]) and bool(ac.keep_session(f["headers"])) for f in flows)
     if n:
         raise Usage("%d answer(s) in the last %g h show '%s', but they look like account %s's: they show its text too, or their "
@@ -139,7 +140,7 @@ def session_from_flows(handle, who, ident, since_hours):
                     "account %s and open a page that shows it, through the guard" % (since_hours, ident.strip(), who.upper()))
     src = max(got[1].values(), key=lambda f: f.get("ts") or "")
     fl = src["fl"]
-    return got[0], {"ts": src["ts"], "method": fl.request.method, "url": ac.redact_url(fl.request.pretty_url)}, sorted(ac.jwt_subs(got[0]))
+    return got[0], {"ts": src["ts"], "method": fl.request.method, "url": ac.redact_url(fl.request.pretty_url), "unsure": unsure}, sorted(ac.jwt_subs(got[0]))
 
 
 def human_flows(handle, since_hours):
@@ -193,8 +194,8 @@ def cmd_as_grant(a):
     near = None
     if host:   # BE-44: the command's one target host; anything else: no preference
         near = lambda h: 2 if h == host else int(gp.registrable_domain(h or "") == gp.registrable_domain(host))
-    got, flows = account_session(a.handle, a.who, s.get("identify"), s.get("headers"), a.since, near, subs=s.get("subs")) \
-        if (s.get("identify") or s.get("headers")) else (None, [])
+    got, flows, unsure = account_session(a.handle, a.who, s.get("identify"), s.get("headers"), a.since, near, subs=s.get("subs")) \
+        if (s.get("identify") or s.get("headers")) else (None, [], False)
     src = {}
     if got:
         headers, source = got[0], "browser"
@@ -228,7 +229,7 @@ def cmd_as_grant(a):
         json.dump({"who": a.who, "write": a.write, "pid": a.pid, "handle": a.handle, "headers": headers,
                    "source": source, "subs": subs, "bearer_hosts": hosts, "tokens": toks, "key": key}, f)
     os.replace(p + ".tmp", p)
-    print(json.dumps({"who": a.who, "source": source, "ts": ts, "from": src,
+    print(json.dumps({"who": a.who, "source": source, "ts": ts, "from": src, "unsure": unsure,
                       "key": key and {"name": key["name"], "hosts": key["hosts"]}}))
     return 0
 

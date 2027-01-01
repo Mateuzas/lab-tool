@@ -9,7 +9,7 @@ import { ago, type SyncEvent } from "./programs";
  * Save is pressed, sent once and cleared; it never lives in this module's state. "Use latest" (BE-37)
  * sends only an identifier (the account's email), remembered per program in localStorage.
  */
-type AcSource = { ts: string | null; method: string; url: string };
+type AcSource = { ts: string | null; method: string; url: string; unsure?: boolean };
 export type AcSession = { names: string[]; markers: number; set_at: string | null; from?: AcSource | null; expired?: boolean };
 type AcFromFlows = { names: string[]; markers: number; from: AcSource | null };
 export type AcKey = { name: string; hosts: string[]; set_at: string | null };
@@ -329,7 +329,10 @@ export function setupAccess(opts: {
       const res = await invoke<AcFromFlows>("bounty_ac_session_from_flows", { who, identify: ident });
       localStorage.setItem(identKey(h, who), ident);
       const src = res.from ? ` from ${res.from.method} ${res.from.url}${hhmm(res.from.ts) ? ` (${hhmm(res.from.ts)})` : ""}` : "";
-      note = isOld(res.from, Date.now())
+      const other = who === "a" ? "B" : "A";
+      note = res.from?.unsure
+        ? { text: `Account ${W} set from ${hostOf(res.from.url)}, but this may be ${other}'s login: ${other} has none there to compare with. Open a page of the site you test that shows ${ident}, then press ${who} again.`, kind: "confirm" }
+        : isOld(res.from, Date.now())
         ? { text: `Account ${W} set with a login from ${ago(res.from!.ts)} (${hostOf(res.from!.url)}). Logged in again since? Open a page that shows ${ident}, then press ${who} again.`, kind: "confirm" }
         : { text: `Account ${W} set${src}.`, kind: "ok" };
       void load();
@@ -435,7 +438,7 @@ export function setupAccess(opts: {
       const names = el("span", "ac-names", s.names.join(", ") || "headers");
       names.title = s.names.join(", ");
       body.append(names);
-      const meta = [who === "a" && s.markers ? `${s.markers} marker${s.markers === 1 ? "" : "s"}` : "", hhmm(s.set_at) && `set ${hhmm(s.set_at)}${isOld(s.from, Date.parse(s.set_at!)) ? `, login from ${hhmm(s.from!.ts)}` : ""}`, k && `${key} ${keySet}`]
+      const meta = [who === "a" && s.markers ? `${s.markers} marker${s.markers === 1 ? "" : "s"}` : "", hhmm(s.set_at) && `set ${hhmm(s.set_at)}${isOld(s.from, Date.parse(s.set_at!)) ? `, login from ${hhmm(s.from!.ts)}` : ""}`, s.from?.unsure && `may be ${who === "a" ? "B" : "A"}'s`, k && `${key} ${keySet}`]
         .filter(Boolean).join(", ");
       const m = el("span", "ac-meta", s.expired ? "" : meta);
       if (s.expired) m.append(el("span", "ac-expired", "expired?"), ` ${meta}`);

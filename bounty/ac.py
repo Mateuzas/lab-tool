@@ -79,7 +79,10 @@ def session(ws, who, markers=None, clear=False, stdin=None, out=sys.stdout, from
         who.upper(), handle, ", ".join(res.get("names") or []),
         (", %d marker(s)" % res["markers"]) if res.get("markers") else "",
         (" (from %s %s at %s, %d min ago)" % (src.get("method"), src.get("url"), src["ts"], age)) if src else ""))
-    if src and age >= OLD_MIN:
+    if src and src.get("unsure"):
+        out.write("It may be account %s's login: nothing to compare it with on that host. Open a page of the site you test that "
+                  "shows %s, then run this again.\n" % ("B" if who == "a" else "A", identify.strip()))
+    elif src and age >= OLD_MIN:
         out.write("Logged in again since? Open a page that shows %s, then run this again.\n" % identify.strip())
     return 0
 
@@ -129,7 +132,8 @@ def status(ws, as_json=False, out=sys.stdout):
         src = s and s.get("from")
         out.write("account %s: %s\n" % (who.upper(), "not set" if not s else "%s (%d marker(s), set %s%s)%s" % (
             ", ".join(s["names"]), s["markers"], s["set_at"],
-            ", taken from %s %s" % (urllib.parse.urlsplit(src["url"]).netloc, src["ts"]) if src else "",
+            ", taken from %s %s%s" % (urllib.parse.urlsplit(src["url"]).netloc, src["ts"], ", may be account %s's"
+                                      % ("B" if who == "a" else "A") if src.get("unsure") else "") if src else "",
             "  expired? replays as %s get 401 or a login page: set it again" % who.upper() if s.get("expired") else "")))
         k = (st.get("keys") or {}).get(who)
         if k:
