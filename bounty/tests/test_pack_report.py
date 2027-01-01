@@ -309,6 +309,8 @@ class Pack(unittest.TestCase):
             self.write("finding.md", GOOD.replace("IDOR in the invoice API lets any user read other users' invoices", "x" * length))
             code, out = self.run_pack("--platform", platform, "--no-picture")
             self.assertEqual((code, "HackerOne advises 140" in out), (0, hint), (length, platform, out))
+        self.write("finding.md", GOOD.replace('"IDOR in the invoice API lets any user read other users\' invoices"', "404"))
+        self.assertEqual(self.run_pack("--platform", "hackerone")[0], 0)      # a bare number isn't parsed as text
 
     def test_hackerone_gets_description_and_impact(self):
         self.write("finding.md", GOOD.replace("program: test-acme", "program: hackerone-acme"))
