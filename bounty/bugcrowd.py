@@ -11,17 +11,12 @@ import re
 import sys
 import urllib.parse
 
-from bounty import guard, intigriti, manual, normalise
+from bounty import guard, intigriti, manual, normalise, scope as gaps
 from bounty.config import load_ranking
 from bounty.util import LOADED, BountyError, human_only, iso, read_json, utcnow, write_json
 
 TOKEN_ENV, USERNAME_ENV = "BUGCROWD_TOKEN", "BUGCROWD_USERNAME"
 _LINK = re.compile(r"^(?:https://)?(?:www\.)?bugcrowd\.com/(?:engagements/)?([A-Za-z0-9][A-Za-z0-9_-]{0,99})/?(?:[?#].*)?$")
-# A path on one of these names an app or a repository: a pointer to the target, not a site you may test.
-_LISTINGS = {"play.google.com": "android", "apps.apple.com": "ios", "itunes.apple.com": "ios", "github.com": "source",
-             "gitlab.com": "source", "bitbucket.org": "source", "npmjs.com": "source", "www.npmjs.com": "source",
-             "pypi.org": "source", "hub.docker.com": "source", "wordpress.org": "source",
-             "marketplace.atlassian.com": "other", "chromewebstore.google.com": "other", "chrome.google.com": "other"}
 _WHO = r"[<{\[][^<>{}\[\]\n]*(?:user ?name|handle)[^<>{}\[\]\n]*[>}\]]"   # <BugcrowdUsername>, {username}, [your H1 handle]
 _HEADER = re.compile(r"\b(X-[\w-]+) ?: ?([^\s\"'`:]*%s[^\s\"'`]*)" % _WHO, re.I)
 _AGENT = re.compile(r"[^\s\"'`]*%s[^\s\"'`]*" % _WHO, re.I)
@@ -33,6 +28,10 @@ _SCRIPTS = re.compile(r"\bscripts?\b|\bfuzz\w*|\btooling\b", re.I)
 _SHORTENERS = frozenset(("bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "rebrand.ly", "lnkd.in"))
 _BANNED = re.compile(r"\bno (?:automat|scan)|prohibited|forbidden|not (?:be )?(?:allowed|permitted)|(?:do not|don't|never) (?:use|run|perform)|refrain"
                      r"|unless (?:\w+ )?(?:allowed|permitted|approved)|without (?:\w+ ){0,3}(?:permission|approval|consent)", re.I)
+_BAN_TITLE = re.compile(r"disqualif|prohibit|forbidden|banned|not (?:be )?(?:allowed|permitted)|\b(?:do not|don['’]?ts?|never)\b", re.I)
+_REPORTED = re.compile(r"\b(?:reports?|submissions?|findings|results|output)\b", re.I)
+_ACCOUNTS = re.compile(r"\baccounts?\b|\bsign(?:ed|ing)?[ -]?up\b|\bregister", re.I)
+_PLATFORM = re.compile(r"bugcrowd|hacker ?one", re.I)   # also in their alias domains, bugcrowdninja.com and wearehackerone.com
 _AI = re.compile(r"\b(?:AI|LLMs?|ChatGPT|Claude)\b|artificial intelligence|language models?", re.I)
 _RULE = re.compile(r"\b(?:must|may not|should not|allowed|permitted|disclose[ds]?|avoid|restricted|automated|generated)\b", re.I)
 _LIMITS = re.compile(r"\b(?:except|exclu\w+|only|not?|without|other than)\b", re.I)
@@ -85,8 +84,8 @@ def entry(target, out=False):
             x = gp.compile_entry(c, out)
         except gp.PolicyError:
             x = None
-        if x is not None and x.kind == "url" and x.path.strip("/*") and x.host in _LISTINGS:
-            x, kind = None, _LISTINGS[x.host]
+        if x is not None and x.kind == "url" and x.path.strip("/*") and x.host in gaps.LISTINGS:
+            x, kind = None, gaps.LISTINGS[x.host]
         if x is not None:
             return dict(e, type=c["type"], value=c["value"])
     return dict(e, type=kind)
@@ -98,10 +97,11 @@ def _plain(line):
 
 
 def rules_from(text):
-    """(rule fields, notes): what the page's sentences say about headers, rate and tools. A note quotes the line a
-    rule came from, or one that seems to name a rule this can't read."""
+    """(rule fields, notes): what the page's sentences say about headers, rate, tools and test accounts. A note quotes
+    the line a rule came from, or one that seems to name a rule this can't read. A heading like "Prohibited" counts for
+    the lines under it."""
     found, notes, rates = {"request_header": None, "user_agent": None, "automation": "unknown"}, [], []
-    for line in map(_plain, text.splitlines()):
+    for line, title in ((_plain(line), title) for line, title in gaps.under(text, _BAN_TITLE)):
         about_agent = re.search(r"user[- ]?agent", line, re.I)
         header, named = _HEADER.search(line), _AGENT.search(line)
         if header and not found["request_header"]:
@@ -113,6 +113,8 @@ def rules_from(text):
         elif re.search(r"\bheader\b|user[- ]?agent", line, re.I) and re.search(r"\b(?:add|include|set|append|must|identify)\b", line, re.I) \
                 and re.search(r"bugcrowd|hacker ?one|\bh1\b|user ?name|handle", line, re.I):
             notes.append("CHECK, maybe a header rule: " + line)
+        elif _ACCOUNTS.search(line) and _PLATFORM.search(line) and re.search(r"\b(?:must|should|use|using|include|contain|need|only)\b", line, re.I):
+            notes.append("CHECK, maybe a rule about test accounts: " + line)
         for below, n, per, rps in _RATE.findall(line):
             word = n.lower() in _WORDS
             count = float(_WORDS.index(n.lower()) if word else n.replace(",", ""))
@@ -121,12 +123,14 @@ def rules_from(text):
             notes.append(("CHECK, a rate in words, the guard sends at most %g a second: " % round(rates[-1], 3) if word else "rate rule: ") + line)
         for x in re.split(r"(?<=[.!?])\s+", line):
             if _TOOLS.search(x) and not _REPORTS.search(x):
-                banned = _BANNED.search(x)
+                listed = title and not _BANNED.search(x) and not _REPORTED.search(x)   # "scanner output" there is about reports
+                banned = _BANNED.search(x) or listed
                 found["automation"] = "forbidden" if banned else found["automation"]
-                notes.append(("no automated tools: " if banned else "CHECK, maybe a rule about tools: ") + x)
-            elif _SCRIPTS.search(x) and not _REPORTS.search(x) and (_BANNED.search(x) or _RULE.search(x)):
+                notes.append(("no automated tools%s: " % (', listed under "%s"' % title if listed else "") if banned
+                              else "CHECK, maybe a rule about tools: ") + x)
+            elif _SCRIPTS.search(x) and not _REPORTS.search(x) and (title or _BANNED.search(x) or _RULE.search(x)):
                 notes.append("CHECK, maybe a rule about tools: " + x)
-            elif _AI.search(x) and (_BANNED.search(x) or _RULE.search(x)):
+            elif _AI.search(x) and (title or _BANNED.search(x) or _RULE.search(x)):
                 notes.append("CHECK, maybe a rule about AI: " + x)
     rates = [r for r in rates if r > 0]
     found["rate_limit_rps"] = normalise._num(round(min(rates), 3)) or None if rates else None
@@ -253,7 +257,13 @@ def store(ws, p, notes, as_json, out):
     path = os.path.join(ws, "programs", p["handle"], "program.json")
     gp = guard._policy_module()
     try:
-        gp.Policy(p, "check", None, p["handle"])
+        policy = gp.Policy(p, "check", None, p["handle"])
+        by = lambda h: next((" (through %s)" % e.host for e in policy.scope_in if "*" in e.host and gp.entry_matches_host(e, h, False)), "")
+        still = sorted(h + path + by(h) for h, path in gaps.named_out(p) if policy.host_decision(h) == (None, "target")
+                       and policy.scope_decision(h, "https", 443, path or "/")[0] is None)
+        if still:
+            notes.insert(0, "CHECK, the page names these under an out-of-scope heading, but the guard opens them: %s%s" % (
+                ", ".join(still[:20]), " and %d more" % (len(still) - 20) if still[20:] else ""))
     except gp.PolicyError as e:   # saved all the same: its page may name the hosts to approve (`l` in the app)
         notes.insert(0, "CHECK, the guard can't use this yet: " + e.message)
     os.makedirs(os.path.dirname(path), exist_ok=True)
