@@ -39,7 +39,7 @@ RJS = {
                                                                 "var x = 1"]}).encode(),
     "/rjs/static/js/12.a1.chunk.js": b'var a="/rjs/chunk-route";',
     "/rjs/static/js/8000.b2.chunk.js": b'var b="/rjs/big-chunk";',
-    # A Vite + Module Federation app (BE-40) on acme.test: its start page (VITE_HTML) has the module
+    # A Vite + Module Federation app (BE-40) on js4.acme.test: its start page (VITE_HTML) has the module
     # entry and a modulepreload link; the entry imports statically, dynamically, through Vite's preload
     # deps and new URL(), and names two federation remotes (one in scope on app.acme.test, one not).
     "/vite/assets/boot.js": b'console.log("boot")',
@@ -182,7 +182,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/conns":
             body = b"%d\n" % open_conns[0]
             ctype = "text/plain"
-        elif self.path == "/" and (self.headers.get("Host") or "").split(":")[0] in ("acme.test", "js3.acme.test"):
+        elif self.path == "/" and (self.headers.get("Host") or "").split(":")[0] in ("js3.acme.test", "js4.acme.test"):
             body, ctype = VITE_HTML, "text/html"
         elif self.path == "/rjs/bot/app.js":     # BE-42: a bot wall that lets only a browser-ish client in
             ok = "curl/" in (self.headers.get("User-Agent") or "")   # the guard wraps it in the program's UA
