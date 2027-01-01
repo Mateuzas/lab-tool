@@ -303,6 +303,13 @@ class Pack(unittest.TestCase):
                 self.assertIn(name + ": readable credential in Authorization", self.run_pack()[1])
                 os.remove(os.path.join(self.dir, "evidence", name))
 
+    def test_a_long_title_gets_a_hint_on_hackerone(self):
+        """BE-79: 140 characters is HackerOne's advice, not a limit, so the report is still packed."""
+        for length, platform, hint in ((141, "hackerone", True), (140, "hackerone", False), (141, "intigriti", False)):
+            self.write("finding.md", GOOD.replace("IDOR in the invoice API lets any user read other users' invoices", "x" * length))
+            code, out = self.run_pack("--platform", platform, "--no-picture")
+            self.assertEqual((code, "HackerOne advises 140" in out), (0, hint), (length, platform, out))
+
     def test_hackerone_gets_description_and_impact(self):
         self.write("finding.md", GOOD.replace("program: test-acme", "program: hackerone-acme"))
         code, out = self.run_pack()

@@ -39,12 +39,14 @@ the user writes that report without you.
 adds requests (full IDs, from `../host/bounty flows --json`). In the front matter, fill in `asset`,
 `endpoint` and `type`, and put the full CVSS 3.1 vector in `cvss`.
 
-- **Title**: the kind of bug, the feature, and what the attacker gets from whom.
+- **Title**: the kind of bug, the page or feature, and what the attacker gets from whom, in 140 characters or less.
 - **Summary**: who, what and the result, in a few sentences that make sense on their own. The first one
   finishes "as an attacker I could …" with something that was really done in the test.
-- **Steps to reproduce**: two named accounts and a clean start. One action per step, the exact request
-  with `<PLACEHOLDERS>`, what should happen, what does happen. Include the control: the same thing
-  without the attack, or the direct request that is refused.
+- **Steps to reproduce**: for somebody who has never used the app. Two named accounts and a clean start: the
+  link to sign up, and the menus to click besides the direct link. One action per step, the exact request as
+  text they can copy (not only in a picture or the zip) with `<PLACEHOLDERS>`, what should happen, what does
+  happen. Include the control: the same thing without the attack, or the direct request that is refused.
+  Steps with code blocks get bold numbers (`**1.**`), because a list may start again at 1 after a block.
 - **Results**, if it doesn't work every time: count every run, failures too.
 - **Impact**: what the attacker gets, what they need and where they get it from, what the victim has to
   do, why this severity. The limits come last.
@@ -59,7 +61,8 @@ adds requests (full IDs, from `../host/bounty flows --json`). In the front matte
 - **Suggested fix**: the cause first.
 - **AI usage**: what Claude did, and what the user did.
 
-Use plain words for what happened. "Could potentially" and "may allow" read as "not tested".
+Keep it short: all the details needed to repeat it, and nothing else. Use plain words for what happened.
+"Could potentially" and "may allow" read as "not tested".
 
 ## 3. Check it
 
@@ -118,7 +121,10 @@ Pictures and recordings can be dragged into it, next to the step they show.
 
 **HackerOne** has a description and a separate impact field. **Weakness** is a list of CWE names, and
 **severity** takes the CVSS metrics. A program can add its own questions, so ask the user what else they see.
-This part comes from HackerOne's API documentation, not from the live form.
+HackerOne's own advice for two metrics: **privileges required** is Low when the attacker has to be invited and
+can't sign up alone, High inside an admin panel; **attack complexity** is High when the attack needs an ID that can't be guessed.
+This part comes from HackerOne's API documentation and its article on writing reports
+(`resources/articles/writing_a_report_and_cvss.md` in the public GitHub repository `Hacker0x01/hacker101`), not from the live form.
 
 After this, tell the user before you run the script again or edit `submit/`: they may be copying from it.
 

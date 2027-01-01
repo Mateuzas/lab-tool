@@ -242,6 +242,8 @@ def main(argv=None, ws=None, out=sys.stdout):
             for n in flows:
                 z.write(os.path.join(ev, n), n)
     out.write("%s %s, for %s's form -> %s\n" % (*cvss(front["cvss"])[:2], PLATFORMS[platform], submit))
+    if platform == "hackerone" and len(front["title"]) > 140:
+        out.write("the title has %d characters, HackerOne advises 140 or less\n" % len(front["title"]))
     old = {n for n in os.listdir(submit) if not n.startswith(".")} - set(files) - set(attach) - ({ZIP} if flows else set())
     if old:
         out.write("not from this run, so check before attaching: %s\n" % ", ".join(sorted(old)))
