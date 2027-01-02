@@ -1,5 +1,6 @@
 """BE-19 (CONTRACTS §13): access-control check logic (ac_core, by path) and the Mac-side gates."""
 
+import errno
 import importlib.util
 import io
 import json
@@ -517,11 +518,27 @@ class FromFlowsHelper(unittest.TestCase):
             with open(os.path.join(h.FLOWS, "test-acme", "x.jsonl"), "a") as f:
                 f.write(json.dumps({"ts": self.ts(1), "flow_id": fid, "decision": "allowed", "category": "target", "status": 200,
                                     "method": "GET", "actor": actor, "url": "https://app.acme.test/" + path}) + "\n")
-        with self.reading(), mock.patch.object(h, "drop_to_hunter"), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-            h.cmd_js_flows(mock.Mock(handle="test-acme", since=24.0))
-        self.assertEqual(json.loads(out.getvalue()), {"staged": 1, "named": ["https://app.acme.test/main.js?v=1"]})
-        with open(os.path.join(stage, "test-acme", "index.json")) as f:
-            self.assertEqual(list(json.load(f)), ["https://app.acme.test/human.js"])
+        def run(*hosts):
+            with self.reading(), mock.patch.object(h, "drop_to_hunter"), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                h.cmd_js_flows(mock.Mock(handle="test-acme", since=24.0, host=list(hosts)))
+            return json.loads(out.getvalue())
+        named = ["https://app.acme.test/main.js?v=1"]
+        for hosts in ((), ("App.acme.test",)):
+            self.assertEqual(run(*hosts), {"staged": 1, "named": named})
+            with open(os.path.join(stage, "test-acme", "index.json")) as f:
+                self.assertEqual(list(json.load(f)), ["https://app.acme.test/human.js"])
+        self.assertEqual(run("www.acme.test"), {"staged": 0, "named": named})    # BE-82: only --host's scripts, any host's pages
+        with mock.patch.object(h.json, "dump", side_effect=OSError(errno.ENOSPC, "full")), self.assertRaises(OSError):
+            run()
+        self.assertFalse(os.path.exists(os.path.join(stage, "test-acme")))       # a failed copy doesn't keep the drive full
+
+    def test_a_full_drive_is_named(self):
+        for e, want in ((OSError(errno.ENOSPC, "x"), "no space left"), (OSError(errno.EACCES, "secret"), "internal: PermissionError")):
+            with mock.patch.object(self.h, "cmd_as_grant", side_effect=e), mock.patch.object(self.h.os, "geteuid", return_value=0), \
+                    mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                self.assertEqual(self.h.main(["as-grant", "--handle", "test-acme", "--who", "a", "--id", "0" * 32, "--pid", "1"]), 70)
+            self.assertIn(want, err.getvalue())
+            self.assertNotIn("secret", err.getvalue())
 
     def test_first_time_b_sharing_a_constant_cookie_with_a(self):
         """BE-58: a consent cookie equal in both browsers doesn't make B's requests A's."""

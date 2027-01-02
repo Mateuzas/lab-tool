@@ -931,13 +931,15 @@ misses in a row (404 or not a source map) and `no_maps` keeps it off in later ru
 host's entry scripts changes. `--host H` (repeatable) runs only those hosts and keeps the others'
 last results in `js.json`; `--refresh` ignores the manifests (they are rewritten).
 Bot-protected hosts (BE-42): before bounty-js, the Mac side runs `docker exec … bounty-ac js-flows
---handle H` (root reads the guard's `.mitm` store via bounty-ac's reader, last 24 h, `actor` human, GET
+--handle H [--host H]` (root reads the guard's `.mitm` store via bounty-ac's reader, last 24 h, `actor` human, GET
 200, path `.js`/`.mjs`/`.map`, any logged category, URL in scope now), keeps a body only when `js_core.flow_body` accepts it — a script with
 `Content-Type` `application/javascript`, `text/javascript` or `application/x-javascript`, or a `.map`
 whose JSON has `version` and `mappings` (only then may it be `application/json`); never HTML or other
 JSON — runs the Burp-MCP redaction (`container/share/bounty/redact_core.py`, shared with
 `host/burp_redact_mcp.py`) over it, then drops to hunter and stages it in
-`/dev/shm/bounty-js/<h>/` (`index.json` url → sha256; container tmpfs, not the workspace). bounty-js
+`/tmp/bounty-js/<h>/` (`index.json` url → sha256; container tmpfs, not the workspace; BE-82: not the 64 MB
+`/dev/shm`, which the grants and sessions need; with `--host` only those hosts' scripts). When this step fails it removes
+its files and `recon js` exits 1 and sends nothing. bounty-js
 takes a staged body only for a URL it reaches itself (seed, chunk, import, map) instead of requesting it,
 writes it like a fetched file (manifest `"source": "flows"`, host count `"from_flows"`) and deletes
 the stage when it ends. A target 403/429 or `cf-mitigated: challenge` answer goes to the host's

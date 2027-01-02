@@ -984,6 +984,14 @@ sleep 1
 env -u CLAUDECODE host/bounty recon js --host js3.acme.test >"$WS/js5.out" 2>&1; rc=$?
 [ -s "$WS/work/test-acme/js/js3.acme.test/vite/assets/index-D1.js" ] && got=saved || got=missing
 expect "$rc $got" "0 saved" "recon js reads the scripts named in a page that was read without them ($(tail -2 "$WS/js5.out"))"
+# BE-82: the browser's copies can't be staged (root owns the folder): stop, never ask the target instead.
+as_root sh -c 'rm -rf /tmp/bounty-js && mkdir -m 700 /tmp/bounty-js'
+before=$(flows test-acme | wc -l)
+env -u CLAUDECODE host/bounty recon js --refresh >"$WS/js6.out" 2>&1; rc=$?
+sleep 1
+got=$(flows test-acme | tail -n +"$((before + 1))" | grep -c 'tool:bounty-js')
+expect "$rc $got" "1 0" "recon js sends nothing when your browser's scripts can't be read ($(tail -2 "$WS/js6.out"))"
+as_root rm -rf /tmp/bounty-js
 
 echo "== (s) browse-only hosts you approve (CONTRACTS §3.5)"
 use test-acme

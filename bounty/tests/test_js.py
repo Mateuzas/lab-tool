@@ -504,6 +504,19 @@ class JsCmd(Base):
             self.assertEqual(cm.exception.exit_code, 1)
             self.assertIn("no scripts from deep.app.acme.test", str(cm.exception))
 
+    def test_nothing_is_sent_when_the_browsers_copies_cannot_be_read(self):
+        """BE-82: without them every script would be requested from the target."""
+        ran = []
+        with mock.patch.object(recon.guard, "running", return_value=True), \
+                mock.patch.object(recon.shell, "active_program", return_value="test-acme"), \
+                mock.patch.object(recon.guard, "_docker", return_value=(70, "", "bounty: internal: no space left\n")) as docker, \
+                mock.patch.object(recon.guard, "flow_records", return_value=("test-acme", self.RECS)):
+            with self.assertRaises(BountyError) as cm:
+                recon.js_cmd(self.ws, None, run=lambda a: ran.append(a) or 0, by_claude=False, hosts=["App.acme.test"])
+        self.assertEqual((ran, cm.exception.exit_code), ([], 1))
+        self.assertIn("no space left", str(cm.exception))
+        self.assertEqual(docker.call_args[0][0][-2:], ["--host", "app.acme.test"])
+
     def test_list_count(self):
         self.put("hosts.jsonl", [{"host": "app.acme.test", "scope": "in-scope", "first_seen": "2026-01-01T00:00:00Z"}])
         self.put("js.json", {"hosts": {"app.acme.test": {"never_visited": ["/a", "/b"]}}})

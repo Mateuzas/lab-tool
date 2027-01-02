@@ -51,7 +51,7 @@ import guard_policy as gp  # noqa: E402
 import js_core as jc  # noqa: E402
 
 PROGRAMS = "/bounty/programs"
-STAGE = "/dev/shm/bounty-js"    # bounty-ac js-flows (root reads the flows, hunter owns this)
+STAGE = "/tmp/bounty-js"    # bounty-ac js-flows (root reads the flows, hunter owns this)
 WORK = "/bounty/work"
 ACTOR = "tool:bounty-js"   # bounty-run's label for it (active-tools); never human: no browser lanes
 TIMEOUT = 30            # above the guard's 10 s rate-limit queue
