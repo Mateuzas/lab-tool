@@ -136,6 +136,8 @@ scope, an IP literal or already decided is never suggested):
   a domain the scope doesn't name (BE-73). `entry` is `url` (the named
   path/port, e.g. `search-bff.x.com/api/*`) or `domain`; a mention of the whole host beats one with a
   path (BE-51). Listing and deciding read the text fresh; the stored copy is for `rank`.
+- **http** (BE-81): a host the scope list gives only as `http://host[/path]`, when nothing covers or excludes its https side, which the
+  guard refuses. `quote` = that entry, `http_only: true`; not for a wildcard or an entry with a port. Approving adds the host (and path) without a scheme.
 - **redirect**: an allowed in-scope target answered 301/302/303/307/308 with a `Location` on another
   host of the same registrable domain (§3.7) → evidence `{from, status, location, ts}`.
 - **call**: your (`human`) request refused `not-in-scope` with `Sec-Fetch-Dest: empty` or a Referer
