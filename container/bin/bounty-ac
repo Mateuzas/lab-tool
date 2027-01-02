@@ -21,8 +21,8 @@
                                 name, hosts, set_at (never values)
   candidates [--since H] [--limit N]   JSON rows of A's replayable flows
   replay --ids ID,... [--unsafe ID,...]   B + no-session replays through the guard as tool:ac-check
-  js-flows [--since H]          stage the scripts/source maps your browser loaded (200) for recon js in
-                                /dev/shm/bounty-js/<handle>/ (hunter 0700; JavaScript and real source
+  js-flows [--since H] [--host H]   stage the scripts/source maps your browser loaded (200; only from
+                                these hosts) for recon js in /tmp/bounty-js/<handle>/ (hunter 0700; JavaScript and real source
                                 maps only, redacted; bounty-js uses only URLs it reaches and removes it);
                                 prints {"staged": count, "named": [script URLs that in-scope pages name]}
 
@@ -35,6 +35,7 @@ unknown id; 70 internal.
 
 import argparse
 import datetime
+import errno
 import glob
 import grp
 import hashlib
@@ -62,7 +63,7 @@ PROXY = ("127.0.0.1", 8080)
 ACTOR = "tool:ac-check"
 HUNTER = 1000
 MAX_BODY = 1024 * 1024
-JS_STAGE = "/dev/shm/bounty-js"
+JS_STAGE = "/tmp/bounty-js"   # tmpfs with room: /dev/shm is 64 MB and holds the grants and sessions (BE-82)
 JS_MAX = 20 << 20   # bounty-js's per-file cap
 TIMEOUT = 30
 
@@ -352,12 +353,15 @@ def cmd_js_flows(a):
     is what counts: a host approved after the load was logged as a page asset (BE-46). Hosts you approved
     for browsing only count too (BE-55): saved copies, nothing is sent. "named": the scripts that the HTML answers
     name (BE-64, any actor: curl reads a page without its scripts). Only those URLs leave a page, never its
-    text, which carries sessions and personal data; a URL with a token in it stays out."""
+    text, which carries sessions and personal data; a URL with a token in it stays out. --host limits the
+    scripts, not the pages: another host's page may name them."""
+    only = {gp.norm_host(h) for h in a.host}
     is_js = lambda u, *more: urllib.parse.urlsplit(u).path.lower().endswith((".js", ".mjs") + more)
     policy = gp.Policy(gp.read_profile(os.path.join(PROGRAMS, a.handle)), "check", None, a.handle)
     idx = {fid: r for fid, r in log_index(a.handle, a.since, None).items()
            if r.get("method") == "GET" and r.get("status") == 200 and policy.url_readable(r.get("url") or "")
-           and (r.get("actor") == "human" or not is_js(r["url"], ".map"))}
+           and (not is_js(r["url"], ".map") or r.get("actor") == "human"
+                and (not only or gp.norm_host(urllib.parse.urlsplit(r["url"]).hostname or "") in only))}
     bodies, named = {}, {}
     for fid, fl in sorted(read_flows(a.handle, set(idx), a.since).items(), key=lambda kv: idx[kv[0]].get("ts") or ""):
         if fl.response is None:
@@ -373,14 +377,18 @@ def cmd_js_flows(a):
     drop_to_hunter()    # the flows are read; the stage is hunter's
     d = os.path.join(JS_STAGE, a.handle)
     shutil.rmtree(d, ignore_errors=True)
-    os.makedirs(d, mode=0o700)
     index = {}
-    for url, body in bodies.items():
-        index[url] = hashlib.sha256(body).hexdigest()
-        with open(os.path.join(d, index[url]), "wb") as f:
-            f.write(body)
-    with open(os.path.join(d, "index.json"), "w", encoding="utf-8") as f:
-        json.dump(index, f)
+    try:
+        os.makedirs(d, mode=0o700)
+        for url, body in bodies.items():
+            index[url] = hashlib.sha256(body).hexdigest()
+            with open(os.path.join(d, index[url]), "wb") as f:
+                f.write(body)
+        with open(os.path.join(d, "index.json"), "w", encoding="utf-8") as f:
+            json.dump(index, f)
+    except OSError:
+        shutil.rmtree(d, ignore_errors=True)    # half a copy is no use and would keep the drive full
+        raise
     print(json.dumps({"staged": len(index), "named": list(named)}))
     return 0
 
@@ -506,6 +514,8 @@ def main(argv):
             s.add_argument("--since", type=float, default=24.0)
         if name in ("candidates", "js-flows"):
             s.add_argument("--since", type=float, default=24.0)
+        if name == "js-flows":
+            s.add_argument("--host", action="append", default=[])
         if name == "candidates":
             s.add_argument("--limit", type=int, default=50)
         if name == "replay":
@@ -530,7 +540,8 @@ def main(argv):
         log("usage: %s" % e)
         return 64
     except Exception as e:  # never dump request objects (they hold session values)
-        log("internal: %s" % type(e).__name__)
+        full = isinstance(e, OSError) and e.errno == errno.ENOSPC
+        log("internal: %s" % ("no space left in the container's /dev/shm or /tmp" if full else type(e).__name__))
         return 70
 
 
