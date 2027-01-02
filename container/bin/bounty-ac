@@ -363,10 +363,12 @@ def cmd_js_flows(a):
            and (not is_js(r["url"], ".map") or r.get("actor") == "human"
                 and (not only or gp.norm_host(urllib.parse.urlsplit(r["url"]).hostname or "") in only))}
     bodies, named = {}, {}
-    for fid, fl in sorted(read_flows(a.handle, set(idx), a.since).items(), key=lambda kv: idx[kv[0]].get("ts") or ""):
+    for fid, fl in sorted(read_flows(a.handle, set(idx), a.since).items(), key=lambda kv: idx[kv[0]].get("ts") or "", reverse=True):
         if fl.response is None:
             continue
         url, ctype = fl.request.pretty_url, fl.response.headers.get("content-type") or ""
+        if url in bodies:
+            continue    # an older load: cleaning each one took minutes (BE-83)
         if is_js(url, ".map"):
             body = jc.flow_body(url, ctype, body_of(fl.response, JS_MAX))
             if body is not None:

@@ -1,6 +1,7 @@
 """BE-19 (CONTRACTS §13): access-control check logic (ac_core, by path) and the Mac-side gates."""
 
 import errno
+import hashlib
 import importlib.util
 import io
 import json
@@ -509,15 +510,15 @@ class FromFlowsHelper(unittest.TestCase):
         html = (b'<p>alice@acme.test</p><script src="/main.js?v=1"></script><script src="/a.js?token=zz"></script>'
                 b'<script src="https://cdn.test/x.js"></script><script src="/api/me"></script><script src="http://[/b.js"></script>')
         js = "application/javascript"
-        for fid, actor, path, ctype, body in (("p1", "claude", "docs", "text/html; charset=utf-8", html),
+        for fid, actor, path, ctype, body in (("s0", "human", "human.js", js, b"var old=1"), ("p1", "claude", "docs", "text/html; charset=utf-8", html),
                                               ("p2", "human", "me", "application/json", html),
                                               ("s1", "human", "human.js", js, b"var a=1"), ("s2", "claude", "claude.js", js, b"var b=1")):
             fl = self._flow("a" * 20, body, path)
             fl.response.headers = {"content-type": ctype}
             self.fake[fid] = fl
             with open(os.path.join(h.FLOWS, "test-acme", "x.jsonl"), "a") as f:
-                f.write(json.dumps({"ts": self.ts(1), "flow_id": fid, "decision": "allowed", "category": "target", "status": 200,
-                                    "method": "GET", "actor": actor, "url": "https://app.acme.test/" + path}) + "\n")
+                f.write(json.dumps({"ts": self.ts(2 if fid == "s0" else 1), "flow_id": fid, "decision": "allowed", "category": "target",
+                                    "status": 200, "method": "GET", "actor": actor, "url": "https://app.acme.test/" + path}) + "\n")
         def run(*hosts):
             with self.reading(), mock.patch.object(h, "drop_to_hunter"), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
                 h.cmd_js_flows(mock.Mock(handle="test-acme", since=24.0, host=list(hosts)))
@@ -526,7 +527,10 @@ class FromFlowsHelper(unittest.TestCase):
         for hosts in ((), ("App.acme.test",)):
             self.assertEqual(run(*hosts), {"staged": 1, "named": named})
             with open(os.path.join(stage, "test-acme", "index.json")) as f:
-                self.assertEqual(list(json.load(f)), ["https://app.acme.test/human.js"])
+                self.assertEqual(json.load(f), {"https://app.acme.test/human.js": hashlib.sha256(b"var a=1").hexdigest()})
+        with mock.patch.object(h.jc, "flow_body", wraps=h.jc.flow_body) as cleaned:
+            run()
+        self.assertEqual(cleaned.call_count, 1)      # BE-83: a script loaded again and again is cleaned once, the newest
         self.assertEqual(run("www.acme.test"), {"staged": 0, "named": named})    # BE-82: only --host's scripts, any host's pages
         with mock.patch.object(h.json, "dump", side_effect=OSError(errno.ENOSPC, "full")), self.assertRaises(OSError):
             run()
